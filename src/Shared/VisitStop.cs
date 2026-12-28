@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
-namespace Sales.Web.Services;
+namespace Sales;
 
 /// <summary>
 ///     One visit that a rep plans and makes. The recurring visits of a location and those of its campaigns are one stop,
@@ -15,6 +15,9 @@ public readonly record struct VisitStop(int LocationId, int? OneOffId = null)
     public override string ToString() => OneOffId is { } oneOff
         ? string.Create(CultureInfo.InvariantCulture, $"{LocationId}-{oneOff}")
         : LocationId.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>What tells the stops at one location apart, such as "Murphy's (one-off visit)".</summary>
+    internal string Describe(string location) => OneOffId is null ? location : $"{location} (one-off visit)";
 
     public static bool TryParse([NotNullWhen(true)] string? value, IFormatProvider? provider, out VisitStop stop)
     {

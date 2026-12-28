@@ -1,0 +1,11 @@
+<ul class="visits" role="list">
+    @foreach (UpcomingVisitDto visit in Visits)
+    {
+        <VisitRow LocationId="visit.LocationId" Location="@visit.Location" Place="@($"{visit.Customer}, {visit.Town}")"
+                  Role="@visit.Due.HandoverText" DueText="@($"{visit.DueText} · {visit.DayText}")" Due="visit.Due" />
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public UpcomingVisitDto[] Visits { get; set; } = [];
+}

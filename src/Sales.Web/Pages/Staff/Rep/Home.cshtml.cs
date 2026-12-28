@@ -98,7 +98,7 @@ public sealed class HomeModel(RepClient api, CustomerAccessClient access) : Staf
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Moved = string.Create(
-            CultureInfo.InvariantCulture, $"{PlannedLocationDto.Describe(moved.Location, stop)} is now visit {moved.Number} of {moved.Count}.");
+            CultureInfo.InvariantCulture, $"{stop.Describe(moved.Location)} is now visit {moved.Number} of {moved.Count}.");
 
         // The browser focuses the button, so that the rep can go on. At either end only the other button works.
         return RedirectToPage(null, null, null, isUp is { } up

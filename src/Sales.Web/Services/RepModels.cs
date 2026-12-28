@@ -2,154 +2,9 @@ using System.Globalization;
 
 namespace Sales.Web.Services;
 
-/// <param name="State">Draft, Pending, Accepted or Cancelled.</param>
-/// <param name="Despatched">How much was sent, as in <see cref="DespatchProgressNames" />.</param>
-public sealed record RecordedOrderDto(int Id, string State, string Despatched)
-{
-    public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
-
-    public bool IsSubmitted => State != "Draft";
-
-    /// <summary>The name of the Master Location that ordered it for this branch, or null when the location did.</summary>
-    public string? OrderedBy { get; init; }
-
-    /// <summary>
-    ///     Whether the rep can change it as a draft wherever it is for, because they work at the Master Location that
-    ///     ordered it.
-    /// </summary>
-    public bool CanDraftForChain { get; init; }
-
-    /// <summary>What the rep who took the order can do with it, or null when they can only look at it.</summary>
-    /// <param name="canDraft">Whether the location is the rep's now, and open. A draft elsewhere can only be deleted.</param>
-    public string? DescribeAction(bool canDraft) => State switch
-    {
-        "Draft" => canDraft || CanDraftForChain ? "Continue" : "Delete",
-        "Pending" => "Edit",
-        _ => null
-    };
-}
-
-/// <param name="CallId">Null for an order that was not taken on a call today.</param>
-/// <param name="Channel">InPerson or Phone for a call, and null without one.</param>
-public sealed record RecordedActivityDto(
-    DateTimeOffset At,
-    int LocationId,
-    string Location,
-    string Customer,
-    string Town,
-    int? CallId,
-    string? Channel,
-    bool IsFollowUp,
-    RecordedOrderDto[] Orders)
-{
-    /// <summary>What the call is called on the page, or null when there was none.</summary>
-    public string? CallText => DescribeCall(Channel, IsFollowUp);
-
-    internal static string? DescribeCall(string? channel, bool isFollowUp = false) => (channel, isFollowUp) switch
-    {
-        (null, _) => null,
-        ("InPerson", false) => "In-person Call",
-        ("InPerson", true) => "Follow-up in-person Call",
-        (_, false) => $"{channel} Call",
-        _ => $"Follow-up {channel.ToLowerInvariant()} Call"
-    };
-}
-
-/// <summary>A stop that the rep planned for today: a location, or a single one-off there.</summary>
-/// <param name="Due">The visit due with the first deadline.</param>
-/// <param name="CoverForRepName">Who has the visit and is off, when the rep covers it. Otherwise null.</param>
-/// <param name="IsLeft">Whether the location is somebody else's now, and the visit was left with the rep to finish.</param>
-/// <param name="MadeAt">When the visit was made, or null while it is still to be made.</param>
-/// <param name="MadeBy">Who made it, or null when the rep did or nobody has.</param>
-/// <param name="Activity">The rep's own call that completed it, with its orders. Otherwise null.</param>
-/// <param name="Campaigns">The campaigns that the rep has still to visit for, first due date first.</param>
-public sealed record TodaysVisitDto(
-    int LocationId,
-    string Location,
-    string Customer,
-    TownDto Town,
-    VisitDueDto Due,
-    string? CoverForRepName,
-    bool IsLeft,
-    DateTimeOffset? MadeAt,
-    string? MadeBy,
-    RecordedActivityDto? Activity,
-    CampaignDto[] Campaigns)
-{
-    public VisitStop Stop => new(LocationId, Due.OneOff?.Id);
-
-    /// <summary>What tells the stops at one location apart, such as "Murphy's (one-off visit)".</summary>
-    public string Name => PlannedLocationDto.Describe(Location, Stop);
-
-    /// <summary>Why the rep makes the visit when it is not simply their own, such as "Covering for Colm".</summary>
-    public string? RoleText => CoverForRepName is not null ? RepCoverDto.Describe(CoverForRepName)
-        : IsLeft ? RepHandoverDto.FinishVisit
-        : Due.HandoverText;
-
-    /// <summary>Such as "by Aoife at 10:05" or "on Fri 9 Oct 2026 at 10:05". Null while it is still to be made.</summary>
-    public string? DescribeMade(DateOnly today) => MadeAt is not { } at ? null
-        : (MadeBy is null ? "" : $"by {MadeBy} ") +
-            (DateOnly.FromDateTime(at.DateTime) == today ? "" : $"on {VisitDueDto.Format(DateOnly.FromDateTime(at.DateTime))} ") +
-            $"at {at.ToString("HH:mm", CultureInfo.InvariantCulture)}";
-}
-
-/// <summary>Visits in the same town that the rep makes one after the other.</summary>
-/// <param name="FirstNumber">The place of the first one in the day, from 1.</param>
-public sealed record TownStop(TownDto Town, int FirstNumber, IReadOnlyList<TodaysVisitDto> Visits);
-
-/// <param name="Visits">The visits that are scheduled for the day, in the rep's sequence.</param>
-/// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
-public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedActivityDto[] Activities)
-{
-    /// <summary>The towns as the rep drives through them. One that they come back to is there again.</summary>
-    public IEnumerable<TownStop> Towns
-    {
-        get
-        {
-            for (int first = 0, next; first < Visits.Length; first = next)
-            {
-                TownDto town = Visits[first].Town;
-                next = first + 1;
-                while (next < Visits.Length && Visits[next].Town.Id == town.Id)
-                    next++;
-                yield return new TownStop(town, first + 1, Visits[first..next]);
-            }
-        }
-    }
-}
-
 /// <summary>A visit that the rep has just given another place in today's sequence.</summary>
 /// <param name="Number">Its place, from 1.</param>
 public sealed record SequencedVisitDto(string Location, int Number, int Count);
-
-/// <summary>
-///     A visit of the rep's that is overdue or due soon, or that a manager asked for: a location's recurring visits
-///     together, one of a campaign or a single one-off.
-/// </summary>
-/// <param name="Due">The one with the first deadline.</param>
-/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
-public sealed record UpcomingVisitDto(
-    int LocationId,
-    string Location,
-    string Customer,
-    string Town,
-    VisitDueDto Due,
-    DateOnly? ScheduledOn)
-{
-    public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
-
-    /// <summary>When it is due. A one-off that is not overdue has its whole Due Window, because that can begin later.</summary>
-    public string DueText => Due is { OneOff: not null, IsOverdue: false } ? Due.PeriodText : Due.DeadlineText;
-
-    /// <summary>What the list that it belongs to is called.</summary>
-    public string DescribeUrgency(DateOnly today) => Due.IsOverdue ? "Overdue"
-        : IsForLater(today) ? "One-off visits for later"
-        : $"Due within {VisitPlanRules.DueSoonDays} days";
-
-    /// <summary>Whether it can't be made yet or is not due soon. Only single one-offs are listed that early.</summary>
-    public bool IsForLater(DateOnly today) =>
-        Due.StartsOn > today || Due.EndsOn > today.AddDays(VisitPlanRules.DueSoonDays);
-}
 
 /// <summary>An order that lost products at its cut-off.</summary>
 /// <param name="ToldAt">When the rep said that they told the customer, or null while they have not.</param>
@@ -161,37 +16,6 @@ public sealed record NotSuppliedOrderDto(
     string Town,
     DateTimeOffset? ToldAt,
     NotSuppliedLineDto[] Lines);
-
-/// <summary>A visit that the rep covers for its owner, who is off.</summary>
-/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
-/// <param name="CoverEndsOn">The last day on which the rep can work at the location.</param>
-public sealed record CoveredVisitDto(
-    int LocationId,
-    string Location,
-    string Customer,
-    string Town,
-    string ForRepName,
-    VisitDueDto Due,
-    DateOnly? ScheduledOn,
-    DateOnly CoverEndsOn)
-{
-    public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
-}
-
-/// <summary>A visit that the rep has to finish at a location that went to somebody else.</summary>
-/// <param name="OwnerName">Who owns the location now, or null when nobody does.</param>
-/// <param name="ScheduledOn">The day that the rep chose, or null while they need one.</param>
-public sealed record LeftVisitDto(
-    int LocationId,
-    string Location,
-    string Customer,
-    string Town,
-    string? OwnerName,
-    VisitDueDto Due,
-    DateOnly? ScheduledOn)
-{
-    public string DayText => ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet";
-}
 
 /// <param name="Upcoming">The rep's visits that are overdue or due soon, first due date first.</param>
 /// <param name="NotSupplied">
@@ -217,18 +41,6 @@ public sealed record RepHomeDto(
     };
 }
 
-/// <param name="IsClosed">Whether it is closed for good.</param>
-/// <param name="IsSpecialist">Whether the rep is only a Specialist there, and not its Primary Rep.</param>
-/// <param name="CoveringFor">The Primary Rep that the rep covers a visit for, or null.</param>
-/// <param name="IsFinishing">Whether it is somebody else's now, and the rep still finishes a visit there.</param>
-public sealed record RepLocationMatchDto(
-    int Id, string Name, string Customer, string Town, bool IsClosed, bool IsSpecialist, string? CoveringFor,
-    bool IsFinishing)
-{
-    /// <summary>Whether it is no customer's yet.</summary>
-    public bool IsProspect { get; init; }
-}
-
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
 
 /// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
@@ -244,9 +56,6 @@ public sealed record LocationActivityDto(
     public string? RangeReviewText =>
         RangeReview is null ? null : $"Range Review: {RangeProposalStatuses.Describe(RangeReview)}";
 }
-
-/// <param name="IsActive">False when they need a replacement.</param>
-public sealed record RepMainContactDto(string Name, bool IsActive);
 
 /// <summary>A position that a rep took with their device at a location, or that Head Office entered from a map.</summary>
 /// <param name="AccuracyMetres">How far out the device said that it could be. Null when Head Office entered it.</param>

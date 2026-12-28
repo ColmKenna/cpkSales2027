@@ -151,7 +151,7 @@ internal sealed class LocationTargetStore(
         }
 
         string? normalizedSearch = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
-        foreach (string word in NameRules.SplitWords(normalizedSearch))
+        foreach (string word in SearchWords.Split(normalizedSearch))
             scoped = scoped.Where(l =>
                 l.NormalizedName.Contains(word) ||
                 l.Town.NormalizedName.Contains(word) ||

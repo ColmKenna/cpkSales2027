@@ -1,0 +1,43 @@
+name: Tablet trial
+on:
+  push:
+    branches: [claude/project-thread-dj88wg]
+jobs:
+  tablet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '11.0.x' }
+      - uses: actions/setup-java@v4
+        with: { distribution: microsoft, java-version: '21' }
+      - run: dotnet workload install maui-android
+      - run: ls $ANDROID_HOME/platforms $ANDROID_HOME/build-tools
+      - run: dotnet build src/Sales.Tablet -t:InstallAndroidDependencies -p:AndroidSdkDirectory=$ANDROID_HOME -p:AcceptAndroidSDKLicenses=true
+      - run: dotnet build src/Sales.Tablet
+      - run: find src/Sales.Tablet/bin -name "*.apk" | xargs ls -la
+      - uses: actions/upload-artifact@v4
+        with: { name: tablet-app, path: "src/Sales.Tablet/bin/Debug/net11.0-android/*-Signed.apk" }
+      - name: Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
+          yes | sdkmanager "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64" > /dev/null
+          echo no | avdmanager create avd -n tablet -k "system-images;android-35;google_apis;x86_64" -d pixel_tablet
+          nohup emulator -avd tablet -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > emulator.log 2>&1 &
+          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb install src/Sales.Tablet/bin/Debug/net11.0-android/*-Signed.apk
+          mkdir -p shots
+          adb logcat -c
+          adb shell monkey -p com.cpksales.tablet -c android.intent.category.LAUNCHER 1
+          sleep 40
+          adb exec-out screencap -p > shots/start.png
+          adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml shots/ui.xml
+          adb logcat -d > shots/logcat.txt
+          adb shell pm list packages | grep -i chrome
+          grep -o 'text="[^"]*"' shots/ui.xml | head -30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }

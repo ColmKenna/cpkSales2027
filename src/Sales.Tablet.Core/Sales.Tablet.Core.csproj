@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+    <!-- Everything of the tablet app that is not Android's, so that it can be built and tested without the Android tools. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Duende.IdentityModel.OidcClient" />
+        <PackageReference Include="Microsoft.AspNetCore.Components.Web" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
+        <Compile Include="..\Shared\RepDayModels.cs" Link="Shared\RepDayModels.cs" />
+        <Compile Include="..\Shared\SearchWords.cs" Link="Shared\SearchWords.cs" />
+        <Compile Include="..\Shared\VisitModels.cs" Link="Shared\VisitModels.cs" />
+        <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
+        <Compile Include="..\Shared\VisitStop.cs" Link="Shared\VisitStop.cs" />
+        <!-- The tablet looks like the staff website. -->
+        <Content Include="..\Sales.Web\wwwroot\css\site.css" Link="wwwroot\css\site.css" />
+        <Content Include="..\Sales.Web\wwwroot\css\staff.css" Link="wwwroot\css\staff.css" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Sales.Tablet.UnitTests" />
+        <InternalsVisibleTo Include="Sales.Platform.IntegrationTests" />
+    </ItemGroup>
+
+</Project>

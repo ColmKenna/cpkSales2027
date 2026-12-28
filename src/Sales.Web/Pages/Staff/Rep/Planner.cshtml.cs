@@ -92,12 +92,12 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
             Message = moved switch
             {
                 0 => "No other visits were moved.",
-                1 => $"1 more visit is scheduled for {PlannerDto.Name(newDay)}.",
-                _ => $"{moved} more visits are scheduled for {PlannerDto.Name(newDay)}."
+                1 => $"1 more visit is scheduled for {VisitDueDto.Name(newDay)}.",
+                _ => $"{moved} more visits are scheduled for {VisitDueDto.Name(newDay)}."
             };
         if (left > 0)
             NotMoved = $"{(left == 1 ? "1 visit was not moved. It" : $"{left} visits were not moved. They")} may have been moved, made or given " +
-                $"to another rep since, or can't be made on {PlannerDto.Name(newDay)} any more. This is your planner now.";
+                $"to another rep since, or can't be made on {VisitDueDto.Name(newDay)} any more. This is your planner now.";
         return ShowSaved(Selected);
     }
 
@@ -128,8 +128,8 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
             return StaffAccessFilter.Failure(result.StatusCode);
 
         Message = minutes is { } own
-            ? $"{PlannedLocationDto.Describe(saved.Location, stop)} takes {DayLoad.Format(own)} on {PlannerDto.Name(scheduled)}."
-            : $"{PlannedLocationDto.Describe(saved.Location, stop)} takes its usual time on {PlannerDto.Name(scheduled)}.";
+            ? $"{stop.Describe(saved.Location)} takes {DayLoad.Format(own)} on {VisitDueDto.Name(scheduled)}."
+            : $"{stop.Describe(saved.Location)} takes its usual time on {VisitDueDto.Name(scheduled)}.";
         return ShowSaved(stop.LocationId);
     }
 
@@ -157,8 +157,8 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
         }
 
         Message = day is { } scheduled
-            ? $"{PlannedLocationDto.Describe(saved.Location, stop)} is scheduled for {PlannerDto.Name(scheduled)}."
-            : $"{PlannedLocationDto.Describe(saved.Location, stop)} is off its day and needs another.";
+            ? $"{stop.Describe(saved.Location)} is scheduled for {VisitDueDto.Name(scheduled)}."
+            : $"{stop.Describe(saved.Location)} is off its day and needs another.";
         if (from is { } movedFrom && day is { } movedTo)
             (MovedTownId, MovedFrom, MovedTo) =
                 (saved.TownId, movedFrom.ToDateTime(TimeOnly.MinValue), movedTo.ToDateTime(TimeOnly.MinValue));

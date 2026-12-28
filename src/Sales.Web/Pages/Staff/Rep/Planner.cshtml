@@ -22,8 +22,8 @@
 @if (Model.Late is { } late)
 {
     <div class="alert alert-warning" id="late-visit" role="alert">
-        <strong>@PlannedLocationDto.Describe(late.Location, late.Stop) @(late.DueBy < planner.Today ? "was" : "is") due by @VisitDueDto.Format(late.DueBy).</strong><br />
-        @PlannerDto.Name(late.Day) is after that. Nothing is saved yet.
+        <strong>@late.Stop.Describe(late.Location) @(late.DueBy < planner.Today ? "was" : "is") due by @VisitDueDto.Format(late.DueBy).</strong><br />
+        @VisitDueDto.Name(late.Day) is after that. Nothing is saved yet.
         @foreach (CampaignDto campaign in late.LateFor)
         {
             <partial name="_Campaign" model="campaign" />
@@ -57,8 +57,8 @@
         <input type="hidden" name="from" value="@PlannerModel.Iso(move.From)" />
         <input type="hidden" name="day" value="@PlannerModel.Iso(move.To)" />
         <fieldset class="choices">
-            <legend>Move your other visits in @move.Town.Name to @PlannerDto.Name(move.To) too?</legend>
-            <p>They are still on @PlannerDto.Name(move.From).</p>
+            <legend>Move your other visits in @move.Town.Name to @VisitDueDto.Name(move.To) too?</legend>
+            <p>They are still on @VisitDueDto.Name(move.From).</p>
             <div class="options review">
                 @foreach (TownMoveVisit visit in move.Visits)
                 {
@@ -101,7 +101,7 @@
                 <li class="@(day == planner.Today ? "today" : null)" data-day="@(day >= planner.Today && !planner.IsOff(day) ? PlannerModel.Iso(day) : null)">
                     <h3>
                         <span class="day-mark @PlannerDto.Style(day)" aria-hidden="true">@PlannerDto.Mark(day)</span>
-                        <time datetime="@PlannerModel.Iso(day)">@PlannerDto.Name(day)</time>@(day == planner.Today ? " (today)" : null)
+                        <time datetime="@PlannerModel.Iso(day)">@VisitDueDto.Name(day)</time>@(day == planner.Today ? " (today)" : null)
                     </h3>
                     @if (planner.IsOff(day))
                     {

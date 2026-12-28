@@ -1,0 +1,19 @@
+@* What the app is doing or has to say, wherever the rep is. *@
+@inject TabletDay Day
+
+<div role="status">
+    @if (Day.Progress is { } progress)
+    {
+        <p>@progress</p>
+    }
+    else if (Day.Message is { } message)
+    {
+        <div class="alert @(message.IsProblem ? "alert-warning" : "alert-success")">
+            @message.Text
+            @if (message.AsksToSignIn)
+            {
+                <p class="actions"><button type="button" class="btn btn-secondary" @onclick="Day.SignInAsync">Sign in again</button></p>
+            }
+        </div>
+    }
+</div>
