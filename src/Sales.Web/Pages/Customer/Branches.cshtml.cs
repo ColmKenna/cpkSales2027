@@ -338,7 +338,7 @@ public sealed class BranchesModel(BuyerClient api) : BuyerPageModel(api)
         if (page is not (null or PageResult))
             return RowProblem(HttpStatusCode.ServiceUnavailable, "Not saved. Reload this page.");
         return RowProblem(HttpStatusCode.BadRequest, page is not null
-            ? BranchQuantityForm.DescribeProblems(ModelState, Order.ChosenBranches)
+            ? BranchQuantityProblems.DescribeProblems(ModelState, Order.ChosenBranches)
             : Product is null ? "Not saved, because this can't be ordered now." : RefusedLine);
     }
 

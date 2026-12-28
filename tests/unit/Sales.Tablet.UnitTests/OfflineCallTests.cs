@@ -238,8 +238,8 @@ public sealed class OfflineCallTests : IAsyncLifetime
     public async Task Should_SendAfterSigningIn_When_TheSessionHasEnded()
     {
         await SavePhoneCallsAsync(2);
-        _tablet.Clock.Advance(TimeSpan.FromHours(2));
         _tablet.CanRenew = false;
+        _tablet.Clock.Advance(TimeSpan.FromHours(2));
         await SyncAsync();
         Assert.Contains("Sign in again to send 2 Calls.", _screen.Markup);
         Assert.Empty(_tablet.CallsSent);

@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228073433_CoverRepOwnedLocations")]
-partial class _20261228073433_CoverRepOwnedLocations
+[Migration("20261228080247_AddBranchOrderHandovers")]
+partial class _20261228080247_AddBranchOrderHandovers
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -761,10 +761,7 @@ partial class _20261228073433_CoverRepOwnedLocations
                     .IsUnique()
                     .HasFilter("RegionId IS NOT NULL AND EndedAtUtc IS NULL");
 
-                var index = b.HasIndex("RepId")
-                    .HasFilter("EndedAtUtc IS NULL");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RegionId", "CountyId", "TownId", "LocationId" });
+                b.HasIndex("RepId");
 
                 b.HasIndex("TownId")
                     .IsUnique()
@@ -1023,16 +1020,14 @@ partial class _20261228073433_CoverRepOwnedLocations
 
                 b.HasIndex("MasterLocationId");
 
+                b.HasIndex("TownId");
+
                 b.HasIndex("TypeId");
 
                 var index = b.HasIndex("CustomerId", "NormalizedName", "TownId")
                     .IsUnique();
 
                 SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Name" });
-
-                var index0 = b.HasIndex("TownId", "NormalizedName", "Id");
-
-                SqlServerIndexBuilderExtensions.IncludeProperties(index0, new[] { "Name", "CustomerId" });
 
                 b.ToTable("Locations", t =>
                     {
@@ -2102,6 +2097,48 @@ partial class _20261228073433_CoverRepOwnedLocations
                     {
                         t.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0");
                     });
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.BranchOrderHandover", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CapturedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.PrimitiveCollection<string>("Changes")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("MasterLocationId");
+
+                b.HasIndex("SnapshotId");
+
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("BranchOrderHandovers");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Tablet.RepSnapshot", b =>
@@ -4549,6 +4586,31 @@ partial class _20261228073433_CoverRepOwnedLocations
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.BranchOrderHandover", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("MasterLocation");
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Tablet.RepSnapshot", b =>

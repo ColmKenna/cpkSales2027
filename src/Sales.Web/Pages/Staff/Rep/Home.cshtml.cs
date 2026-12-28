@@ -14,23 +14,6 @@ public sealed class HomeModel(RepClient api, CustomerAccessClient access) : Staf
     /// <summary>The customers' online ordering accounts, with those that wait for a manager last.</summary>
     public CustomerRequest[] Requests { get; private set; } = [];
 
-    /// <summary>What is in the closed list of requests, such as "1 expired invitation, 2 declined".</summary>
-    public string RequestsText
-    {
-        get
-        {
-            int expired = Requests.Count(request => request.RenewalRequested);
-            int awaiting = Requests.Count(request => request.IsAwaiting);
-            int declined = Requests.Length - expired - awaiting;
-            return string.Join(", ", new[]
-            {
-                expired == 0 ? null : expired == 1 ? "1 expired invitation" : $"{expired} expired invitations",
-                declined == 0 ? null : $"{declined} declined",
-                awaiting == 0 ? null : $"{awaiting} awaiting approval"
-            }.OfType<string>());
-        }
-    }
-
     /// <summary>How many overdue visits, and how many due soon, are in view before the rep asks for the others.</summary>
     public const int FirstVisits = 10;
 

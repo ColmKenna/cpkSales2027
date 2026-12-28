@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -26,6 +27,8 @@ internal sealed class SnapshotStore(
     GeographyStore geography,
     PlannerStore planner,
     ScheduleConflictStore conflicts,
+    ChainStore chains,
+    IOptions<SyncReminderOptions> reminders,
     BusinessCalendar calendar)
 {
     /// <summary>How many calls there are of each location.</summary>
@@ -66,7 +69,8 @@ internal sealed class SnapshotStore(
             await planner.ReadAsync(rep.Id, null, PlannerWeeks, cancellationToken) with
             {
                 Conflicts = await conflicts.ListOpenAsync(rep.Id, cancellationToken)
-            });
+            },
+            reminders.Value.LateFrom);
 
         db.RepSnapshots.Add(new RepSnapshot
         {
@@ -138,6 +142,8 @@ internal sealed class SnapshotStore(
         IReadOnlyDictionary<int, RepPosition> taken = await positions.ReadLatestAsync(ids, repId, cancellationToken);
         (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
             await ReadLowStockLevelsAsync(ids, [.. countable.Select(product => product.Id)], cancellationToken);
+        IReadOnlyDictionary<int, SnapshotChain> chainOf =
+            await ReadChainsAsync(ids, repId, [.. countable.Select(product => product.Id)], cancellationToken);
         ILookup<int, int> tiersOf = await pricing.ReadTiersOfAsync(
             [.. details.Values.Select(location => location.CustomerId).Distinct()], cancellationToken);
         return (
@@ -160,8 +166,44 @@ internal sealed class SnapshotStore(
                 taken.GetValueOrDefault(match.Id),
                 details[match.Id] is { Latitude: { } latitude, Longitude: { } longitude }
                     ? new GeoPosition(latitude, longitude)
-                    : null))
+                    : null,
+                chainOf.GetValueOrDefault(match.Id)))
         ], levels, tiersOf);
+    }
+
+    /// <summary>Reads the chains one by one, because a rep has only a few Master Locations.</summary>
+    /// <param name="visible">The products that the snapshot has.</param>
+    private async Task<IReadOnlyDictionary<int, SnapshotChain>> ReadChainsAsync(
+        int[] locationIds, string repId, HashSet<Guid> visible, CancellationToken cancellationToken)
+    {
+        Dictionary<int, int> branchesOf = await db.Locations.AsNoTracking()
+            .Where(l => l.MasterLocationId != null && locationIds.Contains(l.MasterLocationId.Value))
+            .GroupBy(l => l.MasterLocationId!.Value)
+            .Select(branches => new { MasterId = branches.Key, Count = branches.Count() })
+            .ToDictionaryAsync(chain => chain.MasterId, chain => chain.Count, cancellationToken);
+        HashSet<int> started = await db.MultiBranchOrders.Where(order => order.RepId == repId)
+            .Select(order => order.MasterLocationId)
+            .ToHashSetAsync(cancellationToken);
+        Dictionary<int, SnapshotChain> chainOf = [];
+        foreach ((int masterId, int count) in branchesOf)
+        {
+            IReadOnlyList<ChainBranch> branches = await chains.ReadBranchesAsync(masterId, repId, cancellationToken);
+            IReadOnlyList<RepRange> agreed = await products.ReadAgreedRangesAsync(repId, masterId, cancellationToken);
+            int[] rangeIds = [.. agreed.Select(range => range.Id)];
+            ILookup<int, Guid> productsOf = (await db.RangeProducts.AsNoTracking()
+                    .Where(link => rangeIds.Contains(link.RangeId))
+                    .Select(link => new { link.RangeId, link.ProductId })
+                    .ToListAsync(cancellationToken))
+                .Where(link => visible.Contains(link.ProductId))
+                .ToLookup(link => link.RangeId, link => link.ProductId);
+            chainOf[masterId] = new SnapshotChain(
+                branches,
+                count - branches.Count,
+                [.. agreed.Select(range => new SnapshotRange(range.Id, range.Name, [.. productsOf[range.Id]]))],
+                started.Contains(masterId));
+        }
+
+        return chainOf;
     }
 
     private async Task<ILookup<int, SnapshotCall>> ReadRecentCallsAsync(

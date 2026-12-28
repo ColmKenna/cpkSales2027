@@ -57,6 +57,10 @@
                         {
                             <div class="notice">Usually about @Units.Describe(usual, line.Unit) here</div>
                         }
+                        @if (Order is not null && product is { IsOrderable: true, RunOutRemaining: { } left } && line.Amount > left)
+                        {
+                            <div class="notice">This is more than was left at your last Sync. You can still order it, but Head Office may supply less.</div>
+                        }
                     </div>
                     <div class="buy">
                         <label for="@id">@(line.IsFree ? "Free quantity" : "Quantity")@Units.LabelSuffix(line.Unit)

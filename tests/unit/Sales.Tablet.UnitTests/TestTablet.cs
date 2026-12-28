@@ -77,6 +77,15 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     /// <summary>Every request with a Lead, a Prospect, a position or a moved visit, whatever the answer was.</summary>
     public List<(string Path, JsonElement Work)> OthersSent { get; } = [];
 
+    /// <summary>The products that the API says more is ordered of than there is.</summary>
+    public Guid[] Oversold { get; set; } = [];
+
+    /// <summary>The customers' requests for online ordering that the API has.</summary>
+    public List<CustomerRequest> Requests { get; } = [];
+
+    /// <summary>How often the app asked for those.</summary>
+    public int RequestReads { get; private set; }
+
     /// <summary>Where the tablet is, or why it can't tell.</summary>
     public PositionResult Position { get; set; } = new(PositionStatus.NotFound);
 
@@ -203,9 +212,18 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                 return ApiStatus == HttpStatusCode.OK
                     ? Answer(Day(request.Headers.Authorization.Parameter!.Split('-')[1]))
                     : new HttpResponseMessage(ApiStatus);
+            case "https://api.test/api/v1/staff/rep/online-ordering":
+                RequestReads++;
+                return Answer(Requests);
+            case { } address when address.EndsWith("/captured-invitations", StringComparison.Ordinal):
+                HttpResponseMessage answer = await SaveOtherAsync(request, "captured-invitations", cancellationToken);
+                if (answer.IsSuccessStatusCode)
+                    Requests.RemoveAll(asked => address.Contains($"/{asked.ContactId}/", StringComparison.Ordinal));
+                return answer;
             case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
                 return await SaveOrderAsync(request, cancellationToken);
-            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions" or "visit-moves":
+            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions" or "visit-moves"
+                or "captured-branch-orders":
                 return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
             case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
                 return await SaveCallAsync(request, cancellationToken);
@@ -242,7 +260,8 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             id = OrdersSaved[submission],
             cutOffAt = new DateTimeOffset(2026, 12, 28, 17, 0, 0, TimeSpan.Zero),
             changes = Changes,
-            offSaleIds = OffSale
+            offSaleIds = OffSale,
+            oversoldIds = Oversold
         });
     }
 
@@ -359,7 +378,8 @@ internal static class Days
                 [
                     Stop(2, "Harbour Chemist", "Byrne Ltd", Arklow, null, Visit(62, overdue, today)),
                     Stop(1, "Murphy's Pharmacy", "Murphy Group", Rathdrum, 30, Visit(61, due, today) with { ScheduledOn = today })
-                ]));
+                ]),
+            new TimeOnly(16, 0));
     }
 
     /// <summary>What the planner has of a location with its usual visits.</summary>
@@ -392,7 +412,7 @@ internal static class Days
     public static SnapshotLocation Location(
         int id, string name, string customer, TownDto town, params VisitDueDto[] visitsDue) =>
         new(new RepLocationMatchDto(id, name, customer, town.Name, false, false, null, false), town, null, visitsDue,
-            [], [], null, [], null, [], customer == "Byrne Ltd" ? 20 : 10, [], [], [], null, new PositionDto(52.9, -6.2));
+            [], [], null, [], null, [], customer == "Byrne Ltd" ? 20 : 10, [], [], [], null, new PositionDto(52.9, -6.2), null);
 
     /// <summary>Changes one location of a day.</summary>
     public static RepSnapshot With(this RepSnapshot day, int id, Func<SnapshotLocation, SnapshotLocation> change) =>

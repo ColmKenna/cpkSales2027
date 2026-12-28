@@ -59,8 +59,16 @@ internal readonly record struct CapturedOrderResult(CapturedOrderStatus Status, 
 /// <summary>What the rep can tell the customer about an order that has just arrived.</summary>
 /// <param name="CutOffAt">When it is accepted, in the reps' local time. Null when it no longer waits for that.</param>
 /// <param name="OffSaleIds">The products that the cut-off will take off, because Head Office took them off sale.</param>
+/// <param name="OversoldIds">
+///     The products in run-out of which more is ordered now than there is. They stay on the order, and Head Office decides
+///     who gets less once it is accepted.
+/// </param>
 internal sealed record CapturedOrderOutcome(
-    int Id, DateTimeOffset? CutOffAt, IReadOnlyList<CaptureChange> Changes, IReadOnlyList<Guid> OffSaleIds);
+    int Id,
+    DateTimeOffset? CutOffAt,
+    IReadOnlyList<CaptureChange> Changes,
+    IReadOnlyList<Guid> OffSaleIds,
+    IReadOnlyList<Guid> OversoldIds);
 
 /// <summary>
 ///     Saves the orders that a rep finished on a tablet, at the prices and offers that they agreed there. An order is
@@ -220,17 +228,26 @@ internal sealed class CapturedOrderStore(
         if (order.HasFree && await orders.IsOverFreeAllowanceAsync(repId, cancellationToken))
             changes.Add(CaptureChange.OverFreeAllowance);
         bool isWaiting = order.State == LocationOrderState.Pending;
+        Guid[] productIds = [.. order.ProductIds.Distinct()];
+        Guid[] offSale = isWaiting
+            ?
+            [
+                .. (await products.ReadAsync(repId, productIds, cancellationToken))
+                    .Where(product => product.IsRemovedAtCutOff)
+                    .Select(product => product.Id)
+            ]
+            : [];
         return new CapturedOrderOutcome(
             orderId,
             isWaiting ? BusinessCalendar.ToLocal(cutOff.NextAfter(order.SubmittedAtUtc!.Value)) : null,
             changes,
+            offSale,
             isWaiting
-                ?
-                [
-                    .. (await products.ReadAsync(repId, [.. order.ProductIds.Distinct()], cancellationToken))
-                        .Where(product => product.IsRemovedAtCutOff)
-                        .Select(product => product.Id)
-                ]
+                ? await db.RunOutStocks()
+                    .Where(stock => productIds.Contains(stock.ProductId) && !offSale.Contains(stock.ProductId) &&
+                        stock.Remaining < 0m)
+                    .Select(stock => stock.ProductId)
+                    .ToListAsync(cancellationToken)
                 : []);
     }
 

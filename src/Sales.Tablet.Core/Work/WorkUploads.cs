@@ -36,7 +36,8 @@ public sealed record UploadResult(
 /// <summary>What the server answers when it has something that the rep recorded.</summary>
 /// <param name="Changes">
 ///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
-///     LeadSettled, PositionReplaced or VisitMovedLater. It was saved all the same.
+///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled or CannotInvite. It was
+///     saved all the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
@@ -46,12 +47,16 @@ public sealed record SentWork(int Id, string[] Changes)
     /// <summary>The products that the cut-off will take off an Order.</summary>
     public Guid[] OffSaleIds { get; init; } = [];
 
+    /// <summary>The products in run-out of which more is ordered now than there is.</summary>
+    public Guid[] OversoldIds { get; init; } = [];
+
     /// <summary>Why a visit that the rep moved stays as the office has it: see <see cref="ScheduleConflictDto.Reason" />.</summary>
     public string[] Conflicts { get; init; } = [];
 
     /// <param name="kind">See <see cref="CapturedWork.Kind" />.</param>
     public static string? Describe(string change, string kind) => change switch
     {
+        "LocationReassigned" when kind == "Multi-branch order" => "This Location was no longer yours when the Multi-branch order was sent, so you can't open it on the website. It is saved there in case you get the Location back. Ask your Sales Manager who takes the order now.",
         "LocationReassigned" => $"This Location was no longer yours when the {kind} was sent. The {kind} is saved all the same.",
         "LocationClosed" => $"Head Office had closed this Location for good when the {kind} was sent.",
         "VisitSettled" when kind == "Visit move" => "The visit had been made or missed already, so it did not move.",
@@ -60,6 +65,10 @@ public sealed record SentWork(int Id, string[] Changes)
         "LeadSettled" => "The Lead had been closed or converted already, or never arrived. The Prospect is saved without it.",
         "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
         "VisitMovedLater" => "You chose another day for this visit on the website after this, so that one counts.",
+        "OrderMerged" => "You had a multi-branch order for this chain on the website already, so this one was added to it. For a product that is on both, the quantities from this tablet count for the branches here. Check it on the website before you save the Draft Orders.",
+        "BranchesLeft" => "Some of these branches have been closed for good or have left the chain. They get no Draft Order.",
+        "RequestSettled" => "The customer's request had been answered already, so no other invitation was sent.",
+        "CannotInvite" => "No invitation was sent. This customer's Location is no longer yours or is closed for good, or they are no longer a contact there.",
         _ => null
     };
 }
