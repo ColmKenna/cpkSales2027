@@ -44,6 +44,9 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
         Unreadable = unreadable;
     }
 
+    /// <summary>Counts what was not sent from this tablet, whoever recorded it.</summary>
+    internal Task<int> CountUnsentHereAsync() => files.CountUnsentAsync();
+
     /// <summary>Hides what the rep recorded. It stays on the tablet.</summary>
     public void Close()
     {

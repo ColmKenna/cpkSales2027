@@ -48,6 +48,20 @@ public sealed class SnapshotFiles(TabletSettings settings)
             File.Delete(PathOf(repId, earlier));
     }
 
+    /// <summary>Deletes what the rep downloaded, which has nothing that they recorded.</summary>
+    public void Delete(string repId)
+    {
+        try
+        {
+            for (int format = 1; format <= Format; format++)
+                File.Delete(PathOf(repId, format));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The rep never downloaded any, or it stays out of reach until they sign in again.
+        }
+    }
+
     private string PathOf(string repId, int format = Format) =>
         Path.Combine(Folder, $"{DeviceFile.NameFor(repId)}.{format}.json");
 }

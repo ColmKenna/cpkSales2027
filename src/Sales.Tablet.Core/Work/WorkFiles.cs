@@ -36,6 +36,29 @@ public sealed class WorkFiles<T>(TabletSettings settings, string name, JsonTypeI
         return (items, unreadable);
     }
 
+    /// <summary>Counts what every rep who used the tablet did not send. Damaged files don't count.</summary>
+    public async Task<int> CountUnsentAsync()
+    {
+        int unsent = 0;
+        string root = Path.Combine(settings.Folder, name);
+        foreach (string path in Directory.Exists(root)
+                     ? Directory.GetFiles(root, "*.json", SearchOption.AllDirectories)
+                     : [])
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize(await File.ReadAllBytesAsync(path), json)?.IsUnsent == true)
+                    unsent++;
+            }
+            catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+            {
+                // Its own rep is told about it.
+            }
+        }
+
+        return unsent;
+    }
+
     public Task WriteAsync(T item, byte[] content) => DeviceFile.WriteAsync(PathOf(item), content);
 
     public void Delete(T item) => File.Delete(PathOf(item));

@@ -22,4 +22,6 @@ internal sealed class DeviceSecrets(ILogger<DeviceSecrets> logger) : ITabletSecr
     }
 
     public Task WriteAsync(string key, string value) => SecureStorage.Default.SetAsync(key, value);
+
+    public void Delete(string key) => SecureStorage.Default.Remove(key);
 }

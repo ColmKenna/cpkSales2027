@@ -173,7 +173,7 @@ public sealed class TabletDayTests : IDisposable
 
         await SignInAsync(screen);
 
-        Assert.Equal("Download your day", screen.Find("h1").TextContent);
+        Assert.Equal("Sign in", screen.Find("h1").TextContent);
         Assert.Contains("This account can't open the reps' work.", screen.Markup);
     }
 
