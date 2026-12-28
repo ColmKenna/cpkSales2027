@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc.ModelBinding;
-using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff;
 

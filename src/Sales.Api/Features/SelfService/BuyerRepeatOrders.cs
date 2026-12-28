@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
-using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.SelfService;
