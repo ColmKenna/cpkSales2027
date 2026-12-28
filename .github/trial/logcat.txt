@@ -1,0 +1,420 @@
+I chromium: [INFO:child_process_service.cc(70)] ChildProcessService: Exiting child process.
+12-28 03:19:59.259   578  1007 I ActivityManager: Killing 6350:com.android.chrome:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:4/u0a146i-8999 (adj 0): isolated not needed
+12-28 03:19:59.457     0     0 I binder  : undelivered transaction 414710, process died.
+12-28 03:19:59.460     0     0 I binder  : undelivered transaction 414711, process died.
+12-28 03:19:59.461     0     0 I binder  : undelivered transaction 414709, process died.
+12-28 03:19:59.270  6305  6305 I Zygote  : Process 6350 exited cleanly (0)
+12-28 03:19:59.274   578   614 I libprocessgroup: Removed cgroup /sys/fs/cgroup/uid_90001/pid_6350
+12-28 03:19:59.275   578   601 D DisplayManagerService: Drop pending events for gone uid 90001
+12-28 03:19:59.371  4672  4681 I HWUI    : Davey! duration=2333ms; Flags=0, FrameTimelineVsyncId=27350, IntendedVsync=526701951487, Vsync=528501951415, InputEventId=0, HandleInputStart=528504388219, AnimationStart=528504389051, PerformTraversalsStart=528504683060, DrawStart=528546114309, FrameDeadline=527418618125, FrameInterval=528504242868, FrameStartTime=16666666, SyncQueued=528547857400, SyncStart=528550001790, IssueDrawCommandsStart=528550240064, SwapBuffers=528906231267, FrameCompleted=529037979645, DequeueBufferDuration=11044529, QueueBufferDuration=677033, GpuCompleted=529037775424, SwapBuffersCompleted=529037979645, DisplayPresentTime=0, CommandSubmissionCompleted=528906231267, 
+12-28 03:19:59.641  1455  2807 W ContentCaptureEvent: Text is not a SpannableString.
+12-28 03:19:59.656  4672  4821 I HWUI    : Davey! duration=2649ms; Flags=1, FrameTimelineVsyncId=27350, IntendedVsync=526701951487, Vsync=528501951415, InputEventId=0, HandleInputStart=528504388219, AnimationStart=528504389051, PerformTraversalsStart=528504683060, DrawStart=529077852163, FrameDeadline=526718618153, FrameInterval=528504242868, FrameStartTime=16666666, SyncQueued=529078502966, SyncStart=529079043705, IssueDrawCommandsStart=529079112073, SwapBuffers=529230079756, FrameCompleted=529352124016, DequeueBufferDuration=1934, QueueBufferDuration=139340, GpuCompleted=529352124016, SwapBuffersCompleted=529341356932, DisplayPresentTime=16960825855817, CommandSubmissionCompleted=529230079756, 
+12-28 03:19:59.663  4672  4672 W chromium: [WARNING:compositor_view.cc(339)] Child process died (type=6) pid=6350)
+12-28 03:19:59.690  4672  4672 D HWUI    : --- Failed to create image decoder with message 'unimplemented'
+12-28 03:19:59.692  4672  4672 D HWUI    : --- Failed to create image decoder with message 'unimplemented'
+12-28 03:19:59.694  4672  4672 D HWUI    : --- Failed to create image decoder with message 'unimplemented'
+12-28 03:19:59.697   578  2070 D FileUtils: Rounded bytes from 4110737408 to 8000000000
+12-28 03:19:59.733  4672  4672 D HWUI    : --- Failed to create image decoder with message 'unimplemented'
+12-28 03:19:59.735  4672  4672 D HWUI    : --- Failed to create image decoder with message 'unimplemented'
+12-28 03:19:59.774   374  6374 I resolv  : GetAddrInfoHandler::run: {103 786535 103 983143 10143 0}
+12-28 03:19:59.780   374  6375 I resolv  : res_nmkquery: (QUERY, IN, AAAA)
+12-28 03:19:59.780   374  6376 I resolv  : res_nmkquery: (QUERY, IN, A)
+12-28 03:19:59.826   430   430 I WVCdm   : [cdm_engine.cpp(1194):HandleProvisioningResponse] response_size = 4796, security_level = Default
+12-28 03:19:59.921   374  6376 I resolv  : res_nsend: used send_dg 176 terrno: 0
+12-28 03:19:59.921   374  6376 I resolv  : doQuery: rcode=0, ancount=8, return value=176
+12-28 03:19:59.926   374  6375 I resolv  : res_nsend: used send_dg 272 terrno: 0
+12-28 03:19:59.926   374  6375 I resolv  : doQuery: rcode=0, ancount=8, return value=272
+12-28 03:19:59.943   430   430 I WVCdm   : [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:19:59.944  1406  2889 D TrafficStats: tagSocket(137) with statsTag=0x30004901, statsUid=10143
+12-28 03:19:59.960  4672  4754 W chromium: [WARNING:ev_root_ca_metadata.cc(119)] Not implemented
+12-28 03:19:59.967  4672  4763 I cr_media: Create MediaDrmBridge with level L1 and origin B3D7C8DA588C013E2F4E5564C1DF7D35
+12-28 03:19:59.969  4672  4763 I DrmHalHidl: No hidl drm factories found
+12-28 03:19:59.976  1194  1657 D EGL_emulation: app_time_stats: avg=18166.24ms min=40.79ms max=54400.43ms count=3
+12-28 03:19:59.979   162   162 I hwservicemanager: getTransport: Cannot find entry android.hardware.drm@1.0::IDrmFactory/default in either framework or device VINTF manifest.
+12-28 03:20:00.015  4672  4763 E DrmHalHidl: Failed to find passthrough drm factories
+12-28 03:20:00.016  4672  4763 I DrmUtils: found IDrmFactory. Instance name:[android.hardware.drm.IDrmFactory/clearkey]
+12-28 03:20:00.016  4672  4763 I DrmUtils: found IDrmFactory. Instance name:[android.hardware.drm.IDrmFactory/widevine]
+12-28 03:20:00.016   430   430 I WVCdm   : [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.023  4672  4763 I DrmHalHidl: No hidl drm factories found
+12-28 03:20:00.033  4672  4672 I cr_CompositorSurfaceMgr: SurfaceState : detach from parent : 0
+12-28 03:20:00.034  4672  4672 E cr_CompositorSurfaceMgr: surfaceDestroyed format : 0
+12-28 03:20:00.054   162   162 I hwservicemanager: getTransport: Cannot find entry android.hardware.drm@1.0::IDrmFactory/default in either framework or device VINTF manifest.
+12-28 03:20:00.060  4672  4763 E DrmHalHidl: Failed to find passthrough drm factories
+12-28 03:20:00.082  4672  4763 I DrmUtils: found IDrmFactory. Instance name:[android.hardware.drm.IDrmFactory/clearkey]
+12-28 03:20:00.082  4672  4763 I DrmUtils: found IDrmFactory. Instance name:[android.hardware.drm.IDrmFactory/widevine]
+12-28 03:20:00.082   430   430 I WVCdm   : [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.082   430   430 I WVCdm-DrmFactory: [app][com.android.chrome] calling virtual ::ndk::ScopedAStatus wvdrm::hardware::drm::widevine::WVDrmFactory::createDrmPlugin(const Uuid &, const string &, std::shared_ptr< ::aidl::android::hardware::drm::IDrmPlugin> *)
+12-28 03:20:00.089   430   430 D WVCdm   : [cdm_engine.cpp(583):QueryStatus] security_level = Default, query_token = WidevineCdmVersion
+12-28 03:20:00.089   430   430 D WVCdm   : [cdm_engine.cpp(583):QueryStatus] security_level = Default, query_token = SecurityLevel
+12-28 03:20:00.311  4672  4701 D SharedPreferencesImpl: Time required to fsync /data/user/0/com.android.chrome/shared_prefs/com.android.chrome_preferences.xml: [<1: 0, <2: 3, <4: 0, <8: 7, <16: 4, <32: 6, <64: 3, <128: 7, <256: 1, <512: 2, <1024: 0, <2048: 0, <4096: 0, <8192: 0, <16384: 0, >=16384: 0]
+12-28 03:20:00.311  4672  4672 W .android.chrome: Long monitor contention with owner queued-work-looper (4701) at void android.app.QueuedWork.processPendingWork()(QueuedWork.java:300) waiters=0 in void android.app.QueuedWork.processPendingWork() for 276ms
+12-28 03:20:00.420  1194  1627 D SharedPreferencesImpl: Time required to fsync /data/user/0/com.google.android.apps.nexuslauncher/shared_prefs/com.android.launcher3.prefs.xml: [<1: 1, <2: 1, <4: 1, <8: 3, <16: 1, <32: 0, <64: 2, <128: 2, <256: 2, <512: 1, <1024: 0, <2048: 0, <4096: 0, <8192: 0, <16384: 0, >=16384: 0]
+12-28 03:20:00.428   430   430 I WVCdm   : [(0):] L3 Terminate.
+12-28 03:20:00.435   430   430 D WVCdm   : [cdm_engine.cpp(583):QueryStatus] security_level = Default, query_token = SecurityLevel
+12-28 03:20:00.435   430   430 I WVCdm   : [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.445   430   430 I WVCdm   : [oemcrypto_adapter_dynamic.cpp(826):Initialize] Level 3 Build Info (v18): {"soc_vendor":"L3_33100","soc_model":"X86 64 bit","ta_ver":"18.1.0+Feb 20 2024_20:28:28_","uses_opk":false,"tee_os":"none","tee_os_ver":"0.0.0","form_factor":"L3","implementer":"Widevine","fused":false}
+12-28 03:20:00.454   430  6381 I WVCdm   : [(0):] Level3 Library 33100 Feb 20 2024 20:28:28
+12-28 03:20:00.461  4672  4672 I ContentCaptureHelper: Setting logging level to DEBUG
+12-28 03:20:00.461  4672  4672 D ContentCaptureManager: setFlushViewTreeAppearingEventDisabled(): setting to false
+12-28 03:20:00.465   935  1074 D EGL_emulation: app_time_stats: avg=3016.19ms min=1.85ms max=32923.62ms count=11
+12-28 03:20:00.474   430   430 I WVCdm   : [oemcrypto_adapter_dynamic.cpp(841):Initialize] L3 Initialized. Trying L1.
+12-28 03:20:00.474   430   430 W WVCdm   : [oemcrypto_adapter_dynamic.cpp(854):Initialize] Could not load oemcrypto from path liboemcrypto.so.  dlopen failed: library "liboemcrypto.so" not found
+12-28 03:20:00.474   430   430 W WVCdm   : [oemcrypto_adapter_dynamic.cpp(858):Initialize] Could not load oemcrypto. Falling back to L3.
+12-28 03:20:00.474   430   430 E WVCdm   : [oemcrypto_adapter_dynamic.cpp(1326):ValidateOrInstallL1KeyboxOrCert] L1 not initialized. Falling back to L3
+12-28 03:20:00.474   430   430 I WVCdm   : [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.474   430   430 W WVCdm   : [oemcrypto_adapter_dynamic.cpp(1531):OEMCrypto_InitializeAndCheckKeybox] Keybox error: 25. Falling back to L3.
+12-28 03:20:00.474   430   430 I WVCdm   : [oemcrypto_adapter_dynamic.cpp(890):Level1Terminate] L1 Terminate not needed
+12-28 03:20:00.475   430   430 D WVCdm   : [crypto_session.cpp(444):CacheVersion] OEMCrypto version (default security level): 18.3
+12-28 03:20:00.475   430   430 D WVCdm   : [crypto_session.cpp(453):CacheVersion] OEMCrypto version (L3 security level): 18.3
+12-28 03:20:00.475   430   430 E WVCdm   : App requested L1 security on a non-L1 device.
+12-28 03:20:00.517  4672  4763 D DrmHalAidl: framework logs size 16; plugin logs size 100
+12-28 03:20:00.517  4672  4763 E cr_media: Failed to set security level L1
+12-28 03:20:00.517  4672  4763 E cr_media: java.lang.IllegalArgumentException: {}: BAD_VALUE
+12-28 03:20:00.517  4672  4763 E cr_media: cdm err: 0, oem err: 0, ctx: 0
+12-28 03:20:00.517  4672  4763 E cr_media: ============================== Beginning of DRM Plugin Log ==============================
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:12:21.369 W [oemcrypto_adapter_dynamic.cpp(858):Initialize] Could not load oemcrypto. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:12:21.369 I [oemcrypto_adapter_dynamic.cpp(890):Level1Terminate] L1 Terminate not needed
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:12:21.369 W [oemcrypto_adapter_dynamic.cpp(1531):OEMCrypto_InitializeAndCheckKeybox] Keybox error: 25. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:12:21.369 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:12:21.369 E [oemcrypto_adapter_dynamic.cpp(1326):ValidateOrInstallL1KeyboxOrCert] L1 not initialized. Falling back to L3
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:12:21.389 I [(0):] L3 Terminate.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.821 I No hidl drm factories found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.826 E Failed to find passthrough drm factories
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.876 I [(0):] Level3 Library 33100 Feb 20 2024 20:28:28
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.876 I [oemcrypto_adapter_dynamic.cpp(826):Initialize] Level 3 Build Info (v18): {"soc_vendor":"L3_33100","soc_model":"X86 64 bit","ta_ver":"18.1.0+Feb 20 2024_20:28:28_","uses_opk":false,"tee_os":"none","tee_os_ver":"0.0.0","form_factor":"L3","implementer":"Widevine","fused":false}
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.876 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.876 I [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.878 E [oemcrypto_adapter_dynamic.cpp(1326):ValidateOrInstallL1KeyboxOrCert] L1 not initialized. Falling back to L3
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.878 W [oemcrypto_adapter_dynamic.cpp(858):Initialize] Could not load oemcrypto. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.878 W [oemcrypto_adapter_dynamic.cpp(854):Initialize] Could not load oemcrypto from path liboemcrypto.so.  dlopen failed: library "liboemcrypto.so" not found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.878 I [oemcrypto_adapter_dynamic.cpp(841):Initialize] L3 Initialized. Trying L1.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.879 I [oemcrypto_adapter_dynamic.cpp(890):Level1Terminate] L1 Terminate not needed
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.879 I No hidl drm factories found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.879 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.879 W [oemcrypto_adapter_dynamic.cpp(1531):OEMCrypto_InitializeAndCheckKeybox] Keybox error: 25. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.894 E Failed to find passthrough drm factories
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.899 I [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.927 I [(0):] L3 Terminate.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.941 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.941 I [oemcrypto_adapter_dynamic.cpp(826):Initialize] Level 3 Build Info (v18): {"soc_vendor":"L3_33100","soc_model":"X86 64 bit","ta_ver":"18.1.0+Feb 20 2024_20:28:28_","uses_opk":false,"tee_os":"none","tee_os_ver":"0.0.0","form_factor":"L3","implementer":"Widevine","fused":false}
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.941 I [(0):] Level3 Library 33100 Feb 20 2024 20:28:28
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.946 I [oemcrypto_adapter_dynamic.cpp(841):Initialize] L3 Initialized. Trying L1.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.946 W [oemcrypto_adapter_dynamic.cpp(854):Initialize] Could not load oemcrypto from path liboemcrypto.so.  dlopen failed: library "liboemcrypto.so" not found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.946 W [oemcrypto_adapter_dynamic.cpp(858):Initialize] Could not load oemcrypto. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.946 E [oemcrypto_adapter_dynamic.cpp(1326):ValidateOrInstallL1KeyboxOrCert] L1 not initialized. Falling back to L3
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.946 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.946 W [oemcrypto_adapter_dynamic.cpp(1531):OEMCrypto_InitializeAndCheckKeybox] Keybox error: 25. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.946 I [oemcrypto_adapter_dynamic.cpp(890):Level1Terminate] L1 Terminate not needed
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.970 W [device_files.cpp(2048):RetrieveHashedFile] File does not exist: path = /data/vendor/mediadrm/IDM1013/L3/usgtable.bin, error = FileNotFound_ENoEnt
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.970 W [device_files.cpp(1745):RetrieveUsageTableInfo] Unable to retrieve usage table file
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.970 W [cdm_usage_table.cpp(199):RestoreTable] Could not retrieve usage table
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.970 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.970 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.970 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:55.970 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:56.051 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:56.079 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:56.082 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:56.082 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:56.089 I [cdm_engine.cpp(1118):GetProvisioningRequest] cert_type = Widevine
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.239 I [cdm_engine.cpp(1194):HandleProvisioningResponse] response_size = 4820, security_level = Default
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.424 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.533 I No hidl drm factories found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.569 E Failed to find passthrough drm factories
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.671 I No hidl drm factories found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.671 I [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.673 E Failed to find passthrough drm factories
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.677 I [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.679 I [(0):] L3 Terminate.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.680 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.680 I [oemcrypto_adapter_dynamic.cpp(826):Initialize] Level 3 Build Info (v18): {"soc_vendor":"L3_33100","soc_model":"X86 64 bit","ta_ver":"18.1.0+Feb 20 2024_20:28:28_","uses_opk":false,"tee_os":"none","tee_os_ver":"0.0.0","form_factor":"L3","implementer":"Widevine","fused":false}
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.711 I [(0):] Level3 Library 33100 Feb 20 2024 20:28:28
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.729 W [oemcrypto_adapter_dynamic.cpp(858):Initialize] Could not load oemcrypto. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.729 I [oemcrypto_adapter_dynamic.cpp(890):Level1Terminate] L1 Terminate not needed
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.729 W [oemcrypto_adapter_dynamic.cpp(1531):OEMCrypto_InitializeAndCheckKeybox] Keybox error: 25. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.729 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.729 E [oemcrypto_adapter_dynamic.cpp(1326):ValidateOrInstallL1KeyboxOrCert] L1 not initialized. Falling back to L3
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.729 I [oemcrypto_adapter_dynamic.cpp(841):Initialize] L3 Initialized. Trying L1.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.729 W [oemcrypto_adapter_dynamic.cpp(854):Initialize] Could not load oemcrypto from path liboemcrypto.so.  dlopen failed: library "liboemcrypto.so" not found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.777 I [(0):] L3 Terminate.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.839 I No hidl drm factories found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.843 E Failed to find passthrough drm factories
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.896 I [oemcrypto_adapter_dynamic.cpp(826):Initialize] Level 3 Build Info (v18): {"soc_vendor":"L3_33100","soc_model":"X86 64 bit","ta_ver":"18.1.0+Feb 20 2024_20:28:28_","uses_opk":false,"tee_os":"none","tee_os_ver":"0.0.0","form_factor":"L3","implementer":"Widevine","fused":false}
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.896 I [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.896 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.901 I [(0):] Level3 Library 33100 Feb 20 2024 20:28:28
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.917 I [oemcrypto_adapter_dynamic.cpp(841):Initialize] L3 Initialized. Trying L1.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.917 W [oemcrypto_adapter_dynamic.cpp(854):Initialize] Could not load oemcrypto from path liboemcrypto.so.  dlopen failed: library "liboemcrypto.so" not found
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.917 W [oemcrypto_adapter_dynamic.cpp(858):Initialize] Could not load oemcrypto. Falling back to L3.
+12-28 03:20:00.517  4672  4763 E cr_media:   12-28 03:19:58.917 E [oemcrypto_adapter_dynamic.cpp(1326):ValidateOrInstallL1KeyboxOrCert] L1 not initialized. Falling back to L3
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:58.917 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:58.917 W [oemcrypto_adapter_dynamic.cpp(1531):OEMCrypto_InitializeAndCheckKeybox] Keybox error: 25. Falling back to L3.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:58.917 I [oemcrypto_adapter_dynamic.cpp(890):Level1Terminate] L1 Terminate not needed
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:58.927 I No hidl drm factories found
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:58.950 E Failed to find passthrough drm factories
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:58.951 I [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:58.976 I [(0):] L3 Terminate.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.027 I [oemcrypto_adapter_dynamic.cpp(826):Initialize] Level 3 Build Info (v18): {"soc_vendor":"L3_33100","soc_model":"X86 64 bit","ta_ver":"18.1.0+Feb 20 2024_20:28:28_","uses_opk":false,"tee_os":"none","tee_os_ver":"0.0.0","form_factor":"L3","implementer":"Widevine","fused":false}
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.027 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.028 I [(0):] Level3 Library 33100 Feb 20 2024 20:28:28
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.045 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.045 W [oemcrypto_adapter_dynamic.cpp(1531):OEMCrypto_InitializeAndCheckKeybox] Keybox error: 25. Falling back to L3.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.045 I [oemcrypto_adapter_dynamic.cpp(890):Level1Terminate] L1 Terminate not needed
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.045 I [oemcrypto_adapter_dynamic.cpp(841):Initialize] L3 Initialized. Trying L1.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.045 W [oemcrypto_adapter_dynamic.cpp(854):Initialize] Could not load oemcrypto from path liboemcrypto.so.  dlopen failed: library "liboemcrypto.so" not found
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.045 W [oemcrypto_adapter_dynamic.cpp(858):Initialize] Could not load oemcrypto. Falling back to L3.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.045 E [oemcrypto_adapter_dynamic.cpp(1326):ValidateOrInstallL1KeyboxOrCert] L1 not initialized. Falling back to L3
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.049 I [cdm_usage_table.cpp(203):RestoreTable] Found usage table to restore: entry_count = 0
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.053 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.053 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.053 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.092 I [cdm_engine.cpp(1118):GetProvisioningRequest] cert_type = Widevine
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.826 I [cdm_engine.cpp(1194):HandleProvisioningResponse] response_size = 4796, security_level = Default
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.949 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:19:59.969 I No hidl drm factories found
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.015 E Failed to find passthrough drm factories
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.016 I [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.023 I No hidl drm factories found
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.061 E Failed to find passthrough drm factories
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.082 I [cdm_engine.cpp(1092):IsSecurityLevelSupported] level = L1
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.428 I [(0):] L3 Terminate.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.435 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.445 I [oemcrypto_adapter_dynamic.cpp(826):Initialize] Level 3 Build Info (v18): {"soc_vendor":"L3_33100","soc_model":"X86 64 bit","ta_ver":"18.1.0+Feb 20 2024_20:28:28_","uses_opk":false,"tee_os":"none","tee_os_ver":"0.0.0","form_factor":"L3","implementer":"Widevine","fused":false}
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.454 I [(0):] Level3 Library 33100 Feb 20 2024 20:28:28
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.474 I [oemcrypto_adapter_dynamic.cpp(841):Initialize] L3 Initialized. Trying L1.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.474 W [oemcrypto_adapter_dynamic.cpp(854):Initialize] Could not load oemcrypto from path liboemcrypto.so.  dlopen failed: library "liboemcrypto.so" not found
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.474 W [oemcrypto_adapter_dynamic.cpp(858):Initialize] Could not load oemcrypto. Falling back to L3.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.474 E [oemcrypto_adapter_dynamic.cpp(1326):ValidateOrInstallL1KeyboxOrCert] L1 not initialized. Falling back to L3
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.474 I [file_utils.cpp(38):Exists] stat failed: ENOENT
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.474 W [oemcrypto_adapter_dynamic.cpp(1531):OEMCrypto_InitializeAndCheckKeybox] Keybox error: 25. Falling back to L3.
+12-28 03:20:00.523  4672  4763 E cr_media:   12-28 03:20:00.474 I [oemcrypto_adapter_dynamic.cpp(890):Level1Terminate] L1 Terminate not needed
+12-28 03:20:00.523  4672  4763 E cr_media: ============================== End of DRM Plugin Log ==============================
+12-28 03:20:00.523  4672  4763 E cr_media: 	at android.media.MediaDrm.setPropertyString(Native Method)
+12-28 03:20:00.523  4672  4763 E cr_media: 	at org.chromium.media.MediaDrmBridge.create(chromium-TrichromeChromeGoogle6432.aab-stable-636771938:104)
+12-28 03:20:00.523  4672  4763 E cr_media: Security level L1 not supported!
+12-28 03:20:00.523   935   989 W Looper  : Slow delivery took 31ms wmshell.main h=android.os.Handler c=com.android.wm.shell.pip.PinnedStackListenerForwarder$PinnedTaskListenerImpl$$ExternalSyntheticLambda1@ccfd7de m=0
+12-28 03:20:00.531  1194  1194 I TopTaskTracker: onTaskRemoved: taskId=10
+12-28 03:20:00.531  1194  1194 I TopTaskTracker: onTaskRemoved: taskId=10
+12-28 03:20:00.531   510  1208 D statsd_drm: statsd_mediadrm skipping empty entry
+12-28 03:20:00.534   935   989 W Looper  : Drained
+12-28 03:20:00.549  4672  4711 D MainContentCaptureSession: Destroying session (ctx=org.chromium.chrome.browser.document.ChromeLauncherActivity@aaee5e, id=-833897726) with 0 event(s) for pkg:com.android.chrome [state=0 (UNKNOWN), disabled=false]
+12-28 03:20:00.609  4672  4672 I Choreographer: Skipped 107 frames!  The application may be doing too much work on its main thread.
+12-28 03:20:00.711   578  1031 D ContentCapturePerUserService: finishSession(): no session with id-833897726
+12-28 03:20:00.721   430   430 I WVCdm   : [(0):] L3 Terminate.
+12-28 03:20:00.891   935  2198 I HWUI    : Davey! duration=701ms; Flags=0, FrameTimelineVsyncId=27936, IntendedVsync=529685284701, Vsync=530168618015, InputEventId=0, HandleInputStart=530183298781, AnimationStart=530183299242, PerformTraversalsStart=530183509474, DrawStart=530183535172, FrameDeadline=530351951341, FrameInterval=530183210998, FrameStartTime=16666666, SyncQueued=530183808402, SyncStart=530275081354, IssueDrawCommandsStart=530275133972, SwapBuffers=530326802570, FrameCompleted=530477669269, DequeueBufferDuration=3366, QueueBufferDuration=1090925, GpuCompleted=530477601333, SwapBuffersCompleted=530477669269, DisplayPresentTime=0, CommandSubmissionCompleted=530326802570, 
+12-28 03:20:00.903  1455  1689 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 03:20:00.903  1455  1689 I AiAiEcho: EchoTargets: 
+12-28 03:20:00.903  1455  1689 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 03:20:00.903  1455  1689 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 03:20:00.904  1455  1689 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 03:20:00.908  1455  1689 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 03:20:00.908  1455  1689 I AiAiEcho: Predicting[0]:  [CONTEXT sampling_count=5 ]
+12-28 03:20:00.908  1455  1689 I AiAiEcho: EchoTargets: 
+12-28 03:20:00.908  1455  1689 I AiAiEcho: Filtered by AiAi flag check: 
+12-28 03:20:00.908  1455  1689 I AiAiEcho: [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 03:20:00.908  1455  1689 I AiAiEcho: Ranked targets strategy: SORT, count: 0, ranking metadata:  [CONTEXT ratelimit_period="10 SECONDS" ]
+12-28 03:20:00.908  1455  1689 I AiAiEcho: #remoteViewsTwiddler: feature disabled.
+12-28 03:20:00.908  1455  1689 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface lockscreen with targets# 0 (types=[])
+12-28 03:20:00.909  1455  1689 I AiAiEcho: #postPredictionTargets: Sending updates to UISurface home with targets# 0 (types=[])
+12-28 03:20:00.909   935   935 W PageIndicator: Total number of pages invalid: 0. Assuming 1 page.
+12-28 03:20:00.914  1194  1194 D SsBaseTemplateCard: No text view can be set up
+12-28 03:20:00.914  1194  1194 D SsBaseTemplateCard: Passed-in item info is null
+12-28 03:20:00.914  1194  1194 D SsBaseTemplateCard: Passed-in item info is null
+12-28 03:20:00.914  1194  1194 D SsBaseTemplateCard: Passed-in item info is null
+12-28 03:20:00.914  1194  1194 I SsBaseTemplateCard: Secondary card pane is null
+12-28 03:20:01.258  4672  4696 D EGL_emulation: app_time_stats: avg=1786.35ms min=1649.03ms max=1923.67ms count=2
+12-28 03:20:01.461     0     0 I servicemanager: Notifying android.hardware.drm.IDrmFactory/clearkey they don't (previously: do) have clients when we now have no record of a client
+12-28 03:20:01.469     0     0 I servicemanager: Caller(pid=6285,uid=1013,sid=u:r:hal_drm_clearkey_aidl:s0) Unregistering android.hardware.drm.IDrmFactory/clearkey
+12-28 03:20:01.276  6285  6285 I AidlLazyServiceRegistrar: Process has 0 (of 1 available) client(s) in use after notification android.hardware.drm.IDrmFactory/clearkey has clients: 0
+12-28 03:20:01.276  6285  6285 I AidlLazyServiceRegistrar: Trying to shut down the service. No clients in use for any service in process.
+12-28 03:20:01.282   374   435 I netd    : setProcSysNet(4, 2, wlan0, retrans_time_ms, 750) <0.07ms>
+12-28 03:20:01.285   374   435 I netd    : setProcSysNet(4, 2, wlan0, ucast_solicit, 10) <2.98ms>
+12-28 03:20:01.285   374   435 I netd    : setProcSysNet(6, 2, wlan0, retrans_time_ms, 750) <0.03ms>
+12-28 03:20:01.285   374   435 I netd    : setProcSysNet(6, 2, wlan0, ucast_solicit, 10) <0.02ms>
+12-28 03:20:01.481     0     0 I BpBinder: onLastStrongRef automatically unlinking death recipients:
+12-28 03:20:01.292  6285  6285 I AidlLazyServiceRegistrar: Unregistered all clients and exiting
+12-28 03:20:01.297  4672  4695 I HWUI    : Davey! duration=2392ms; Flags=0, FrameTimelineVsyncId=27633, IntendedVsync=528518618081, Vsync=530301951343, InputEventId=0, HandleInputStart=530429545754, AnimationStart=530429546706, PerformTraversalsStart=530429820848, DrawStart=530435016299, FrameDeadline=529068618059, FrameInterval=530312865142, FrameStartTime=16666666, SyncQueued=530439997020, SyncStart=530502631642, IssueDrawCommandsStart=530506414198, SwapBuffers=530641480548, FrameCompleted=530973632343, DequeueBufferDuration=5059, QueueBufferDuration=4701089, GpuCompleted=530973632343, SwapBuffersCompleted=530964059717, DisplayPresentTime=0, CommandSubmissionCompleted=530641480548, 
+12-28 03:20:01.487     0     0 I init    : Service 'vendor.drm-clearkey-service' (pid 6285) exited with status 0 oneshot service took 5.453000 seconds in background
+12-28 03:20:01.496     0     0 I init    : Sending signal 9 to service 'vendor.drm-clearkey-service' (pid 6285) process group...
+12-28 03:20:01.507     0     0 I libprocessgroup: Removed cgroup /sys/fs/cgroup/uid_1013/pid_6285
+12-28 03:20:01.321   578  1031 D CompatChangeReporter: Compat change id reported: 271850009; UID 10146; state: ENABLED
+12-28 03:20:01.321   578  1031 D CompatChangeReporter: Compat change id reported: 253665015; UID 10146; state: ENABLED
+12-28 03:20:01.370  4672  4672 W MediaDrm: MediaDrm went away with unhandled events
+12-28 03:20:01.398  4672  4695 I HWUI    : Davey! duration=2060ms; Flags=0, FrameTimelineVsyncId=27633, IntendedVsync=528518618081, Vsync=530301951343, InputEventId=0, HandleInputStart=530429545754, AnimationStart=530429546706, PerformTraversalsStart=530429820848, DrawStart=530503043721, FrameDeadline=529385284713, FrameInterval=530312865142, FrameStartTime=16666666, SyncQueued=530503200153, SyncStart=530965988855, IssueDrawCommandsStart=530966028178, SwapBuffers=530998857105, FrameCompleted=531042394846, DequeueBufferDuration=2925, QueueBufferDuration=129041, GpuCompleted=531042394846, SwapBuffersCompleted=531028544922, DisplayPresentTime=20611548058296, CommandSubmissionCompleted=530998857105, 
+12-28 03:20:01.431   578   702 I ImeTracker: com.android.chrome:db96f566: onRequestHide at ORIGIN_SERVER reason HIDE_STATE_HIDDEN_FORWARD_NAV fromUser false
+12-28 03:20:01.431   578   702 I ImeTracker: com.android.chrome:db96f566: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-28 03:20:01.445  4672  4672 I Choreographer: Skipped 42 frames!  The application may be doing too much work on its main thread.
+12-28 03:20:01.503  1351  1351 I GoogleInputMethodService: GoogleInputMethodService.onFinishInput():3157 
+12-28 03:20:01.504  1351  1351 I GoogleInputMethodService: GoogleInputMethodService.updateDeviceLockedStatus():2248 repeatCheckTimes = 0, locked = false
+12-28 03:20:01.505  1351  1351 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1986 onStartInput(EditorInfo{EditorInfo{packageName=com.android.chrome, inputType=0, inputTypeString=NULL, enableLearning=false, autoCorrection=false, autoComplete=false, imeOptions=0, privateImeOptions=null, actionName=UNSPECIFIED, actionLabel=null, initialSelStart=-1, initialSelEnd=-1, initialCapsMode=0, label=null, fieldId=0, fieldName=null, extras=null, hintText=null, hintLocales=[]}}, false)
+12-28 03:20:01.505  1351  1351 I GoogleInputMethodService: GoogleInputMethodService.updateDeviceLockedStatus():2248 repeatCheckTimes = 1, locked = false
+12-28 03:20:01.506  1351  1351 I AndroidIME: InputBundleManager.loadActiveInputBundleId():450 loadActiveInputBundleId: und-Latn-x-password, password
+12-28 03:20:01.507   578  1007 W PackageConfigPersister: App-specific configuration not found for packageName: com.android.chrome and userId: 0
+12-28 03:20:01.529  1455  2807 W ContentCaptureEvent: Text is not a SpannableString.
+12-28 03:20:01.529  1455  2807 W ContentCaptureEvent: Text is not a SpannableString.
+12-28 03:20:01.545  4672  4821 I HWUI    : Davey! duration=748ms; Flags=0, FrameTimelineVsyncId=28259, IntendedVsync=530435284671, Vsync=531135284643, InputEventId=0, HandleInputStart=531148481432, AnimationStart=531148482314, PerformTraversalsStart=531148653253, DrawStart=531148773828, FrameDeadline=531001951315, FrameInterval=531148284475, FrameStartTime=16666666, SyncQueued=531148958101, SyncStart=531151085249, IssueDrawCommandsStart=531153851439, SwapBuffers=531155947188, FrameCompleted=531186191753, DequeueBufferDuration=2615, QueueBufferDuration=384748, GpuCompleted=531186191753, SwapBuffersCompleted=531178811186, DisplayPresentTime=0, CommandSubmissionCompleted=531155947188, 
+12-28 03:20:01.722  4672  4821 I HWUI    : Davey! duration=819ms; Flags=0, FrameTimelineVsyncId=28259, IntendedVsync=530435284671, Vsync=531135284643, InputEventId=0, HandleInputStart=531148481432, AnimationStart=531148482314, PerformTraversalsStart=531148653253, DrawStart=531179211563, FrameDeadline=531068617979, FrameInterval=531148284475, FrameStartTime=16666666, SyncQueued=531179737003, SyncStart=531180641360, IssueDrawCommandsStart=531180682517, SwapBuffers=531182617566, FrameCompleted=531255328124, DequeueBufferDuration=3757, QueueBufferDuration=1482636, GpuCompleted=531255328124, SwapBuffersCompleted=531250206450, DisplayPresentTime=26959509723264, CommandSubmissionCompleted=531182617566, 
+12-28 03:20:01.776   578  1007 D FileUtils: Rounded bytes from 4110737408 to 8000000000
+12-28 03:20:01.777   578  1031 D FileUtils: Rounded bytes from 4110737408 to 8000000000
+12-28 03:20:01.783   578  1007 D OomAdjuster: Not killing cached processes
+12-28 03:20:01.801   578  1007 D ActivityManager: sync unfroze 1554 com.google.android.googlequicksearchbox:search for 6
+12-28 03:20:01.825   374   435 I netd    : tetherGetStats() -> {[]} <0.33ms>
+12-28 03:20:02.446  4672  4696 D EGL_emulation: app_time_stats: avg=700.94ms min=171.12ms max=1687.19ms count=4
+12-28 03:20:02.492  4672  4821 I HWUI    : Davey! duration=890ms; Flags=0, FrameTimelineVsyncId=28455, IntendedVsync=531251951305, Vsync=531451951297, InputEventId=0, HandleInputStart=531454835624, AnimationStart=531454836034, PerformTraversalsStart=531454976416, DrawStart=531455000401, FrameDeadline=531468617963, FrameInterval=531454779399, FrameStartTime=16666666, SyncQueued=531455297695, SyncStart=531463066858, IssueDrawCommandsStart=531470629104, SwapBuffers=531994239361, FrameCompleted=532150272912, DequeueBufferDuration=3626, QueueBufferDuration=170488, GpuCompleted=532149877575, SwapBuffersCompleted=532150272912, DisplayPresentTime=35734127911039, CommandSubmissionCompleted=531994239361, 
+12-28 03:20:02.493  4672  4696 D EGL_emulation: app_time_stats: avg=411.65ms min=217.08ms max=742.27ms count=3
+12-28 03:20:02.525   578  1031 D ShortcutService: rescanPackageIfNeeded 0@com.android.chrome, forceRescan=false , isNewApp=false
+12-28 03:20:02.529   578  1031 D ShortcutService: com.android.chrome: last reset=0, now=1798428002529, last=1798427500829: resetting
+12-28 03:20:02.532  1455  2807 W ContentCaptureEvent: Text is not a SpannableString.
+12-28 03:20:02.573   578   681 D ActivityManager: freezing 3947 com.google.android.settings.intelligence
+12-28 03:20:02.588   578   855 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 03:20:02.588   578   855 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 03:20:02.597   578   855 D InetDiagMessage: Destroyed live tcp sockets for uids={10140} in 10ms
+12-28 03:20:02.661   578   611 D ShortcutService: Getting shortcuts for launcher= com.google.android.apps.nexuslauncheruser=0 pkg=com.android.chrome
+12-28 03:20:02.682   578   900 D ShortcutService: Saving package item com.android.chrome to /data/system_ce/0/shortcut_service/packages/com.android.chrome.xml
+12-28 03:20:02.688   578   611 D ShortcutService: Getting shortcuts for launcher= com.android.systemuiuser=0 pkg=com.android.chrome
+12-28 03:20:02.768  4772  4815 W AChoreographer: Start time was not found for vsync id: 27771
+12-28 03:20:02.800  4772  4815 W AChoreographer: Start time was not found for vsync id: 27851
+12-28 03:20:02.801   578   611 D ShortcutService: Getting shortcuts for launcher= com.google.android.asuser=0 pkg=com.android.chrome
+12-28 03:20:03.273   578  1031 D WifiNl80211Manager: Scan result ready event
+12-28 03:20:03.273   578  1031 D WifiNative: Scan result ready event
+12-28 03:20:03.295   578   848 I HalDevMgr: bestIfaceCreationProposal is null, requestIface=STA, existingIface=[name=wlan0 type=STA]
+12-28 03:20:03.309  4672  4754 D ContentCaptureSession: createContentCaptureSession(Context[id=LocusId[46_chars], hasExtras]: parent=1394239373, child=-156823500
+12-28 03:20:03.562   578   855 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 03:20:03.570   578   855 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 03:20:03.570   578   855 D InetDiagMessage: Destroyed live tcp sockets for uids={10209} in 8ms
+12-28 03:20:03.573   578   855 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 03:20:03.574   578   855 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 03:20:03.577   578   855 D InetDiagMessage: Destroyed live tcp sockets for uids={20209} in 7ms
+12-28 03:20:03.957  4772  4815 W AChoreographer: Start time was not found for vsync id: 29111
+12-28 03:20:04.084  1249  1249 D BoundBrokerSvc: onBind: Intent { act=com.google.android.gms.icing.LIGHTWEIGHT_INDEX_SERVICE pkg=com.google.android.gms }
+12-28 03:20:04.084  1249  1249 D BoundBrokerSvc: Loading bound service for intent: Intent { act=com.google.android.gms.icing.LIGHTWEIGHT_INDEX_SERVICE pkg=com.google.android.gms }
+12-28 03:20:04.208  1406  2938 I Icing   : IndexChimeraService.getServiceInterface callingPackage=com.google.android.gms componentName=null serviceId=30
+12-28 03:20:04.213  1249  2061 W Icing   : isOptedInForAppHistory: empty Account Name encountered
+12-28 03:20:04.214  1249  2061 W Icing   : isOptedInForAppHistory: empty Account Name encountered
+12-28 03:20:04.257  1406  2889 E native  : E0000 00:00:1798428004.257437    2889 document-store.cc:1359] Failed to update per-doc-data with usage report
+12-28 03:20:04.265  1406  2889 E native  : E0000 00:00:1798428004.265044    2889 document-store.cc:1359] Failed to update per-doc-data with usage report
+12-28 03:20:04.265  1406  2889 I Icing   : Usage reports ok 2, Failed Usage reports 2, indexed 0, rejected 0
+12-28 03:20:04.469   578  2389 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 90002, packageName = null, attributionTag = null, token = android.os.Binder@f8f1ba4, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-28 03:20:04.475  6305  6305 D Zygote  : Forked child process 6411
+12-28 03:20:04.478  6411  6411 I ocessService0:5: Using CollectorTypeCMC GC.
+12-28 03:20:04.479  6411  6411 W ocessService0:5: Unexpected CPU variant for x86: x86_64.
+12-28 03:20:04.479  6411  6411 W ocessService0:5: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, default
+12-28 03:20:04.480  6411  6411 E ocessService0:5: Not starting debugger since process cannot load the jdwp agent.
+12-28 03:20:04.482  6411  6411 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-28 03:20:04.484   578  2389 I ActivityManager: Start proc 6411:com.android.chrome:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:5/u0ai2 for  {com.android.chrome/org.chromium.content.app.SandboxedProcessService0:5}
+12-28 03:20:04.486   374   435 I netd    : tetherGetStats() -> {[]} <0.46ms>
+12-28 03:20:04.486  6411  6411 D CompatChangeReporter: Compat change id reported: 242716250; UID 90002; state: ENABLED
+12-28 03:20:04.682     0     0 W servicemanager: Isolated app with UID 90002 requested 'network_management', but the service is not allowed for isolated apps.
+12-28 03:20:04.686     0     0 W servicemanager: Isolated app with UID 90002 requested 'connectivity', but the service is not allowed for isolated apps.
+12-28 03:20:04.496  6411  6411 I LoadedApk: No resource references to update in package com.google.android.trichromelibrary
+12-28 03:20:04.496  6411  6411 I cr_SplitCompatApp: Launched version=124.0.6367.219 minSdkVersion=29 isBundle=true processName=com.android.chrome:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:5 isIsolated=true
+12-28 03:20:04.500  6411  6411 W SystemServiceRegistry: No service published for: uimode
+12-28 03:20:04.691     0     0 W servicemanager: Isolated app with UID 90002 requested 'uimode', but the service is not allowed for isolated apps.
+12-28 03:20:04.505  6411  6411 I cr_ChildProcessService: Creating new ChildProcessService pid=6411
+12-28 03:20:04.506   374   435 I netd    : tetherGetStats() -> {[]} <0.87ms>
+12-28 03:20:04.696     0     0 W servicemanager: Isolated app with UID 90002 requested 'content_capture', but the service is not allowed for isolated apps.
+12-28 03:20:04.511  6411  6421 I cr_LibraryLoader: Successfully loaded native library
+12-28 03:20:04.511  6411  6421 I cr_CachingUmaRecorder: Flushed 3 samples from 3 histograms, 0 samples were dropped.
+12-28 03:20:04.514   374   435 I netd    : bandwidthSetGlobalAlert(2097152) <0.11ms>
+12-28 03:20:04.516   374   435 I netd    : bandwidthRemoveInterfaceQuota(eth0) <0.52ms>
+12-28 03:20:04.517   374   435 I netd    : bandwidthSetInterfaceQuota(eth0, 9223372036854775807) <0.70ms>
+12-28 03:20:04.521   578   934 D NetworkStatsObservers: Unregistering RequestInfo from pid/uid:578/1000(android) for DataUsageRequest [ requestId=13, networkTemplate=NetworkTemplate: matchRule=MOBILE, matchSubscriberIds=[310260...], matchWifiNetworkKeys=[], metered=YES, defaultNetwork=NO, thresholdInBytes=2386383 ] accessLevel:3
+12-28 03:20:04.522   578   846 D NetworkStatsObservers: Registering observer for RequestInfo from pid/uid:578/1000(android) for DataUsageRequest [ requestId=14, networkTemplate=NetworkTemplate: matchRule=MOBILE, matchSubscriberIds=[310260...], matchWifiNetworkKeys=[], metered=YES, defaultNetwork=NO, thresholdInBytes=2362565 ] accessLevel:3
+12-28 03:20:04.529   374   435 I netd    : tetherGetStats() -> {[]} <0.26ms>
+12-28 03:20:04.536  6411  6421 I chromium: [INFO:child_process_service.cc(70)] ChildProcessService: Exiting child process.
+12-28 03:20:04.537   578  2389 I ActivityManager: Killing 6411:com.android.chrome:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:5/u0a146i-8998 (adj 0): isolated not needed
+12-28 03:20:04.532  6411  6411 W ThreadPoolForeg: type=1400 audit(0.0:72): avc:  denied  { setattr } for  name="cr_en-us_500000_index.bin" dev="dm-46" ino=361640 scontext=u:r:isolated_app:s0:c512,c768 tcontext=u:object_r:app_data_file:s0:c146,c256,c512,c768 tclass=file permissive=0
+12-28 03:20:04.736     0     0 I binder  : undelivered transaction 416651, process died.
+12-28 03:20:04.532  6411  6411 W ThreadPoolForeg: type=1400 audit(0.0:73): avc:  denied  { setattr } for  name="manifest.json" dev="dm-46" ino=361641 scontext=u:r:isolated_app:s0:c512,c768 tcontext=u:object_r:app_data_file:s0:c146,c256,c512,c768 tclass=file permissive=0
+12-28 03:20:04.738     0     0 I binder  : undelivered transaction 416652, process died.
+12-28 03:20:04.532  6411  6411 W ThreadPoolForeg: type=1400 audit(0.0:74): avc:  denied  { setattr } for  name="verified_contents.json" dev="dm-46" ino=361643 scontext=u:r:isolated_app:s0:c512,c768 tcontext=u:object_r:app_data_file:s0:c146,c256,c512,c768 tclass=file permissive=0
+12-28 03:20:04.550  4672  4672 W chromium: [WARNING:compositor_view.cc(339)] Child process died (type=6) pid=6411)
+12-28 03:20:04.550  6305  6305 I Zygote  : Process 6411 exited cleanly (0)
+12-28 03:20:04.552   578   601 D DisplayManagerService: Drop pending events for gone uid 90002
+12-28 03:20:04.744     0     0 I binder  : undelivered transaction 416653, process died.
+12-28 03:20:04.557   578   614 I libprocessgroup: Removed cgroup /sys/fs/cgroup/uid_90002/pid_6411
+12-28 03:20:05.803   578  1727 D ShortcutService: Getting shortcuts for launcher= com.google.android.asuser=0 pkg=com.android.chrome
+12-28 03:20:05.803   578  1727 D ShortcutService: Getting shortcuts for launcher= com.google.android.asuser=0 pkg=com.android.chrome
+12-28 03:20:06.059   578   681 D ActivityManager: freezing 1658 android.process.acore
+12-28 03:20:06.060   578   855 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+12-28 03:20:06.060   578   855 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+12-28 03:20:06.060   578   855 D InetDiagMessage: Destroyed live tcp sockets for uids={10091} in 1ms
+12-28 03:20:06.110   578   855 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 03:20:06.110   578   855 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 03:20:06.110   578   855 W IPCThreadState: Sending oneway calls to frozen process.
+12-28 03:20:06.114  1249  1527 I ChimeraSrvcProxy: NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl
+12-28 03:20:06.114  1249  1527 W .gms.persistent: Large reply transaction of 1056768 bytes, interface descriptor , code 1
+12-28 03:20:06.117  3640  3683 I BugleRcsEngine: handleMessage processing message:[NOTIFY_UPTIME_IGNORE_STATE_CHANGED] with [non-null]:RcsEngineImpl reference [CONTEXT log_prefix="RcsEngineImpl[DUAL_REG]:[e4491483-dd39]>Handler" thread_id=64 ]
+12-28 03:20:06.117  3640  3671 I BugleRcsEngine: Connected state: [1], networkType: [WIFI] [CONTEXT thread_id=55 ]
+12-28 03:20:06.120  3640  3683 I BugleRcsEngine: No RCS Configuration was found in Bugle for simID: redacted-pii:sim_id[chars:20,last3:897] [CONTEXT log_prefix="ProvisioningEngineDataRetriever" thread_id=64 ]
+12-28 03:20:08.109  3284  3284 I BugleDataModel: ActionExecutorImpl: Starting ActionService
+12-28 03:20:08.110   578  1578 D OomAdjuster: Not killing cached processes
+12-28 03:20:08.111  3284  3284 I BugleDataModel: ActionExecutorImpl: ACTION_EXECUTE_QUEUED_CountryCodeDetectorAction
+12-28 03:20:08.111  3284  5913 I BugleDataModel: ExecuteActionRunnable: running action CountryCodeDetectorAction
+12-28 03:20:08.112  3284  3284 I BugleDataModel: ActionExecutorImpl: ACTION_EXECUTE_QUEUED_SelfParticipantsRefreshAction
+12-28 03:20:08.112  3284  5913 I BugleDataModel: ActionExecutorImpl: ACTION_BACKGROUND_QUEUED_CountryCodeDetectorAction
+12-28 03:20:08.112  3284  5913 I BugleDataModel: ExecuteActionRunnable: running action SelfParticipantsRefreshAction
+12-28 03:20:08.112  3284  5913 I BugleDataModel: ActionExecutorImpl: ACTION_BACKGROUND_QUEUED_SelfParticipantsRefreshAction
+12-28 03:20:08.119  3284  5072 I Bugle   : CountryCodeDetector: updateSmsNetworkCountry from default subscription network country. detected country: us
+12-28 03:20:08.119  3284  5072 I BugleDataModel: ActionExecutorImpl: ACTION_RESPONSE_QUEUED_CountryCodeDetectorAction
+12-28 03:20:08.120  3284  5072 I BugleDataModel: ParticipantFullRefresh: Start participant refresh. refreshMode: SELF_ONLY
+12-28 03:20:08.122  3284  5072 I BugleDataModel: SubscriptionsTracker#refreshSelfParticipantList([1])
+12-28 03:20:08.126  3284  5072 I Bugle   : getRawTelephonyPhoneNumber redacted-pii[12-chars] [CONTEXT sub_id=1 ]
+12-28 03:20:08.127  3284  5072 I Bugle   : SubscriptionUtils.getCanonicalForSelf: self=redacted-pii[12-chars], country=US [CONTEXT sub_id=1 ]
+12-28 03:20:08.131  3284  5072 I Bugle   : getRawTelephonyPhoneNumber redacted-pii[12-chars] [CONTEXT sub_id=1 ]
+12-28 03:20:08.132  3284  5072 W BugleDataModel: SubscriptionsTracker: Failed to update self participants' subscription info for, subId: -1, updateCount: 0
+12-28 03:20:08.134  3284  5072 I Bugle   : getRawTelephonyPhoneNumber redacted-pii[12-chars] [CONTEXT sub_id=1 ]
+12-28 03:20:08.135  3284  5072 I Bugle   : SubscriptionUtils.getCanonicalForSelf: self=redacted-pii[12-chars], country=US [CONTEXT sub_id=1 ]
+12-28 03:20:08.139  3284  5072 I Bugle   : getRawTelephonyPhoneNumber redacted-pii[12-chars] [CONTEXT sub_id=1 ]
+12-28 03:20:08.140  3284  5072 W BugleDataModel: SubscriptionsTracker: Failed to update self participants' subscription info for, subId: 1, updateCount: 0
+12-28 03:20:08.142  3284  5072 I BugleDataModel: SubscriptionsTracker bindToTrackingMap bound participants: [ParticipantId=1 subId=-1, ParticipantId=2 subId=1]
+12-28 03:20:08.143  3284  5072 I Bugle   : getRawTelephonyPhoneNumber redacted-pii[12-chars] [CONTEXT sub_id=1 ]
+12-28 03:20:08.144  3284  5072 I Bugle   : SubscriptionUtils.getCanonicalForSelf: self=redacted-pii[12-chars], country=US [CONTEXT sub_id=1 ]
+12-28 03:20:08.161   578  1578 D ActivityManager: sync unfroze 1658 android.process.acore for 7
+12-28 03:20:08.174  3284  5072 I Bugle   : getRawTelephonyPhoneNumber redacted-pii[12-chars] [CONTEXT sub_id=1 ]
+12-28 03:20:08.175  3284  5072 I Bugle   : SubscriptionUtils.getCanonicalForSelf: self=redacted-pii[12-chars], country=US [CONTEXT sub_id=1 ]
+12-28 03:20:08.177   374   435 I netd    : tetherGetStats() -> {[]} <0.43ms>
+12-28 03:20:08.182  3284  5072 I BugleDataModel: ParticipantFullRefresh: Number of participants refreshed: 0
+12-28 03:20:08.182  3284  5072 I BugleDataModel: ActionExecutorImpl: ACTION_RESPONSE_QUEUED_SelfParticipantsRefreshAction
+12-28 03:20:08.183  3284  5946 I BugleDataModel: ActionExecutorImpl: Stopping ActionService
+12-28 03:20:08.186  3284  5946 I Bugle   : getRawTelephonyPhoneNumber redacted-pii[12-chars] [CONTEXT sub_id=1 ]
+12-28 03:20:08.187  3284  5946 I Bugle   : SubscriptionUtils.getCanonicalForSelf: self=redacted-pii[12-chars], country=US [CONTEXT sub_id=1 ]
+12-28 03:20:08.190  3284  5946 I BugleSelfIdentity: Nothing changed in MyIdentity as phone number does not change [CONTEXT sub_id=1 ]
+12-28 03:20:09.226   578  1032 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 90003, packageName = null, attributionTag = null, token = android.os.Binder@f8f1ba4, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+12-28 03:20:09.232  6305  6305 D Zygote  : Forked child process 6465
+12-28 03:20:09.234  6465  6465 I ocessService0:6: Using CollectorTypeCMC GC.
+12-28 03:20:09.234  6465  6465 W ocessService0:6: Unexpected CPU variant for x86: x86_64.
+12-28 03:20:09.234  6465  6465 W ocessService0:6: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, default
+12-28 03:20:09.236  6465  6465 E ocessService0:6: Not starting debugger since process cannot load the jdwp agent.
+12-28 03:20:09.237  6465  6465 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+12-28 03:20:09.239   578  1032 I ActivityManager: Start proc 6465:com.android.chrome:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:6/u0ai3 for  {com.android.chrome/org.chromium.content.app.SandboxedProcessService0:6}
+12-28 03:20:09.241   374   435 I netd    : tetherGetStats() -> {[]} <0.33ms>
+12-28 03:20:09.243  6465  6465 D CompatChangeReporter: Compat change id reported: 242716250; UID 90003; state: ENABLED
+12-28 03:20:09.438     0     0 W servicemanager: Isolated app with UID 90003 requested 'network_management', but the service is not allowed for isolated apps.
+12-28 03:20:09.441     0     0 W servicemanager: Isolated app with UID 90003 requested 'connectivity', but the service is not allowed for isolated apps.
+12-28 03:20:09.250  6465  6465 I LoadedApk: No resource references to update in package com.google.android.trichromelibrary
+12-28 03:20:09.251  6465  6465 I cr_SplitCompatApp: Launched version=124.0.6367.219 minSdkVersion=29 isBundle=true processName=com.android.chrome:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:6 isIsolated=true
+12-28 03:20:09.254  6465  6465 W SystemServiceRegistry: No service published for: uimode
+12-28 03:20:09.446     0     0 W servicemanager: Isolated app with UID 90003 requested 'uimode', but the service is not allowed for isolated apps.
+12-28 03:20:09.449     0     0 W servicemanager: Isolated app with UID 90003 requested 'content_capture', but the service is not allowed for isolated apps.
+12-28 03:20:09.258  6465  6465 I cr_ChildProcessService: Creating new ChildProcessService pid=6465
+12-28 03:20:09.262  6465  6474 I cr_LibraryLoader: Successfully loaded native library
+12-28 03:20:09.262  6465  6474 I cr_CachingUmaRecorder: Flushed 3 samples from 3 histograms, 0 samples were dropped.
+12-28 03:20:09.268  6465  6465 W ThreadPoolForeg: type=1400 audit(0.0:75): avc:  denied  { setattr } for  name="optimization-hints.pb" dev="dm-46" ino=361647 scontext=u:r:isolated_app:s0:c512,c768 tcontext=u:object_r:app_data_file:s0:c146,c256,c512,c768 tclass=file permissive=0
+12-28 03:20:09.272  6465  6465 W ThreadPoolForeg: type=1400 audit(0.0:76): avc:  denied  { setattr } for  name="manifest.json" dev="dm-46" ino=361648 scontext=u:r:isolated_app:s0:c512,c768 tcontext=u:object_r:app_data_file:s0:c146,c256,c512,c768 tclass=file permissive=0
+12-28 03:20:09.279  6465  6474 I chromium: [INFO:child_process_service.cc(70)] ChildProcessService: Exiting child process.
+12-28 03:20:09.279   578  1032 I ActivityManager: Killing 6465:com.android.chrome:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:6/u0a146i-8997 (adj 0): isolated not needed
+12-28 03:20:09.276  6465  6465 W ThreadPoolForeg: type=1400 audit(0.0:77): avc:  denied  { setattr } for  name="verified_contents.json" dev="dm-46" ino=361650 scontext=u:r:isolated_app:s0:c512,c768 tcontext=u:object_r:app_data_file:s0:c146,c256,c512,c768 tclass=file permissive=0
+12-28 03:20:09.285  4672  4672 W chromium: [WARNING:compositor_view.cc(339)] Child process died (type=6) pid=6465)
+12-28 03:20:09.480     0     0 I binder  : undelivered transaction 417659, process died.
+12-28 03:20:09.482     0     0 I binder  : undelivered transaction 417660, process died.
+12-28 03:20:09.290   578   614 I libprocessgroup: Removed cgroup /sys/fs/cgroup/uid_90003/pid_6465
+12-28 03:20:09.290  6305  6305 I Zygote  : Process 6465 exited cleanly (0)
+12-28 03:20:09.292   578   601 D DisplayManagerService: Drop pending events for gone uid 90003
+12-28 03:20:09.484     0     0 I binder  : undelivered transaction 417661, process died.
+12-28 03:20:10.859  6495  6495 W BpBinder: Linking to death on android.gui.ISurfaceComposer but there are no threads (yet?) listening to incoming transactions. See ProcessState::startThreadPool and ProcessState::setThreadPoolMaxThreadCount. Generally you should setup the binder threadpool before other initialization steps.
+12-28 03:20:10.859  6495  6495 W ProcessState: Extra binder thread started, but 0 threads requested. Do not use *startThreadPool when zero threads are requested.
+12-28 03:20:10.875   162   162 I hwservicemanager: getTransport: Cannot find entry android.hardware.graphics.mapper@4.0::IMapper/default in either framework or device VINTF manifest.
+12-28 03:20:10.875  6495  6496 I Gralloc4: mapper 4.x is not supported
+12-28 03:20:11.058     0     0 I servicemanager: Caller(pid=6495,uid=0,sid=u:r:su:s0) Could not find android.hardware.graphics.allocator.IAllocator/default in the VINTF manifest. No alternative instances declared in VINTF.
+12-28 03:20:11.421     0     0 I logd    : logdr: UID=0 GID=0 PID=6498 n tail=0 logMask=99 pid=0 start=0ns deadline=0ns
