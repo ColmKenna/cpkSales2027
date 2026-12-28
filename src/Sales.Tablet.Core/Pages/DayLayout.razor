@@ -18,14 +18,26 @@
         <div class="auth-controls">
             <span class="user-badge">@Day.Session?.RepName</span>
             <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="Day.SyncAsync">Sync</button>
+            <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="SignOutAsync">Sign out</button>
         </div>
     </div>
 </header>
 <main id="main-content" class="container main-content" tabindex="-1">
     <DayStatus />
+    @if (_isSigningOut)
+    {
+        <SignOutQuestion SignOut="LeaveAsync" Stay="() => _isSigningOut = false" />
+    }
     @if ((Day.Calls.Problem ?? Day.Orders.Problem) is { } problem)
     {
         <div class="alert alert-error" role="alert">@problem</div>
+    }
+    @if (Day.ClosesTodayAt is { } closes && Day.Progress is null && Day.Message?.AsksToSignIn != true)
+    {
+        <div class="notice" id="closes-today">
+            <span><strong>Your day closes at @closes.ToString("HH:mm", CultureInfo.InvariantCulture),</strong> 24 hours after you signed in. Sign in again while you have a connection to go on after that.</span>
+            <button type="button" class="btn btn-secondary" @onclick="Day.SignInAsync">Sign in again</button>
+        </div>
     }
     @if (Day.AsOfText is { } asOf)
     {
@@ -36,6 +48,23 @@
 
 @code {
     [Inject] private NavigationManager Navigation { get; set; } = null!;
+
+    [Inject] private ITabletDevice Device { get; set; } = null!;
+
+    private bool _isSigningOut;
+
+    private Task SignOutAsync()
+    {
+        _isSigningOut = SignOutQuestion.IsNeeded(Day, Device);
+        return _isSigningOut ? Task.CompletedTask : LeaveAsync();
+    }
+
+    private Task LeaveAsync()
+    {
+        // Whoever signs in next starts at Home.
+        Navigation.NavigateTo("", replace: true);
+        return Day.SignOutAsync();
+    }
 
     protected override void OnInitialized() => Day.WorkChanged += Refresh;
 

@@ -40,6 +40,10 @@ public sealed class TabletDay(
     // The latest ones, because a page asks for them each time that it is drawn.
     private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given, LocationPrices Prices)? _prices;
 
+    private static readonly DayMessage WindowPassed = new(
+        "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again.",
+        IsProblem: false);
+
     public event Action? Changed;
 
     /// <summary>A list of the rep's Calls or Orders has changed.</summary>
@@ -77,6 +81,12 @@ public sealed class TabletDay(
 
     public DayMessage? Message { get; private set; }
 
+    /// <summary>
+    ///     What reps recorded on this tablet and did not send, such as "2 Calls", while nobody is signed in. It doesn't say
+    ///     whose it is. Null when there is nothing.
+    /// </summary>
+    public string? LeftHere { get; private set; }
+
     /// <summary>What the app is doing, such as "Syncing…", or null while it waits for the rep.</summary>
     public string? Progress { get; private set; }
 
@@ -89,6 +99,14 @@ public sealed class TabletDay(
     public string? AsOfText => IsEarlierDay
         ? $"As of {Snapshot!.TakenAt.ToString("d MMMM", CultureInfo.InvariantCulture)} sync"
         : null;
+
+    /// <summary>When the rep has to sign in again to go on, if that is today. Null when it is later.</summary>
+    public DateTimeOffset? ClosesTodayAt =>
+        Session is { } session &&
+        TimeZoneInfo.ConvertTime(session.SignedInAt + TabletSession.Window, timeProvider.LocalTimeZone) is var closes &&
+        DateOnly.FromDateTime(closes.DateTime) == Today
+            ? closes
+            : null;
 
     /// <summary>
     ///     What products cost at a location today. The prices are those of the last Sync, and a promotion counts on its own
@@ -152,50 +170,83 @@ public sealed class TabletDay(
     public async Task StartAsync()
     {
         Session = await sessions.ReadAsync();
-        if (Session is not null)
+        if (Session?.IsOpen(timeProvider.GetUtcNow()) == true)
+        {
             await OpenAsync(Session);
-        if (Session?.IsOpen(timeProvider.GetUtcNow()) != true)
-            Lock();
-        Changed?.Invoke();
+            Changed?.Invoke();
+        }
+        else
+        {
+            await LockAsync(Session is null ? null : WindowPassed);
+        }
     }
 
     /// <summary>Closes the day when the rep signed in too long ago. The app calls this whenever it shows something else.</summary>
-    public void CheckWindow()
+    public async Task CheckWindowAsync()
     {
-        if (State is not (DayState.Open or DayState.Download) || Progress is not null ||
-            Session!.IsOpen(timeProvider.GetUtcNow()))
-            return;
-
-        Lock();
-        Changed?.Invoke();
+        if (State is DayState.Open or DayState.Download && Progress is null &&
+            !Session!.IsOpen(timeProvider.GetUtcNow()))
+            await LockAsync(WindowPassed);
     }
 
-    /// <summary>Signs a rep in, sends what they saved here and downloads their day.</summary>
-    public Task SignInAsync() => RunAsync("Signing in…", async () =>
+    /// <summary>
+    ///     Signs a rep in, sends what they saved here and downloads their day. When the rep who is signed in does it again,
+    ///     what they have open stays open.
+    /// </summary>
+    public Task SignInAsync()
     {
-        SignInResult result = await signIn.SignInAsync();
-        if (result.Session is null)
+        DayMessage? before = Message;
+        return RunAsync("Signing in…", async () =>
         {
-            Message = result.Status switch
+            SignInResult result = await signIn.SignInAsync();
+            if (result.Session is null)
             {
-                SignInStatus.Cancelled => null,
-                SignInStatus.NoConnection => new DayMessage("No connection. Connect to the internet to sign in."),
-                _ => new DayMessage("Signing in did not work. Try again.")
-            };
-            return;
-        }
+                Message = DescribeSignIn(result.Status, before);
+                return;
+            }
 
-        await sessions.SaveAsync(result.Session);
-        Session = result.Session;
-        await OpenAsync(Session);
-        await SendAndDownloadAsync();
-    });
+            // Nobody may see another rep's day, not even while their own is opened.
+            if (State != DayState.SignIn && Session?.RepId != result.Session.RepId)
+            {
+                Hide();
+                Changed?.Invoke();
+            }
+
+            await sessions.SaveAsync(result.Session);
+            Session = result.Session;
+
+            // Reading the rep's work again would part the page that they are on from what is saved.
+            if (State == DayState.SignIn)
+                await OpenAsync(Session);
+            await SendAndDownloadAsync();
+        });
+    }
+
+    /// <summary>Signs the rep out. What they did not send stays on the tablet until they sign in here again.</summary>
+    public async Task SignOutAsync()
+    {
+        if (Progress is not null || Session is not { } session)
+            return;
+
+        ForgetSession();
+        await LockAsync(new DayMessage(
+            "You are signed out of this app. If you used the website on this tablet, sign out there too.",
+            IsProblem: false));
+
+        // The rep is signed out here whether or not the identity server hears of it.
+        await signIn.RevokeAsync(session);
+    }
 
     /// <summary>
     ///     Sends what the rep saved and downloads their day again. When that fails, what was not sent and the day that they
     ///     had stay.
     /// </summary>
-    public Task SyncAsync() => RunAsync("Syncing…", SendAndDownloadAsync);
+    public async Task SyncAsync()
+    {
+        await CheckWindowAsync();
+        if (State != DayState.SignIn)
+            await RunAsync("Syncing…", SendAndDownloadAsync);
+    }
 
     private async Task RunAsync(string progress, Func<Task> action)
     {
@@ -260,13 +311,15 @@ public sealed class TabletDay(
                 case UploadStatus.Failed:
                     failed.Add(work);
                     break;
+                case UploadStatus.NotAllowed:
+                    await CloseAccountAsync(sent);
+                    return;
                 default:
-                    Message = Describe(result.Status switch
-                    {
-                        UploadStatus.SignInAgain => DownloadStatus.SignInAgain,
-                        UploadStatus.NotAllowed => DownloadStatus.NotAllowed,
-                        _ => DownloadStatus.NoConnection
-                    }, sent);
+                    Message = Describe(
+                        result.Status == UploadStatus.SignInAgain
+                            ? DownloadStatus.SignInAgain
+                            : DownloadStatus.NoConnection,
+                        sent);
                     return;
             }
         }
@@ -276,6 +329,8 @@ public sealed class TabletDay(
         if (!await RenewAsync())
             return;
         await DownloadAsync(sent);
+        if (State == DayState.SignIn)
+            return;
 
         if (refused.Count > 0)
             Message = Message! with
@@ -317,6 +372,12 @@ public sealed class TabletDay(
     private async Task DownloadAsync(IReadOnlyCollection<CapturedWork> sent)
     {
         SnapshotDownload download = await downloads.DownloadAsync(Session!.AccessToken);
+        if (download.Status == DownloadStatus.NotAllowed)
+        {
+            await CloseAccountAsync(sent);
+            return;
+        }
+
         RepSnapshot? snapshot =
             download.Content is { } content ? SnapshotFiles.Parse(content, Session.RepId) : null;
         if (snapshot is null)
@@ -353,13 +414,25 @@ public sealed class TabletDay(
             DownloadStatus.SignInAgain => new DayMessage(
                 waiting.Length == 0 ? "Sign in again to Sync." : $"Sign in again to send {CapturedWork.Count(waiting)}.",
                 AsksToSignIn: true),
-            DownloadStatus.NotAllowed => new DayMessage(
-                "This account can't open the reps' work. Ask your manager, or sign in with another account." +
-                (waiting.Length == 0 ? null : $" Still on this tablet and not sent: {CapturedWork.Count(waiting)}."),
-                AsksToSignIn: true),
             _ => new DayMessage("The Sync did not work. Try again.")
         };
         return message with { Text = SentText(sent) + message.Text };
+    }
+
+    /// <param name="before">What the app said when the rep chose to sign in.</param>
+    private DayMessage? DescribeSignIn(SignInStatus status, DayMessage? before)
+    {
+        CapturedWork[] waiting = [.. calls.Ready, .. orders.Ready];
+        bool asksToSignIn = before?.AsksToSignIn == true;
+        return status switch
+        {
+            SignInStatus.Cancelled => asksToSignIn ? before : null,
+            SignInStatus.NoConnection => new DayMessage(
+                "No connection. Connect to the internet to sign in" +
+                (waiting.Length == 0 ? "." : $" and send {CapturedWork.Count(waiting)}."),
+                AsksToSignIn: asksToSignIn),
+            _ => new DayMessage("Signing in did not work. Try again.", AsksToSignIn: asksToSignIn)
+        };
     }
 
     private static string SentText(IReadOnlyCollection<CapturedWork> sent) =>
@@ -373,17 +446,40 @@ public sealed class TabletDay(
         State = Snapshot is null ? DayState.Download : DayState.Open;
     }
 
-    private void Lock()
+    /// <summary>
+    ///     Closes the day of an account that is not a rep's any more, or is suspended, so that nothing new is recorded with
+    ///     it. What was not sent stays on the tablet, for when the account can open the reps' work again.
+    /// </summary>
+    /// <param name="sent">What was sent before the server said so.</param>
+    private async Task CloseAccountAsync(IReadOnlyCollection<CapturedWork> sent)
     {
-        CapturedWork[] unsent = Unsent;
+        files.Delete(Session!.RepId);
+        ForgetSession();
+        await LockAsync(new DayMessage(
+            $"{SentText(sent)}This account can't open the reps' work. Ask your manager, or sign in with another account."));
+    }
+
+    private void ForgetSession()
+    {
+        sessions.Clear();
+        Session = null;
+    }
+
+    private async Task LockAsync(DayMessage? message)
+    {
+        Hide();
+        (Message, LeftHere) = (message, null);
+        Changed?.Invoke();
+
+        string left = CapturedWork.Count(await calls.CountUnsentHereAsync(), await orders.CountUnsentHereAsync());
+        LeftHere = left.Length == 0 ? null : left;
+        Changed?.Invoke();
+    }
+
+    private void Hide()
+    {
         calls.Close();
         orders.Close();
         (State, Snapshot, _prices) = (DayState.SignIn, null, null);
-        Message = Session is null
-            ? null
-            : new DayMessage(
-                "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again." +
-                (unsent.Length == 0 ? null : $" Still on this tablet and not sent: {CapturedWork.Count(unsent)}."),
-                IsProblem: false);
     }
 }

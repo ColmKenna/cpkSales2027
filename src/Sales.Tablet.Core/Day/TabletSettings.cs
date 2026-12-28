@@ -33,4 +33,7 @@ public interface ITabletSecrets
     Task<string?> ReadAsync(string key);
 
     Task WriteAsync(string key, string value);
+
+    /// <summary>Does nothing when it is not there.</summary>
+    void Delete(string key);
 }

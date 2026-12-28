@@ -55,6 +55,22 @@ public sealed class NativeClientTests
         Assert.Contains("invalid_grant", await reused.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task Should_RefuseARefreshToken_When_TheAppRevokedItAtSignOut()
+    {
+        using var site = new AccountSite();
+        using HttpClient client = site.CreateClient();
+        using HttpResponseMessage signedIn = await RequestAsync(client, Exchange(await AuthorizeAsync(site), Verifier));
+        string token = await RefreshTokenOfAsync(signedIn);
+
+        using HttpResponseMessage revoked = await RequestAsync(
+            client, new() { ["token"] = token, ["token_type_hint"] = "refresh_token" }, "/connect/revocation");
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+
+        using HttpResponseMessage renewed = await RequestAsync(client, Refresh(token));
+        Assert.Equal(HttpStatusCode.BadRequest, renewed.StatusCode);
+    }
+
     private static async Task<string> AuthorizeAsync(AccountSite site, bool seed = true)
     {
         if (seed)
@@ -100,10 +116,11 @@ public sealed class NativeClientTests
         ["refresh_token"] = token
     };
 
-    private static async Task<HttpResponseMessage> RequestAsync(HttpClient client, Dictionary<string, string> form)
+    private static async Task<HttpResponseMessage> RequestAsync(
+        HttpClient client, Dictionary<string, string> form, string address = "/connect/token")
     {
         using var content = new FormUrlEncodedContent(form.Append(new("client_id", "app")));
-        return await client.PostAsync("/connect/token", content);
+        return await client.PostAsync(address, content);
     }
 
     private static async Task<string> RefreshTokenOfAsync(HttpResponseMessage response) =>

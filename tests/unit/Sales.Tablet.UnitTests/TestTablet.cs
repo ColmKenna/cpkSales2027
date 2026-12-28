@@ -84,6 +84,9 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     /// <summary>The refresh tokens that the identity server was asked with.</summary>
     public List<string> Renewals { get; } = [];
 
+    /// <summary>The refresh tokens that the app told the identity server to end.</summary>
+    public List<string> Revoked { get; } = [];
+
     public string? SignInAddress { get; private set; }
 
     public TestTablet() => Day = rep => Days.Of(rep, Clock.GetUtcNow());
@@ -127,6 +130,8 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         _secrets[key] = value;
         return Task.CompletedTask;
     }
+
+    public void Delete(string key) => _secrets.Remove(key);
 
     public Task<BrowserResult> InvokeAsync(BrowserOptions options, CancellationToken cancellationToken = default)
     {
@@ -173,6 +178,9 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                     token_type = "Bearer",
                     expires_in = 3600
                 });
+            case "https://identity.test/connect/revocation":
+                Revoked.Add(HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(cancellationToken))["token"]!);
+                return new HttpResponseMessage(HttpStatusCode.OK);
             case "https://identity.test/connect/userinfo":
                 return Answer(new { sub = Rep, name = $"{Rep} the rep" });
             case "https://api.test/api/v1/staff/rep/snapshots":
