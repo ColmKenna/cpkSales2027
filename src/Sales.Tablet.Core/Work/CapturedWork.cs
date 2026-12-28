@@ -71,6 +71,10 @@ public abstract class CapturedWork
     [JsonIgnore]
     public virtual bool CanDelete => State is WorkState.InProgress or WorkState.Refused && !MayHaveArrived;
 
+    /// <summary>Whether it goes as soon as there is a connection, so that the rep doesn't have to Sync for it.</summary>
+    [JsonIgnore]
+    public virtual bool GoesByItself => false;
+
     /// <summary>What a list calls it.</summary>
     [JsonIgnore] public abstract string Title { get; }
 
@@ -103,7 +107,8 @@ public abstract class CapturedWork
         (State, ServerId, Changes, Refusal) = (WorkState.Sent, sent.Id, sent.Changes, null);
 
     /// <summary>What a rep can record here, in the order in which it is counted.</summary>
-    private static readonly string[] Kinds = ["Call", "Order", "Lead", "Prospect", "Position", "Visit move"];
+    private static readonly string[] Kinds =
+        ["Call", "Order", "Multi-branch order", "Lead", "Prospect", "Position", "Visit move", "Invitation"];
 
     /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>
     internal static string Count(IEnumerable<CapturedWork> work) =>

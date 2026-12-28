@@ -38,6 +38,9 @@ public sealed class CapturedOrder : LocationWork
     /// <summary>The products that the server said it will take off then.</summary>
     public Guid[] OffSaleIds { get; set; } = [];
 
+    /// <summary>The products that the server said more is ordered of than there is.</summary>
+    public Guid[] OversoldIds { get; set; } = [];
+
     [JsonIgnore] public override string Title => Agreed is null ? "Order" : $"Order for {Agreed.Total:C}";
     [JsonIgnore] public override string Kind => "Order";
     [JsonIgnore] public override string Page => $"orders/{Id}";
@@ -52,7 +55,7 @@ public sealed class CapturedOrder : LocationWork
     internal override void Accept(SentWork sent)
     {
         base.Accept(sent);
-        (CutOffAt, OffSaleIds) = (sent.CutOffAt, sent.OffSaleIds);
+        (CutOffAt, OffSaleIds, OversoldIds) = (sent.CutOffAt, sent.OffSaleIds, sent.OversoldIds);
     }
 
     /// <summary>Notes that a product is ordered instead of another one.</summary>

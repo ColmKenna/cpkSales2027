@@ -1,0 +1,63 @@
+@* Reminds the rep to Sync, wherever they are in the app. *@
+@inherits DayView
+@inject SyncReminders Reminders
+@inject ITabletDevice Device
+
+<div role="status">
+    @if (Day.Progress is null && Day.Message?.AsksToSignIn != true && Reminders.Current is { } reason)
+    {
+        CapturedWork[] unsent = Day.Unsent;
+        int inProgress = unsent.Count(work => work.State == WorkState.InProgress);
+        bool canSend = unsent.Any(work => work.State == WorkState.Ready);
+        <div class="alert alert-warning" id="sync-reminder">
+            <div>
+                <strong>@Describe(reason)</strong>
+                @CapturedWork.Count(unsent) @(unsent.Length == 1 ? "is" : "are") not sent yet@(inProgress > 0 ? $", {inProgress} of them still in progress" : null).
+                @(canSend && !Device.HasConnection ? "Sync when you have a connection." : null)
+                <a href="sync">See Unsent work</a>
+            </div>
+            <div class="actions">
+                @if (canSend && Device.HasConnection)
+                {
+                    <button type="button" class="btn btn-primary" @onclick="Day.SyncAsync">Sync now</button>
+                }
+                <button type="button" class="btn btn-secondary" @onclick="Reminders.Dismiss">Not now</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        Device.ConnectionChanged += CheckConnection;
+        Day.Captured += Check;
+        await Reminders.OpenAsync();
+    }
+
+    public override void Dispose()
+    {
+        Device.ConnectionChanged -= CheckConnection;
+        Day.Captured -= Check;
+        base.Dispose();
+    }
+
+    private void CheckConnection() => _ = InvokeAsync(async () =>
+    {
+        await Reminders.CheckConnectionAsync();
+        StateHasChanged();
+    });
+
+    private void Check(CapturedWork saved) => _ = InvokeAsync(async () =>
+    {
+        await Reminders.CheckAsync(saved);
+        StateHasChanged();
+    });
+
+    private static string Describe(ReminderReason reason) => reason switch
+    {
+        ReminderReason.LastVisit => "That was your last visit today.",
+        ReminderReason.Connection => "You have a connection.",
+        _ => "Your visits for today are done."
+    };
+}

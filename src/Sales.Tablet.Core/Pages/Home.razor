@@ -1,5 +1,6 @@
 @page "/"
 @inherits DayView
+@inject TimeProvider Clock
 
 @{
     RepSnapshot day = Day.Snapshot!;
@@ -17,12 +18,13 @@
 <p class="actions"><a class="btn btn-primary" href="locations">Find a Location</a></p>
 @if (Day.Unsent is { Length: > 0 } unsent)
 {
-    <p id="unsent"><a href="sync">@CapturedWork.Count(unsent) @(unsent.Length == 1 ? "is" : "are") not sent yet@(unsent.Count(work => work.State == WorkState.Refused) is > 0 and var refused ? $", {refused} of them {(refused == 1 ? "needs" : "need")} attention" : null)</a></p>
+    <p id="unsent" class="@(Day.IsLate ? "alert alert-warning" : null)"><a href="sync">@CapturedWork.Count(unsent) @(unsent.Length == 1 ? "is" : "are") not sent yet@(unsent.Count(work => work.State == WorkState.Refused) is > 0 and var refused ? $", {refused} of them {(refused == 1 ? "needs" : "need")} attention" : null)</a></p>
 }
 @if (planner.Conflicts.Length > 0)
 {
     <div class="alert alert-warning" id="conflicts">The office changed @(planner.Conflicts.Length == 1 ? "a visit" : $"{planner.Conflicts.Length} visits") that you moved on your tablet. <a href="planner#conflicts">See Schedule Conflicts</a></div>
 }
+<CustomerRequests />
 @if (added.Length > 0)
 {
     <section class="card" id="added">
@@ -128,6 +130,22 @@
 </section>
 
 @code {
+    private ITimer? _clock;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+
+        // The day gets late while the page is open.
+        _clock = Clock.CreateTimer(_ => Refresh(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+    }
+
+    public override void Dispose()
+    {
+        _clock?.Dispose();
+        base.Dispose();
+    }
+
     /// <summary>How many visits of a kind are in view before the rep asks for the rest.</summary>
     internal const int FirstVisits = 10;
 

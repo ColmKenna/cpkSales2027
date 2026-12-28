@@ -1,101 +1,26 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Sales.Web.Services;
 
-/// <summary>What was typed for one branch. Empty is what every branch gets.</summary>
-public sealed class BranchEntry
+/// <summary>Puts what is wrong with the quantities of a <see cref="BranchQuantityForm" /> on a page.</summary>
+internal static class BranchQuantityProblems
 {
-    public int BranchId { get; set; }
-    public string? Quantity { get; set; }
-}
-
-/// <summary>
-///     The quantities of one product for the branches of an order, as they were typed: one for every branch, and some
-///     branches with their own.
-/// </summary>
-public sealed class BranchQuantityForm(string? forAll, IReadOnlyCollection<BranchEntry> entries)
-{
-    /// <summary>What the message about the quantity for every branch is stored under, and the name of its box.</summary>
-    public const string AllKey = "AllQuantity";
-
-    /// <summary>What the message about a branch's quantity is stored under.</summary>
-    internal static string KeyFor(int branchId) => string.Create(CultureInfo.InvariantCulture, $"branch-{branchId}");
-
-    /// <summary>The quantity for every branch that has no own one, as it was typed.</summary>
-    public string? ForAll => forAll;
-
-    /// <summary>What an order has of a product now. It is empty when the product is sold by another unit since.</summary>
-    internal static BranchQuantityForm Of(MultiBranchLineDto? line, RepProductDto product) =>
-        line is not null && line.Unit == product.Measure.Unit
-            ? new BranchQuantityForm(
-                Units.Format(line.Quantity),
-                [
-                    .. line.Adjustments.Select(own => new BranchEntry
-                    {
-                        BranchId = own.BranchId, Quantity = Units.Format(own.Quantity)
-                    })
-                ])
-            : new BranchQuantityForm(null, []);
-
-    internal string? EntryFor(int branchId) => entries.FirstOrDefault(entry => entry.BranchId == branchId)?.Quantity;
-
-    /// <summary>What was typed, without the branches that get the same as the others. Null when it has no number.</summary>
-    internal (decimal ForAll, List<BranchQuantityDto> Adjustments)? Read()
-    {
-        List<BranchQuantityDto> adjustments = [];
-        foreach (BranchEntry entry in entries.Where(entry => !string.IsNullOrWhiteSpace(entry.Quantity)))
-        {
-            if (Units.Read(entry.Quantity) is not { } quantity)
-                return null;
-            adjustments.Add(new BranchQuantityDto(entry.BranchId, quantity));
-        }
-
-        return ReadQuantity(forAll, 0m) is { } all ? (all, adjustments) : null;
-    }
-
-    /// <summary>What <see cref="QuantitySummary.Describe" /> says about the boxes, or null while one doesn't fit.</summary>
-    internal string? Summarize(MeasureDto measure, int[] branchIds)
-    {
-        if (ReadQuantity(forAll, 0m) is not { } all || FindProblem(measure, all) is not null)
-            return null;
-        decimal?[] each = [.. branchIds.Select(id => ReadQuantity(EntryFor(id), all))];
-        return each.Any(quantity => quantity is null || FindProblem(measure, quantity) is not null) ||
-            each.All(quantity => quantity == 0m)
-            ? null
-            : QuantitySummary.Describe(all, measure.Unit, [.. each.Select(quantity => quantity!.Value)]);
-    }
-
     /// <summary>Adds what is wrong with the quantities. Returns false when nothing is.</summary>
-    internal bool AddProblems(ModelStateDictionary state, MeasureDto measure, int[] branchIds)
+    internal static bool AddProblems(
+        this BranchQuantityForm form, ModelStateDictionary state, MeasureDto measure, int[] branchIds)
     {
-        if (FindProblem(measure, ReadQuantity(forAll, 0m)) is { } problem)
-            state.AddModelError(AllKey, problem);
-        foreach (BranchEntry entry in entries.Where(entry => !string.IsNullOrWhiteSpace(entry.Quantity)))
-        {
-            if (FindProblem(measure, Units.Read(entry.Quantity)) is { } wrong)
-                state.AddModelError(KeyFor(entry.BranchId), wrong);
-        }
-
-        decimal? all = ReadQuantity(forAll, 0m);
-        if (state.IsValid && branchIds.All(id => ReadQuantity(EntryFor(id), all!.Value) == 0m))
-            state.AddModelError(AllKey, "Enter a quantity here, or for at least one branch");
+        foreach ((int? branchId, string text) in form.FindProblems(measure, branchIds))
+            state.AddModelError(
+                branchId is { } id ? BranchQuantityForm.KeyFor(id) : BranchQuantityForm.AllKey, text);
         return !state.IsValid;
     }
 
     /// <summary>Puts what <see cref="AddProblems" /> found into one text for a row of the grid, by column.</summary>
     internal static string DescribeProblems(ModelStateDictionary state, IEnumerable<ChainBranchDto> branches) =>
-        $"Not saved. {string.Join(" ", branches.Select(branch => (Key: KeyFor(branch.Id), branch.Name))
-            .Prepend((Key: AllKey, Name: "All"))
+        $"Not saved. {string.Join(" ", branches.Select(branch => (Key: BranchQuantityForm.KeyFor(branch.Id), branch.Name))
+            .Prepend((Key: BranchQuantityForm.AllKey, Name: "All"))
             .Where(column => state[column.Key] is { Errors.Count: > 0 })
             .Select(column => $"{column.Name}: {state[column.Key]!.Errors[0].ErrorMessage}."))}";
-
-    private static decimal? ReadQuantity(string? text, decimal whenEmpty) =>
-        string.IsNullOrWhiteSpace(text) ? whenEmpty : Units.Read(text);
-
-    /// <summary>What is wrong with a quantity. Zero gives a branch none, which any product allows.</summary>
-    internal static string? FindProblem(MeasureDto measure, decimal? quantity) =>
-        quantity == 0m ? null : measure.FindProblem(quantity);
 }
 
 /// <summary>What the page shows to enter the quantities of one product for every branch, and for some their own.</summary>

@@ -320,7 +320,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         if (page is null)
             return RowProblem(HttpStatusCode.BadRequest, Product is null ? NotOrderable : DescribeRefusedLine());
 
-        return RowProblem(HttpStatusCode.BadRequest, BranchQuantityForm.DescribeProblems(ModelState, Order.ChosenBranches));
+        return RowProblem(HttpStatusCode.BadRequest, BranchQuantityProblems.DescribeProblems(ModelState, Order.ChosenBranches));
     }
 
     /// <summary>

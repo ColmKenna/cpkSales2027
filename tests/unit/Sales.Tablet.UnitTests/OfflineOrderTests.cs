@@ -279,6 +279,34 @@ public sealed class OfflineOrderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_TakeMoreThanThereIsLeft_When_AProductIsInRunOut()
+    {
+        await SignInAsync(day => day.With(
+            Days.Cream, cream => cream with { Availability = "RunOut", RunOutRemaining = 10m }));
+        _tablet.IsOnline = false;
+        await StartOrderAsync();
+        await AddAsync(Days.Cream);
+        await SetAsync(Days.Cream, "8");
+        Assert.Contains("About 10 left", Text("#quote"));
+        Assert.DoesNotContain("more than was left", Text("#quote"));
+        await FinishAsync();
+
+        // The Order that is saved already counts, on a second one that goes over what is left.
+        await StartOrderAsync();
+        await AddAsync(Days.Cream);
+        await SetAsync(Days.Cream, "5");
+        Assert.Contains("About 2 left", Text("#quote"));
+        Assert.Contains("This is more than was left at your last Sync.", Text("#quote"));
+        await FinishAsync();
+        _tablet.IsOnline = true;
+        _tablet.Oversold = [Days.Cream.Id];
+        await SyncAsync();
+
+        Assert.Contains("2 Orders sent.", Text("main"));
+        Assert.Contains("More ordered than there is left: Hand Cream. It stays on the Order.", Text("main"));
+    }
+
+    [Fact]
     public async Task Should_ShowTheOrderAgain_When_AnOfferEndsBeforeItIsSaved()
     {
         _tablet.Clock.SetUtcNow(new DateTimeOffset(2026, 12, 28, 23, 50, 0, TimeSpan.Zero));
@@ -293,6 +321,8 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Contains("Two for 15", Text("#agreed"));
         Assert.Contains("Total without tax: €15.00", Text("#agreed"));
 
+        // Without a connection, nothing draws the page again before the rep saves.
+        _tablet.IsOnline = false;
         _tablet.Clock.Advance(TimeSpan.FromMinutes(20));
         await ClickAsync("Save Order");
 
