@@ -326,6 +326,8 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             due.HasOne<Location>().WithMany().HasForeignKey(d => d.LocationId).OnDelete(DeleteBehavior.Restrict);
             due.HasOne<Call>().WithMany().HasForeignKey(d => d.CallId).OnDelete(DeleteBehavior.Restrict);
+            due.HasIndex(d => new { d.State, d.EndsOn, d.LocationId });
+            due.HasIndex(d => new { d.State, d.ScheduledOn, d.LocationId });
             due.HasIndex(d => new { d.LocationId, d.StartsOn }).IsUnique().HasFilter("IsOneOff = 0");
             due.HasIndex(d => new { d.CampaignId, d.LocationId }).IsUnique().HasFilter("CampaignId IS NOT NULL");
             due.HasOne(d => d.RoutedTo).WithMany().HasForeignKey(d => d.RoutedToId).OnDelete(DeleteBehavior.Restrict);
