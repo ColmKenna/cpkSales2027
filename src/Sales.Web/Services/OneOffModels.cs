@@ -1,20 +1,5 @@
 namespace Sales.Web.Services;
 
-/// <summary>What everybody who sees a single one-off visit reads about it.</summary>
-/// <param name="Id">The visit.</param>
-/// <param name="Reason">Why the due date matters, or null.</param>
-/// <param name="SuggestedOn">The day that the manager recommends, or null.</param>
-/// <param name="Minutes">How long the manager expects it to take, or null for the location's Visit Duration.</param>
-public sealed record OneOffDto(
-    int Id, string? Reason, DueReasonTypeDto? ReasonType, DateOnly? SuggestedOn = null, int? Minutes = null)
-{
-    /// <summary>Such as "Order deadline: Autumn range order deadline". Null when the manager gave no reason.</summary>
-    public string? ReasonText => DueReasonTypeDto.Describe(ReasonType, Reason);
-
-    /// <summary>Such as "Suggested Day: Tue 13 Oct 2026". Null when the manager suggested none.</summary>
-    public string? SuggestedText => SuggestedOn is { } day ? $"Suggested Day: {VisitDueDto.Format(day)}" : null;
-}
-
 /// <summary>A single one-off visit that a call to a location can be for.</summary>
 /// <param name="EndsOn">When the visit is due.</param>
 /// <param name="RoutedTo">Who makes the visit instead of the location's rep. Null when that is the location's rep or the reader.</param>

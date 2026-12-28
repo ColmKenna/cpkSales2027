@@ -1,0 +1,16 @@
+@* A visit can be at a location that the rep has no access to any more, which is then not on the tablet. *@
+@inject TabletDay Day
+
+@if (Day.Snapshot?.Locations.Any(location => location.Match.Id == Id) == true)
+{
+    <a href="@($"locations/{Id}")">@Name</a>
+}
+else
+{
+    <span>@Name</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public int Id { get; set; }
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+}

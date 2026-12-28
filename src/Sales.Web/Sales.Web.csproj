@@ -19,6 +19,7 @@
         <Compile Include="..\Shared\AbsenceRules.cs" Link="Shared\AbsenceRules.cs" />
         <Compile Include="..\Shared\BatchLimits.cs" Link="Shared\BatchLimits.cs" />
         <Compile Include="..\Shared\CampaignRules.cs" Link="Shared\CampaignRules.cs" />
+        <Compile Include="..\Shared\RepDayModels.cs" Link="Shared\RepDayModels.cs" />
         <Compile Include="..\Shared\SpecialistLimits.cs" Link="Shared\SpecialistLimits.cs" />
         <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
@@ -38,8 +39,10 @@
         <Compile Include="..\Shared\StockLimits.cs" Link="Shared\StockLimits.cs" />
         <Compile Include="..\Shared\TargetRules.cs" Link="Shared\TargetRules.cs" />
         <Compile Include="..\Shared\VisitDayRules.cs" Link="Shared\VisitDayRules.cs" />
+        <Compile Include="..\Shared\VisitModels.cs" Link="Shared\VisitModels.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
         <Compile Include="..\Shared\VisitSequence.cs" Link="Shared\VisitSequence.cs" />
+        <Compile Include="..\Shared\VisitStopDto.cs" Link="Shared\VisitStopDto.cs" />
         <Compile Include="..\Shared\WorkingDayRules.cs" Link="Shared\WorkingDayRules.cs" />
     </ItemGroup>
 

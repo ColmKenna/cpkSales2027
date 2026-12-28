@@ -8,6 +8,7 @@ using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.StockAllocation;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Targets;
 using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Visits;
@@ -107,6 +108,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<RemovedOrderLine> RemovedOrderLines => Set<RemovedOrderLine>();
     public DbSet<NotSuppliedLine> NotSuppliedLines => Set<NotSuppliedLine>();
     public DbSet<OrderReplacement> OrderReplacements => Set<OrderReplacement>();
+    public DbSet<RepSnapshot> RepSnapshots => Set<RepSnapshot>();
     public DbSet<MultiBranchOrder> MultiBranchOrders => Set<MultiBranchOrder>();
     public DbSet<Despatch> Despatches => Set<Despatch>();
     public DbSet<DespatchLine> DespatchLines => Set<DespatchLine>();
@@ -632,6 +634,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
                 .OnDelete(DeleteBehavior.Restrict);
             replacement.HasOne<CatalogItem>().WithMany().HasForeignKey(r => r.ReplacementId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<RepSnapshot>(snapshot =>
+        {
+            snapshot.Property(s => s.Id).ValueGeneratedNever();
+            snapshot.HasOne(s => s.Rep).WithMany().HasForeignKey(s => s.RepId).OnDelete(DeleteBehavior.Restrict);
+            UseCaseSensitiveCollation(snapshot.Property(s => s.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            snapshot.Property(s => s.TakenAtUtc).HasConversion(UtcDateTime);
         });
 
         modelBuilder.Entity<MultiBranchOrder>(order =>

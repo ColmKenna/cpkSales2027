@@ -261,6 +261,89 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
         Assert.Equal(RepOwnership.Never, await _coverage.ReadOwnershipAsync(shop.Id, "someone else"));
     }
 
+    [Fact]
+    public async Task Should_ShowEachContactsAccount_When_TheRepOpensTheLocation()
+    {
+        int customer = await AddCustomerAsync("Murphy Group");
+        PlaceKey shop = await AddLocationAsync(customer, "Shop", _rathdrum);
+        await AssignAsync(shop, Colm);
+        DateTimeOffset now = _clock.GetUtcNow();
+        // Half past eleven in the evening in UTC is the next day in Ireland in July.
+        DateTimeOffset lateOn3July = new(2026, 7, 3, 23, 30, 0, TimeSpan.Zero);
+        await AddContactAsync(customer, shop, "A none");
+        await AddContactAsync(customer, shop, "B pending", AccessState.Pending);
+        await AddContactAsync(customer, shop, "C approved, not sent", AccessState.Invited, a => a.EmailSent = false);
+        await AddContactAsync(customer, shop, "D set up by a manager, not sent", AccessState.Invited, a =>
+        {
+            a.EmailSent = false;
+            a.RequestedBy = "manager";
+        });
+        await AddContactAsync(customer, shop, "E declined", AccessState.Declined, a => a.DecisionReason = "Wrong address");
+        await AddContactAsync(customer, shop, "F invited", AccessState.Invited, a => a.ExpiresAtUtc = lateOn3July);
+        await AddContactAsync(customer, shop, "G expired", AccessState.Invited, a => a.ExpiresAtUtc = now);
+        await AddContactAsync(customer, shop, "H renewal", AccessState.Invited, a =>
+        {
+            a.ExpiresAtUtc = now;
+            a.RenewalRequested = true;
+        });
+        await AddContactAsync(customer, shop, "I active", AccessState.Active);
+        int left = await AddContactAsync(customer, shop, "J inactive", AccessState.Active);
+        int gone = await AddContactAsync(customer, shop, "K inactive without account");
+        await new ContactStore(_db).SetActiveAsync(customer, shop.Id, left, isActive: false);
+        await new ContactStore(_db).SetActiveAsync(customer, shop.Id, gone, isActive: false);
+
+        IReadOnlyList<ContactAccount> contacts = (await _store.FindAsync(shop.Id, Colm))!.Contacts;
+
+        Assert.Equal(
+            [
+                ("A none", ContactAccountStatus.None, null, null, true, false),
+                ("B pending", ContactAccountStatus.AwaitingApproval, null, null, false, false),
+                ("C approved, not sent", ContactAccountStatus.AwaitingApproval, null, null, false, false),
+                ("D set up by a manager, not sent", ContactAccountStatus.NotSent, null, null, false, false),
+                ("E declined", ContactAccountStatus.Declined, "Wrong address", null, true, false),
+                ("F invited", ContactAccountStatus.Invited, null, new DateOnly(2026, 7, 4), false, false),
+                ("G expired", ContactAccountStatus.Expired, null, new DateOnly(2026, 7, 2), false, false),
+                ("H renewal", ContactAccountStatus.RenewalRequested, null, null, false, true),
+                ("I active", ContactAccountStatus.Active, null, null, false, false),
+                ("J inactive", ContactAccountStatus.Suspended, null, null, false, false)
+            ],
+            contacts.Select(c => (c.Name, c.Status, c.DeclineReason, c.ExpiresOn, c.CanSetUp, c.CanRenew)));
+    }
+
+    [Fact]
+    public async Task Should_OfferNoAccount_When_TheLocationIsClosedForGood()
+    {
+        int customer = await AddCustomerAsync("Murphy Group");
+        PlaceKey shop = await AddLocationAsync(customer, "Shop", _rathdrum);
+        await AssignAsync(shop, Colm);
+        await AddContactAsync(customer, shop, "Mary");
+        await AddContactAsync(customer, shop, "Nora", AccessState.Declined, a => a.DecisionReason = "No");
+        await AddContactAsync(customer, shop, "Orla", AccessState.Invited, a => a.RenewalRequested = true);
+        _db.PermanentClosures.Add(new PermanentClosure
+        {
+            LocationId = shop.Id, ClosedAtUtc = _clock.GetUtcNow(), ClosedById = "head-office"
+        });
+        await _db.SaveChangesAsync();
+
+        IReadOnlyList<ContactAccount> contacts = (await _store.FindAsync(shop.Id, Colm))!.Contacts;
+
+        Assert.Equal(3, contacts.Count);
+        Assert.All(contacts, contact => Assert.False(contact.CanSetUp || contact.CanRenew));
+    }
+
+    [Fact]
+    public async Task Should_ShowNoContacts_When_TheLocationIsNoLongerTheReps()
+    {
+        int customer = await AddCustomerAsync("Murphy Group");
+        PlaceKey shop = await AddLocationAsync(customer, "Shop", _rathdrum);
+        await AddContactAsync(customer, shop, "Mary", AccessState.Invited, a => a.RenewalRequested = true);
+        await AssignAsync(shop, Colm);
+        await AssignAsync(shop, Aoife);
+
+        Assert.Empty((await _store.FindAsync(shop.Id, Colm))!.Contacts);
+        Assert.True(Assert.Single((await _store.FindAsync(shop.Id, Aoife))!.Contacts).CanRenew);
+    }
+
     private async Task<string[]> SearchAsync(string repId, string? search) =>
         [.. (await _store.SearchAsync(repId, search, null))!.Items.Select(match => match.Name)];
 
@@ -280,6 +363,25 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
             new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null),
             "manager",
             [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+    }
+
+    private async Task<int> AddContactAsync(
+        int customer, PlaceKey location, string name, AccessState? state = null, Action<CustomerAccess>? change = null)
+    {
+        int id = (await new ContactStore(_db).AddAsync(customer, location.Id, name)).Contact!.Id;
+        if (state is { } given)
+        {
+            var account = new CustomerAccess
+            {
+                ContactId = id, LocationId = location.Id, Email = "buyer@example.org", RequestedBy = Colm, State = given,
+                EmailSent = true
+            };
+            change?.Invoke(account);
+            _db.CustomerAccesses.Add(account);
+            await _db.SaveChangesAsync();
+        }
+
+        return id;
     }
 
     private async Task<Call> AddCallAsync(PlaceKey location, string repId, DateTimeOffset at)

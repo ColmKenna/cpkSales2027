@@ -292,7 +292,7 @@ internal sealed class SpecialistStore(
     private async Task<string> DescribeUnknownCustomerAsync(string name, CancellationToken cancellationToken)
     {
         IQueryable<Customer> customers = db.Customers.AsNoTracking().Where(c => !c.IsProspect);
-        foreach (string word in NameRules.SplitWords(name))
+        foreach (string word in SearchWords.Split(name))
             customers = customers.Where(c => c.NormalizedName.Contains(word));
         return Suggest("No customer has this name.", await customers
             .OrderBy(c => c.NormalizedName).Take(Suggestions).Select(c => c.Name).ToListAsync(cancellationToken));
@@ -316,7 +316,7 @@ internal sealed class SpecialistStore(
             return (null, "Several towns have this name. Choose the County too: " +
                 $"{string.Join("; ", named.Select(town => town.Within))}.");
 
-        foreach (string word in NameRules.SplitWords(name))
+        foreach (string word in SearchWords.Split(name))
             towns = towns.Where(t => t.NormalizedName.Contains(word));
         List<ScopeArea> similar = await Describe(towns).ToListAsync(cancellationToken);
         return (null, Suggest(

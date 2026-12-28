@@ -16,10 +16,24 @@ public sealed record BuyerOrderLine(
     bool IsReward,
     LineOfferDto[] Offers)
 {
+    /// <summary>Whether our rep gave it free of charge. Only an order that a rep took has any.</summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>What was sent of it, earliest first, with one entry for each day.</summary>
+    public LineDespatchDto[] Sent { get; init; } = [];
+
+    /// <summary>How much was not sent yet.</summary>
+    public decimal Outstanding => Quantity - Sent.Sum(day => day.Quantity);
+
     public string QuantityText => Units.Describe(Quantity, Unit);
 
-    /// <summary>What the line costs, or null when today's price is for another unit than the quantity.</summary>
-    public decimal? Total => UnitPrice is { } price && Product?.Measure.Unit == Unit ? Quantities.Cost(Quantity, price) : null;
+    /// <summary>
+    ///     What the line costs, or null when today's price is for another unit than the quantity. A placed order has a fixed
+    ///     price also for a product that is not offered online any more.
+    /// </summary>
+    public decimal? Total => UnitPrice is { } price && (Product is null || Product.Measure.Unit == Unit)
+        ? Quantities.Cost(Quantity, price)
+        : null;
 
     /// <summary>Why the order can't be placed with this line, or null when it can.</summary>
     public string? Problem => IsReward ? null
@@ -29,7 +43,7 @@ public sealed record BuyerOrderLine(
         : null;
 
     /// <summary>What to gain by ordering a little more, or null.</summary>
-    internal BreakPrompt? Prompt => Total is null || IsReward ? null : BreakPrompt.Find(Product!.Priced, Quantity);
+    internal BreakPrompt? Prompt => Total is null || IsReward || Product is null ? null : BreakPrompt.Find(Product.Priced, Quantity);
 }
 
 /// <summary>The order that a buyer is building for a location. Id is null until it has a product.</summary>
@@ -37,8 +51,8 @@ public sealed record BuyerOrderLine(
 public sealed record BuyerOrder(
     int? Id, DateTimeOffset CutOffAt, BuyerOrderLine[] Lines, DraftOrderOfferDto[] Offers, OfferWithinReachDto[] WithinReach)
 {
-    /// <summary>What the buyer put on it, without what offers give free.</summary>
-    public BuyerOrderLine[] OwnLines => [.. Lines.Where(line => !line.IsReward)];
+    /// <summary>What was ordered at a price, without what offers or a rep give free.</summary>
+    public BuyerOrderLine[] OwnLines => [.. Lines.Where(line => line is { IsReward: false, IsFree: false })];
 
     public DraftOrderOfferDto[] AppliedOffers => [.. Offers.Where(offer => offer.Quantity > 0m)];
 
@@ -51,7 +65,10 @@ public sealed record BuyerOrder(
     /// <summary>Such as "24 Dec at 17:00".</summary>
     public string CutOffText => DescribeCutOff(CutOffAt);
 
-    public string CountText => OwnLines.Length == 1 ? "1 product" : $"{OwnLines.Length} products";
+    public string CountText =>
+        Lines.Where(line => !line.IsReward).Select(line => line.ProductId).Distinct().Count() is var count && count == 1
+            ? "1 product"
+            : $"{count} products";
 
     public BuyerOrderLine? Find(Guid productId) => Array.Find(OwnLines, line => line.ProductId == productId);
 

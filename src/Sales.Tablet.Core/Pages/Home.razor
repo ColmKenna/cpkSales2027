@@ -1,0 +1,101 @@
+@page "/"
+@inherits DayView
+
+@{
+    RepSnapshot day = Day.Snapshot!;
+}
+<p class="eyebrow">Field salesperson</p>
+<h1 tabindex="-1">Home</h1>
+<p class="actions"><a class="btn btn-primary" href="locations">Find a Location</a></p>
+<section class="card" id="today">
+    <h2>@(Day.IsEarlierDay ? "Scheduled for that day" : "Today")</h2>
+    <p>@day.Today.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</p>
+    @if (day.Today.Visits.Length == 0)
+    {
+        <p>You have no visits scheduled for @(Day.IsEarlierDay ? "that day" : "today").</p>
+    }
+    @foreach (TownStop town in day.Today.Towns)
+    {
+        <h3>@town.Town.Name, @town.Town.County</h3>
+        <ol class="visits" role="list">
+            @foreach ((int i, TodaysVisitDto visit) in town.Visits.Index())
+            {
+                <li>
+                    @(town.FirstNumber + i). <LocationLink Id="visit.LocationId" Name="@visit.Location" />
+                    <div>@visit.Customer</div>
+                    @if (visit.RoleText is { } role)
+                    {
+                        <div><strong>@role</strong></div>
+                    }
+                    @if (visit.DescribeMade(day.Today.Date) is { } made)
+                    {
+                        <div><strong>Done</strong> @made</div>
+                    }
+                    else
+                    {
+                        <div>Visit due: @visit.Due.DeadlineText</div>
+                    }
+                    <VisitReason OneOff="visit.Due.OneOff" />
+                    @foreach (CampaignDto campaign in visit.Campaigns)
+                    {
+                        <VisitReason Campaign="campaign" />
+                    }
+                </li>
+            }
+        </ol>
+    }
+</section>
+@if (day.Covering.Length > 0)
+{
+    <section class="card">
+        <h2>Covering for other reps</h2>
+        <ul class="visits" role="list">
+            @foreach (CoveredVisitDto visit in day.Covering)
+            {
+                <VisitRow LocationId="visit.LocationId" Location="@visit.Location" Place="@($"{visit.Customer}, {visit.Town}")"
+                          Role="@($"{RepCoverDto.Describe(visit.ForRepName)} until {VisitDueDto.Format(visit.CoverEndsOn)}")"
+                          DueText="@($"Visit due: {visit.Due.DeadlineText} · {visit.DayText}")" Due="visit.Due" />
+            }
+        </ul>
+    </section>
+}
+@if (day.Left.Length > 0)
+{
+    <section class="card">
+        <h2>@RepHandoverDto.FinishVisit</h2>
+        <p>These Locations went to someone else, but the open visit is still yours.</p>
+        <ul class="visits" role="list">
+            @foreach (LeftVisitDto visit in day.Left)
+            {
+                <VisitRow LocationId="visit.LocationId" Location="@visit.Location" Place="@($"{visit.Customer}, {visit.Town}")"
+                          Role="@RepHandoverDto.DescribeOwner(visit.OwnerName)"
+                          DueText="@($"Visit due: {visit.Due.DeadlineText} · {visit.DayText}")" Due="visit.Due" />
+            }
+        </ul>
+    </section>
+}
+<section class="card" id="upcoming">
+    <h2>Overdue and due soon</h2>
+    @if (day.Upcoming.Length == 0)
+    {
+        <p>No @(day.Today.Visits.Length == 0 ? null : "other ")visits are overdue or due within @VisitPlanRules.DueSoonDays days.</p>
+    }
+    @foreach (IGrouping<string, UpcomingVisitDto> group in day.Upcoming.GroupBy(visit => visit.DescribeUrgency(day.Today.Date)).OrderBy(group => group.First().IsForLater(day.Today.Date)))
+    {
+        UpcomingVisitDto[] visits = [.. group];
+        <h3>@group.Key (@visits.Length)</h3>
+        <UpcomingVisits Visits="visits[..Math.Min(visits.Length, FirstVisits)]" />
+        @if (visits.Length > FirstVisits)
+        {
+            <details>
+                <summary>Show @(visits.Length - FirstVisits) more</summary>
+                <UpcomingVisits Visits="visits[FirstVisits..]" />
+            </details>
+        }
+    }
+</section>
+
+@code {
+    /// <summary>How many visits of a kind are in view before the rep asks for the rest.</summary>
+    internal const int FirstVisits = 10;
+}

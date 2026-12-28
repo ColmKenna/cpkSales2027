@@ -1,0 +1,35 @@
+@* The whole app: signing in, downloading the day, or the day itself. *@
+@using Sales.Tablet.Core.Pages
+@inherits DayView
+
+@switch (Day.State)
+{
+    case DayState.Starting:
+        <main class="container main-content"><p role="status">Opening your day…</p></main>
+        break;
+    case DayState.Open:
+        <Router AppAssembly="typeof(App).Assembly" OnNavigateAsync="_ => CheckWindow()">
+            <Found Context="route">
+                <RouteView RouteData="route" DefaultLayout="typeof(DayLayout)" />
+                <FocusOnNavigate RouteData="route" Selector="h1" />
+            </Found>
+        </Router>
+        break;
+    default:
+        <Welcome />
+        break;
+}
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        if (Day.State == DayState.Starting)
+            await Day.StartAsync();
+    }
+
+    private Task CheckWindow()
+    {
+        Day.CheckWindow();
+        return Task.CompletedTask;
+    }
+}

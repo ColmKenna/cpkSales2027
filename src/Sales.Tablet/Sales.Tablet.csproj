@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+    <!--
+        The app that is installed on the reps' Android tablets. It is not in the solution, because building it needs the
+        maui-android workload and the Android SDK. Everything that is not Android's is in Sales.Tablet.Core.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net11.0-android</TargetFramework>
+        <SupportedOSPlatformVersion>28.0</SupportedOSPlatformVersion>
+        <OutputType>Exe</OutputType>
+        <UseMaui>true</UseMaui>
+        <SingleProject>true</SingleProject>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <ApplicationTitle>Field Sales</ApplicationTitle>
+        <ApplicationId>com.cpk.tablet</ApplicationId>
+        <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+        <ApplicationVersion>1</ApplicationVersion>
+        <AndroidPackageFormat>apk</AndroidPackageFormat>
+        <!-- A Debug app works by itself too, so that it can be installed from a file. -->
+        <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+        <!-- The servers that the app talks to. Give others with -p:IdentityServerAddress=… -p:SalesApiAddress=… -->
+        <IdentityServerAddress Condition="'$(IdentityServerAddress)' == ''">https://localhost:7201/</IdentityServerAddress>
+        <SalesApiAddress Condition="'$(SalesApiAddress)' == ''">https://localhost:7202/</SalesApiAddress>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <AssemblyMetadata Include="IdentityServerAddress" Value="$(IdentityServerAddress)" />
+        <AssemblyMetadata Include="SalesApiAddress" Value="$(SalesApiAddress)" />
+        <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#006755" />
+        <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#006755" BaseSize="128,128" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" />
+        <PackageReference Include="Microsoft.Maui.Controls" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Sales.Tablet.Core\Sales.Tablet.Core.csproj" />
+    </ItemGroup>
+
+</Project>

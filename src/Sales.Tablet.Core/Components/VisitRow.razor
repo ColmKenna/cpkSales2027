@@ -1,0 +1,23 @@
+@* A visit that is not scheduled for the day. *@
+<li>
+    <LocationLink Id="LocationId" Name="@Location" />
+    <div>@Place</div>
+    @if (Role is not null)
+    {
+        <div><strong>@Role</strong></div>
+    }
+    <div>@DueText</div>
+    <VisitReason Campaign="Due.Campaign" OneOff="Due.OneOff" />
+</li>
+
+@code {
+    [Parameter, EditorRequired] public int LocationId { get; set; }
+    [Parameter, EditorRequired] public string Location { get; set; } = "";
+    [Parameter, EditorRequired] public string Place { get; set; } = "";
+
+    /// <summary>Why the visit is the rep's when it is not simply their own, or null.</summary>
+    [Parameter] public string? Role { get; set; }
+
+    [Parameter, EditorRequired] public string DueText { get; set; } = "";
+    [Parameter, EditorRequired] public VisitDueDto Due { get; set; } = null!;
+}

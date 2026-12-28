@@ -74,33 +74,6 @@ public sealed record TownMoveVisit(
 /// <param name="Visits">At least one of them can move.</param>
 public sealed record TownMove(TownDto Town, DateOnly From, DateOnly To, IReadOnlyList<TownMoveVisit> Visits);
 
-/// <summary>A rep's part at a location where they cover visits for the owner, who is off.</summary>
-/// <param name="EndsOn">The last day on which the rep can work there.</param>
-public sealed record RepCoverDto(string ForRepName, DateOnly EndsOn)
-{
-    /// <summary>Such as "Covering for Colm".</summary>
-    public string Text => Describe(ForRepName);
-
-    /// <summary>Such as "Covering for Colm until Fri 16 Oct 2026".</summary>
-    public string FullText => $"{Text} until {VisitDueDto.Format(EndsOn)}";
-
-    public static string Describe(string forRepName) => $"Covering for {forRepName}";
-}
-
-/// <summary>A rep's part at a location that went to somebody else, where a visit was left with them to finish.</summary>
-/// <param name="OwnerName">Who owns the location now, or null when nobody does.</param>
-/// <param name="IsVisitOpen">Whether they have still to make the visit.</param>
-public sealed record RepHandoverDto(string? OwnerName, bool IsVisitOpen)
-{
-    public const string FinishVisit = "Handover — finish visit";
-
-    /// <summary>Such as "This Location is Aoife's now."</summary>
-    public string OwnerText => DescribeOwner(OwnerName);
-
-    public static string DescribeOwner(string? ownerName) =>
-        ownerName is null ? "This Location has no rep now." : $"This Location is {ownerName}'s now.";
-}
-
 /// <summary>A visit of the rep's own that another rep makes, because the rep is off.</summary>
 /// <param name="ScheduledOn">The day that they chose, or null while they have not.</param>
 /// <param name="CoverEndsOn">The last day on which they can make it.</param>
@@ -109,7 +82,7 @@ public sealed record HandedOverVisitDto(
 {
     /// <summary>Such as "Aoife covers until Fri 16 Oct 2026 · Scheduled for Tuesday 13 October".</summary>
     public string Text => $"{RepName} covers until {VisitDueDto.Format(CoverEndsOn)} · " +
-        (ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet");
+        (ScheduledOn is { } day ? $"Scheduled for {VisitDueDto.Name(day)}" : "No day yet");
 }
 
 /// <summary>
@@ -135,13 +108,10 @@ public sealed record PlannedLocationDto(
     /// <summary>What a manager asked for, or null when these are the location's usual visits.</summary>
     public OneOffDto? OneOff { get; init; }
 
-    public VisitStop Stop => new(Location.Id, OneOff?.Id);
+    public VisitStopDto Stop => new(Location.Id, OneOff?.Id);
 
     /// <summary>What tells the stops at one location apart, such as "Murphy's (one-off visit)".</summary>
-    public string Name => Describe(Location.Name, Stop);
-
-    internal static string Describe(string location, VisitStop stop) =>
-        stop.OneOffId is null ? location : $"{location} (one-off visit)";
+    public string Name => Stop.Describe(Location.Name);
 
     /// <summary>How open visits came to the rep, or stayed with them, when the location changed hands. Usually nothing.</summary>
     public IEnumerable<string> HandoverTexts =>
@@ -350,9 +320,6 @@ public sealed record PlannerDto(
 
     /// <summary>The style that gives a day its colour, such as "day-monday".</summary>
     public static string Style(DateOnly day) => $"day-{day.DayOfWeek.ToString().ToLowerInvariant()}";
-
-    /// <summary>Such as "Tuesday 22 December".</summary>
-    public static string Name(DateOnly day) => day.ToString("dddd d MMMM", CultureInfo.InvariantCulture);
 }
 
 /// <summary>
