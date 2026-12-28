@@ -408,7 +408,7 @@ internal sealed class MultiBranchOrderStore(
         return drafts.Length == 0 ? null : drafts;
     }
 
-    private static decimal QuantityFor(MultiBranchOrderLine line, int branchId) =>
+    internal static decimal QuantityFor(MultiBranchOrderLine line, int branchId) =>
         line.Adjustments.SingleOrDefault(a => a.LocationId == branchId)?.Quantity ?? line.Quantity;
 
     /// <summary>Deletes the taker's order at the Master Location, if there is one, whoever that belongs to now.</summary>

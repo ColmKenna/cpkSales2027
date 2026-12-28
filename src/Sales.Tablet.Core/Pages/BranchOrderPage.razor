@@ -1,0 +1,352 @@
+@page "/branch-orders/{Id:guid}"
+@inherits DayView
+@inject NavigationManager Navigation
+
+@if (Day.BranchOrders.Find(Id) is not { } order)
+{
+    <h1 tabindex="-1">Multi-branch order not on this tablet</h1>
+    <p>One stays here for a week after it was sent. <a href="sync">See your unsent work</a></p>
+}
+else
+{
+    SnapshotLocation? location = Day.Snapshot!.FindLocation(order.LocationId);
+    SnapshotChain? chain = location?.Chain;
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="locations">Find a Location</a>
+        <a href="@($"locations/{order.LocationId}")">@order.Location</a>
+        <span aria-current="page">Multi-branch order</span>
+    </nav>
+    <h1 tabindex="-1" @ref="_heading">Multi-branch order</h1>
+    <p>@order.Location, @order.Place</p>
+    @if (order.IsUnsent)
+    {
+        @if (location is null)
+        {
+            <div class="notice"><span><strong>No longer assigned to you.</strong> You can still finish this order and send it, but you can't open it on the website unless you get the Location back.</span></div>
+        }
+        else if (location.Match.IsClosed)
+        {
+            <div class="notice"><span><strong>Closed for good.</strong> Head Office closed this Location, so the website can't make Draft Orders from this.</span></div>
+        }
+        else if (Day.BranchOrders.IsStartedOnWebsite(Day.Snapshot, order))
+        {
+            <div class="notice"><span><strong>You have another multi-branch order for this chain.</strong> On the website this one is added to it. For a product that is on both, the quantities from here count for the branches here.</span></div>
+        }
+        @if (chain is not null && order.Branches.Where(branch => !Array.Exists(chain.Branches, open => open.Id == branch.Id)).ToArray() is { Length: > 0 } gone)
+        {
+            <div class="notice"><span><strong>Closed for good or no longer in this chain:</strong> @string.Join(", ", gone.Select(branch => branch.Name)). The website leaves @(gone.Length == 1 ? "it" : "them") out.</span></div>
+        }
+    }
+    @if (order.State != WorkState.InProgress)
+    {
+        <WorkActions @key="order.Id" Work="order">
+            <Outcome>
+                <div class="notice"><span><strong>Next:</strong> open it on the website, check the split and save the Draft Orders. No branch has an Order until you do.</span></div>
+            </Outcome>
+        </WorkActions>
+        <section class="card" id="split">
+            <h2>What each branch gets</h2>
+            <BranchSplit Order="order" Chain="chain" Today="Day.Today" />
+        </section>
+    }
+    else
+    {
+        ChainBranchDto[] branches = order.Split(Day.Today, chain?.Branches).ChosenBranches;
+        @if (branches.Length > 0)
+        {
+            <nav class="tabs" aria-label="Multi-branch order">
+                @foreach ((Step step, string text) in new[] { (Step.Branches, $"Branches ({branches.Length})"), (Step.Products, $"Products ({order.Lines.Count})"), (Step.Review, "Split Review") })
+                {
+                    <a href="@order.Page" aria-current="@(_step == step ? "page" : null)" @onclick="() => ShowAsync(step)" @onclick:preventDefault>@text</a>
+                }
+            </nav>
+        }
+        @if (_step == Step.Branches || branches.Length == 0)
+        {
+            <section class="card" id="branches">
+                <h2>Which branches is it for?</h2>
+                <p>@(order.Lines.Count == 0
+                        ? "Every open branch is ticked at first. You can change this later."
+                        : "A branch that you add gets the quantity for all branches of each product. One that you take off loses the quantities that you adjusted for it.")</p>
+                <fieldset class="choices branch-choices">
+                    <legend class="sr-only">Branches</legend>
+                    @foreach (ChainBranchDto branch in (chain?.Branches ?? []).UnionBy(branches, branch => branch.Id))
+                    {
+                        <label @key="branch.Id">
+                            <input type="checkbox" id="@BranchQuantityForm.KeyFor(branch.Id)" checked="@order.BranchIds.Contains(branch.Id)" @onchange="change => ChooseAsync(order, branch, change.Value is true)" />
+                            <span>
+                                <strong>@branch.Name, @branch.Town</strong>
+                                @if (chain?.Branches.Contains(branch) == true)
+                                {
+                                    <small>@branch.RepText</small>
+                                }
+                                @if (branch.DescribeClosure(Day.Today) is { } closed)
+                                {
+                                    <span class="notice">@closed</span>
+                                }
+                            </span>
+                        </label>
+                    }
+                </fieldset>
+                @if (chain is not null && ChainBranchDto.DescribeClosed(chain.ClosedBranches) is { } left)
+                {
+                    <p>@left</p>
+                }
+                <p>It isn't for @order.Location itself. If it is a shop too, take its own Order separately.</p>
+                @if (branches.Length == 0)
+                {
+                    <p class="field-validation-error" role="alert">Choose at least one branch.</p>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-primary" @onclick="() => ShowAsync(Step.Products)">Choose products</button>
+                }
+            </section>
+        }
+        else if (_step == Step.Products)
+        {
+            LocationPrices? prices = Day.PricesAt(order.LocationId);
+            @if (order.Lines.Count > 0)
+            {
+                <section class="card" id="on-order">
+                    <h2>On this order</h2>
+                    <p role="status">@order.Split(Day.Today, chain?.Branches).TotalText</p>
+                    <ul class="products branch-lines" role="list">
+                        @foreach (BranchOrderLine line in order.Lines)
+                        {
+                            SnapshotProduct? product = Follow(line);
+                            <li @key="line.ProductId" id="@($"line-{line.ProductId}")">
+                                <div>
+                                    <strong>@line.Name</strong> @line.Sku
+                                    @if (product is null)
+                                    {
+                                        <div class="field-validation-error">No longer available to you. Remove it.</div>
+                                    }
+                                    else
+                                    {
+                                        <div class="branch-summary">@line.Form.Summarize(product.Measure, order.BranchIds)</div>
+                                        @if (prices?.Find(line.ProductId) is { } priced)
+                                        {
+                                            <PriceDetails Product="priced" />
+                                            @if ((priced.IsOrderable ? priced.Notice : $"{priced.UnavailableNotice}. The website asks you to remove it, unless it is back by then.") is { } notice)
+                                            {
+                                                <div class="notice">@notice</div>
+                                            }
+                                        }
+                                        <BranchQuantities Line="line" Product="product" Branches="branches" Today="Day.Today" Changed="() => KeepAsync(order)" />
+                                    }
+                                </div>
+                                <div class="actions">
+                                    <button type="button" class="btn btn-secondary" aria-label="@($"Remove for every branch: {line.Name}")" @onclick="() => RemoveAsync(order, line)">Remove</button>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                    <p class="source">Prices are for @order.Location. Each branch has its own on its Draft Order, where offers count too.</p>
+                </section>
+            }
+            <section class="card" id="products">
+                <h2>Products for @QuantitySummary.Branches(branches.Length)</h2>
+                @if (_isFull)
+                {
+                    <p class="field-validation-error" role="alert">An order can have up to @CallLimits.MaxOrderLines products.</p>
+                }
+                @foreach ((SnapshotRange range, SnapshotProduct[] items) in ListAgreed(chain))
+                {
+                    <details class="agreed-products" id="agreed-@range.Id" @key="range.Id">
+                        <summary>
+                            <h3>@range.Name</h3>
+                            <span>Agreed Range · @(items.Length == 1 ? "1 product" : $"{items.Length} products")</span>
+                        </summary>
+                        <ul class="products" role="list">
+                            @foreach (SnapshotProduct product in items)
+                            {
+                                <li @key="product.Id">
+                                    <div>
+                                        <strong>@product.Name</strong> @product.Sku
+                                        @Describe((prices, product.Id))
+                                    </div>
+                                    @Offer((order, prices, product))
+                                </li>
+                            }
+                        </ul>
+                    </details>
+                }
+                <ProductFinder Id="product">
+                    <Details Context="product">
+                        @Describe((prices, product.Id))
+                    </Details>
+                    <ChildContent Context="product">
+                        @Offer((order, prices, product))
+                    </ChildContent>
+                </ProductFinder>
+                @if (order.Lines.Count > 0)
+                {
+                    <p class="actions"><button type="button" class="btn btn-primary" @onclick="() => ShowAsync(Step.Review)">Split Review</button></p>
+                }
+            </section>
+        }
+        else
+        {
+            BranchOrderLine[] wrong = [.. order.Lines.Where(line => HasProblem(order, line))];
+            <section class="card" id="split">
+                <h2>Split Review</h2>
+                @if (order.Lines.Count == 0)
+                {
+                    <p>There are no products on this order yet.</p>
+                }
+                else
+                {
+                    @if (wrong.Length > 0)
+                    {
+                        <div class="alert alert-warning" role="alert">
+                            Some products need your attention first: @string.Join(", ", wrong.Select(line => line.Name)).
+                            <div class="actions"><button type="button" class="btn btn-secondary" @onclick="() => ShowAsync(Step.Products)">Go to Products</button></div>
+                        </div>
+                    }
+                    <BranchSplit Order="order" Chain="chain" Today="Day.Today" />
+                    @if (wrong.Length == 0)
+                    {
+                        <p>After your next Sync, you go on with this on the website. There you save a Draft Order for each branch, at that branch's own prices.</p>
+                        <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(order)">Save for the website</button>
+                    }
+                }
+            </section>
+        }
+        @if (_isDeleting)
+        {
+            <DeleteQuestion Work="order" Deleted="@(() => Navigation.NavigateTo($"locations/{order.LocationId}", replace: true))" Keep="() => _isDeleting = false" />
+        }
+        else
+        {
+            <p class="give-up"><button type="button" class="btn btn-secondary" @onclick="() => _isDeleting = true">Delete multi-branch order</button></p>
+        }
+    }
+}
+
+@code {
+    private enum Step
+    {
+        Branches,
+        Products,
+        Review
+    }
+
+    private ElementReference _heading;
+    private Step _step;
+    private Guid _shown;
+    private bool _isFull;
+    private bool _isDeleting;
+
+    [Parameter] public Guid Id { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (_shown == Id)
+            return;
+
+        _shown = Id;
+        (_step, _isFull, _isDeleting) =
+            (Day.BranchOrders.Find(Id)?.Lines.Count > 0 ? Step.Products : Step.Branches, false, false);
+    }
+
+    /// <summary>What to say about a product that is not on the order yet.</summary>
+    private RenderFragment<(LocationPrices? Prices, Guid Id)> Describe => found =>
+        @<text>@if (found.Prices?.Find(found.Id) is { } product)
+        {
+            <PriceDetails Product="product" />
+            @if ((product.IsOrderable ? product.Notice : product.UnavailableNotice) is { } notice)
+            {
+                <div class="notice">@notice</div>
+            }
+        }</text>;
+
+    private RenderFragment<(CapturedBranchOrder Order, LocationPrices? Prices, SnapshotProduct Product)> Offer => found =>
+        @<div class="actions">
+            @if (found.Order.Find(found.Product.Id) is not null)
+            {
+                <span>Added</span>
+            }
+            else if (found.Prices?.Find(found.Product.Id)?.IsOrderable == true)
+            {
+                <button type="button" class="btn btn-secondary" aria-label="@($"Add for all branches: {found.Product.Name}")" @onclick="() => AddAsync(found.Order, found.Product)">Add for all</button>
+            }
+        </div>;
+
+    /// <summary>A product that is in several Agreed Ranges is only in the one that was agreed first, as on the website.</summary>
+    private IEnumerable<(SnapshotRange, SnapshotProduct[])> ListAgreed(SnapshotChain? chain)
+    {
+        HashSet<Guid> listed = [];
+        foreach (SnapshotRange range in chain?.AgreedRanges ?? [])
+        {
+            SnapshotProduct[] items =
+            [
+                .. range.ProductIds.Where(listed.Add).Select(Day.Snapshot!.FindProduct).OfType<SnapshotProduct>()
+                    .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
+            ];
+            if (items.Length > 0)
+                yield return (range, items);
+        }
+    }
+
+    /// <summary>The product as it is sold now, or null when the rep may not see it any more.</summary>
+    private SnapshotProduct? Follow(BranchOrderLine line)
+    {
+        SnapshotProduct? product = Day.Snapshot!.FindProduct(line.ProductId);
+        if (product is not null)
+            line.Follow(product);
+        return product;
+    }
+
+    private bool HasProblem(CapturedBranchOrder order, BranchOrderLine line) =>
+        Follow(line) is not { } product || line.Form.FindProblems(product.Measure, order.BranchIds).Count > 0;
+
+    private Task KeepAsync(CapturedBranchOrder order) => Day.BranchOrders.KeepAsync(order);
+
+    private Task ChooseAsync(CapturedBranchOrder order, ChainBranchDto branch, bool isChosen)
+    {
+        IEnumerable<ChosenBranch> others = order.Branches.Where(chosen => chosen.Id != branch.Id);
+        order.Choose(isChosen ? others.Append(ChosenBranch.Of(branch)) : others);
+        return KeepAsync(order);
+    }
+
+    private Task AddAsync(CapturedBranchOrder order, SnapshotProduct product)
+    {
+        _isFull = order.Lines.Count >= CallLimits.MaxOrderLines;
+        if (_isFull)
+            return Task.CompletedTask;
+
+        order.Lines.Add(BranchOrderLine.Of(product));
+        return KeepAsync(order);
+    }
+
+    private Task RemoveAsync(CapturedBranchOrder order, BranchOrderLine line)
+    {
+        order.Lines.Remove(line);
+        _isFull = false;
+        return KeepAsync(order);
+    }
+
+    private async Task SaveAsync(CapturedBranchOrder order)
+    {
+        // A Sync can have changed the products while the rep looked at the split.
+        if (order.Branches.Count == 0 || order.Lines.Count == 0 || order.Lines.Any(line => HasProblem(order, line)))
+            return;
+
+        order.SnapshotId = NewestWith(order);
+        if (await Day.BranchOrders.FinishAsync(order))
+            await _heading.FocusAsync();
+    }
+
+    /// <summary>The server only takes a snapshot that has the Location.</summary>
+    private Guid NewestWith(CapturedBranchOrder order) =>
+        Day.Snapshot!.FindLocation(order.LocationId) is null ? order.SnapshotId : Day.Snapshot.Id;
+
+    private async Task ShowAsync(Step step)
+    {
+        (_step, _isFull) = (step, false);
+        StateHasChanged();
+        await _heading.FocusAsync();
+    }
+}

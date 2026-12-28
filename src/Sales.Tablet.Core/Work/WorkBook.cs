@@ -9,6 +9,9 @@ public abstract class WorkBook
     /// <summary>Something that a list shows has changed.</summary>
     public event Action? Changed;
 
+    /// <summary>The rep saved something for the first time, so that it is ready to send.</summary>
+    internal event Action<CapturedWork>? Captured;
+
     /// <summary>Everything in it, latest first.</summary>
     internal abstract IEnumerable<CapturedWork> Work { get; }
 
@@ -52,6 +55,7 @@ public abstract class WorkBook
     internal abstract Task ForgetSentAsync();
 
     protected void RaiseChanged() => Changed?.Invoke();
+    protected void RaiseCaptured(CapturedWork work) => Captured?.Invoke(work);
 }
 
 /// <summary>
@@ -150,7 +154,14 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
     }
 
     /// <summary>Saves something finished, so that the next Sync sends it.</summary>
-    public Task<bool> FinishAsync(T item) => MakeReadyAsync(item, SavedAtOf(item, Now));
+    public async Task<bool> FinishAsync(T item)
+    {
+        bool isNew = item.SavedAt is null;
+        bool isSaved = await MakeReadyAsync(item, SavedAtOf(item, Now));
+        if (isNew && isSaved)
+            RaiseCaptured(item);
+        return isSaved;
+    }
 
     public override async Task RequeueAsync(CapturedWork work)
     {

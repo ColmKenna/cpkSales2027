@@ -104,7 +104,21 @@ internal enum CaptureChange
     PositionReplaced,
 
     /// <summary>The rep chose another day for the visit on the website after they moved it, so that one counts.</summary>
-    VisitMovedLater
+    VisitMovedLater,
+
+    /// <summary>The rep had a multi-branch order there on the website, and this one was added to it.</summary>
+    OrderMerged,
+
+    /// <summary>Some of the branches that a multi-branch order is for are closed for good or left the chain.</summary>
+    BranchesLeft,
+
+    /// <summary>The customer's request for another invitation was answered already, so none was sent for this.</summary>
+    RequestSettled,
+
+    /// <summary>
+    ///     No invitation was sent, because the location is not the rep's or is closed for good, or the contact left it.
+    /// </summary>
+    CannotInvite
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
