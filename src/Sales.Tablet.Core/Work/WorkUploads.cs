@@ -29,7 +29,9 @@ public enum UploadStatus
 ///     Whether the server may have saved it without saying so. Null when this try can't have changed that.
 /// </param>
 /// <param name="Sent">What the server saved, when it did.</param>
-public sealed record UploadResult(UploadStatus Status, bool? MayHaveArrived = false, SentWork? Sent = null);
+/// <param name="RefusedWith">The HTTP status of the answer, when the server refused it.</param>
+public sealed record UploadResult(
+    UploadStatus Status, bool? MayHaveArrived = false, SentWork? Sent = null, int? RefusedWith = null);
 
 /// <summary>What the server answers when it has a Call or an Order.</summary>
 /// <param name="Changes">
@@ -90,7 +92,7 @@ public sealed class WorkUploads(
             logger.LogWarning("The server answered {Status} to {Kind}.", (int)response.StatusCode, work.Kind);
             return (int)response.StatusCode is >= 500 or 408 or 429
                 ? new UploadResult(UploadStatus.Failed, MayHaveArrived: true)
-                : new UploadResult(UploadStatus.Refused);
+                : new UploadResult(UploadStatus.Refused, RefusedWith: (int)response.StatusCode);
         }
         catch (JsonException)
         {

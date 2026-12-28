@@ -2,6 +2,7 @@
 @inherits DayView
 @inject ITabletDevice Device
 @inject TabletSettings Settings
+@inject NavigationManager Navigation
 
 @if (Work.State == WorkState.Sent)
 {
@@ -28,15 +29,26 @@ else
 {
     @if (Work.State == WorkState.Refused)
     {
-        <div class="alert alert-error"><strong>Needs attention.</strong> The server did not accept this @Work.Kind. It is still saved on this tablet. Check it, then save it to send it again.</div>
+        <div class="alert alert-error"><strong>Needs attention.</strong> The server did not accept this @Work.Kind. It is still saved on this tablet. <RefusalReason Work="Work" /></div>
     }
     else
     {
         <div class="notice"><span><strong>Ready to send.</strong> It is saved on this tablet, and goes at your next Sync.</span></div>
     }
-    @if (Work.CanEdit)
+    @if (_isDeleting && Work.CanDelete)
     {
-        <p class="actions"><button type="button" class="btn btn-secondary" @onclick="() => Day.EditAsync(Work)">Edit @Work.Kind</button></p>
+        <DeleteQuestion Work="Work" Deleted="@(() => Navigation.NavigateTo("sync", replace: true))" Keep="() => _isDeleting = false" />
+    }
+    else if (Work.CanEdit)
+    {
+        <p class="actions">
+            <button type="button" class="btn btn-secondary" @onclick="() => Day.EditAsync(Work)">Edit @Work.Kind</button>
+            @if (Work.State == WorkState.Refused)
+            {
+                <button type="button" class="btn btn-secondary" @onclick="() => Day.RequeueAsync(Work)">Mark ready to send</button>
+                <button type="button" class="btn btn-secondary" @onclick="() => _isDeleting = true">Delete</button>
+            }
+        </p>
     }
     else
     {
@@ -45,6 +57,8 @@ else
 }
 
 @code {
+    private bool _isDeleting;
+
     [Parameter, EditorRequired] public CapturedWork Work { get; set; } = null!;
 
     /// <summary>What else to say about one that was sent.</summary>

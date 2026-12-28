@@ -132,6 +132,22 @@ public sealed class TabletDay(
         _ => throw new NotSupportedException($"A {work.Kind} can't be edited.")
     };
 
+    /// <summary>Lets the next Sync send something that the server refused again, exactly as it is.</summary>
+    internal Task RequeueAsync(CapturedWork work) => work switch
+    {
+        CapturedCall call => calls.RequeueAsync(call),
+        CapturedOrder order => orders.RequeueAsync(order),
+        _ => throw new NotSupportedException($"A {work.Kind} can't be sent.")
+    };
+
+    /// <summary>Deletes something that the rep is still writing, or that the server refused.</summary>
+    internal Task DiscardAsync(CapturedWork work) => work switch
+    {
+        CapturedCall call => calls.DiscardAsync(call),
+        CapturedOrder order => orders.DiscardAsync(order),
+        _ => throw new NotSupportedException($"A {work.Kind} can't be deleted.")
+    };
+
     /// <summary>Opens what is saved on the tablet. It needs no connection.</summary>
     public async Task StartAsync()
     {

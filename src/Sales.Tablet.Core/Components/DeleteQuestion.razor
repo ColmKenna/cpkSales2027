@@ -1,0 +1,29 @@
+@* Asks before a Call or an Order leaves this tablet for good. *@
+<div class="alert alert-warning" role="alert">
+    This deletes the @Work.Kind from this tablet. @(Work.State == WorkState.Refused ? "The server did not accept it" : "It was not sent"), so nobody else has it.
+    @if (Work is CapturedCall && Day.Orders.All.Any(order => order.CallId == Work.Id))
+    {
+        @:Orders that you took on this Call stay.
+    }
+    <div class="actions">
+        <button type="button" class="btn btn-primary" @onclick="DeleteAsync">Delete the @Work.Kind</button>
+        <button type="button" class="btn btn-secondary" @onclick="Keep">Keep it</button>
+    </div>
+</div>
+
+@code {
+    [Inject] private TabletDay Day { get; set; } = null!;
+
+    [Parameter, EditorRequired] public CapturedWork Work { get; set; } = null!;
+
+    /// <summary>Raised once it is gone.</summary>
+    [Parameter, EditorRequired] public EventCallback Deleted { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback Keep { get; set; }
+
+    private async Task DeleteAsync()
+    {
+        await Day.DiscardAsync(Work);
+        await Deleted.InvokeAsync();
+    }
+}

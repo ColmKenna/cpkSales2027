@@ -174,13 +174,7 @@
     <p>What you enter is kept on this tablet as you go.@(Call.IsVisit ? " You check a summary before an in-person Call is saved." : null)</p>
     @if (_isDiscarding)
     {
-        <div class="alert alert-warning" role="alert">
-            This deletes the Call from this tablet. It was not sent, so nobody else has it.
-            <div class="actions">
-                <button type="button" class="btn btn-primary" @onclick="DiscardAsync">Delete the Call</button>
-                <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = false">Keep it</button>
-            </div>
-        </div>
+        <DeleteQuestion Work="Call" Deleted="Leave" Keep="() => _isDiscarding = false" />
     }
     <div class="actions">
         <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save Call</button>
@@ -243,9 +237,5 @@
         return _problems.Count == 0 ? Finish.InvokeAsync(Call) : Task.CompletedTask;
     }
 
-    private async Task DiscardAsync()
-    {
-        await Day.Calls.DiscardAsync(Call);
-        Navigation.NavigateTo($"locations/{Call.LocationId}", replace: true);
-    }
+    private void Leave() => Navigation.NavigateTo($"locations/{Call.LocationId}", replace: true);
 }

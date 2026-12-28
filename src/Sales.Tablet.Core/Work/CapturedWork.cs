@@ -20,6 +20,10 @@ public enum WorkState
     Refused
 }
 
+/// <summary>That the server did not accept something, which says more to who has to find the fault than to the rep.</summary>
+/// <param name="Status">The HTTP status that it answered.</param>
+public sealed record Refusal(DateTimeOffset At, int Status);
+
 /// <summary>
 ///     Something that a rep recorded on this tablet at a Location: a Call or an Order. It has everything that its page shows,
 ///     names included, because a later snapshot can lack the Location or a product.
@@ -52,6 +56,9 @@ public abstract class CapturedWork
     /// </summary>
     public bool MayHaveArrived { get; set; }
 
+    /// <summary>When and how the server last refused it, or null while it waits to be sent or was sent.</summary>
+    public Refusal? Refusal { get; set; }
+
     /// <summary>Its id on the server, or null until it was sent.</summary>
     public int? ServerId { get; set; }
 
@@ -60,6 +67,10 @@ public abstract class CapturedWork
 
     [JsonIgnore] public bool IsUnsent => State != WorkState.Sent;
     [JsonIgnore] public bool CanEdit => State is WorkState.Ready or WorkState.Refused && !MayHaveArrived;
+
+    /// <summary>Whether nobody else can have it, so that deleting it here is all there is to do.</summary>
+    [JsonIgnore]
+    public bool CanDelete => State is WorkState.InProgress or WorkState.Refused && !MayHaveArrived;
 
     /// <summary>What a list calls it.</summary>
     [JsonIgnore] public abstract string Title { get; }
@@ -87,7 +98,7 @@ public abstract class CapturedWork
 
     /// <summary>Takes over what the server said about it.</summary>
     internal virtual void Accept(SentWork sent) =>
-        (State, ServerId, Changes) = (WorkState.Sent, sent.Id, sent.Changes);
+        (State, ServerId, Changes, Refusal) = (WorkState.Sent, sent.Id, sent.Changes, null);
 
     internal static string PlaceOf(SnapshotLocation location) => location.Match.IsProspect
         ? $"{location.Town.Name}, Prospect"
