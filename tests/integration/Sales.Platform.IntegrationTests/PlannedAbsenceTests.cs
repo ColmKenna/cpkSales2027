@@ -107,7 +107,10 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Contains(
             "The new due date must be after the absence.",
             await SendAsync(("Decision", "Extend"), ("ExtendTo", $"{Monday:yyyy-MM-dd}")));
-        Assert.Contains("Choose who covers.", await SendAsync(("Decision", "Cover")));
+        string missingCover = await SendAsync(("Decision", "Cover"));
+        Assert.Contains("Choose who covers.", missingCover);
+        Assert.Contains("name=\"CoveringRepId\" aria-invalid=\"true\"", missingCover);
+        Assert.DoesNotContain("name=\"Decision\" required aria-invalid", missingCover);
         Assert.Contains(
             "Choose another rep to cover.", await SendAsync(("Decision", "Cover"), ("CoveringRepId", rep.Subject)));
         DateOnly later = Today.AddDays(30);
@@ -278,7 +281,10 @@ public sealed class PlannedAbsenceTests(StaffSite site) : IClassFixture<StaffSit
             "The last day off can't be before the first.", await SendAsync(Form(rep, Monday, Monday.AddDays(-1), "")));
         foreach (string hours in new[] { "some", "0", "3.1", "-2", "99999999999999999999999999999" })
             Assert.Contains("Enter the hours off in quarters of an hour", await SendAsync(Form(rep, Monday, Monday, hours)));
-        Assert.Contains("whole Working Day", await SendAsync(Form(rep, Monday, Monday, "8")));
+        string invalidHours = await SendAsync(Form(rep, Monday, Monday, "8"));
+        Assert.Contains("whole Working Day", invalidHours);
+        Assert.Contains("aria-invalid=\"true\" aria-describedby=\"hours-hint absence-problem\"", invalidHours);
+        Assert.DoesNotContain("aria-describedby=\"absence-problem\"", invalidHours);
         await AssertStatusAsync(HttpStatusCode.NotFound, PostAsync(browser, Page, form, Form(manager, Monday, Monday, "")));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, $"{Page}?id=1&handler=End", form));
 
