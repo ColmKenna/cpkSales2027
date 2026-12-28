@@ -41,6 +41,7 @@ internal sealed class RepSnapshot
 /// <param name="Replacements">The products that replace those that are not active. The rep may see both.</param>
 /// <param name="Leads">The rep's active, stale and scheduled leads, newest first.</param>
 /// <param name="Towns">Every active town, by name, because a rep can visit a business anywhere.</param>
+/// <param name="Planner">This week and the next.</param>
 internal sealed record SnapshotContent(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -57,7 +58,8 @@ internal sealed record SnapshotContent(
     SnapshotPricing Pricing,
     IReadOnlyList<ReplacedProduct> Replacements,
     IReadOnlyList<OpenLead> Leads,
-    IReadOnlyList<TownSummary> Towns);
+    IReadOnlyList<TownSummary> Towns,
+    RepPlanner Planner);
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>
 /// <param name="Campaigns">See <see cref="CallStore.ReadCampaignsAsync" />.</param>

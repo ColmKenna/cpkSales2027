@@ -441,7 +441,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
         await SavePhoneCallsAsync(1);
         _tablet.Clock.Advance(TimeSpan.FromHours(25));
         await RestartAsync(isOpen: false);
-        Assert.Contains("Still on this tablet and not sent: 1 Call.", _screen.Markup);
+        Assert.Contains("Still on this tablet and not sent: 1 Call.", _screen.WaitForElement("#left-here").TextContent);
 
         _tablet.Rep = "aoife";
         await ClickAsync("Sign in");

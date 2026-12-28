@@ -1,0 +1,68 @@
+@* A stop of the planner, with a way to move its visit. *@
+@inherits DayView
+
+<li>
+    <LocationLink Id="Stop.Location.Id" Name="@Stop.Location.Name" />
+    <div>@(On is null ? null : $"{Stop.Location.Town.Name} · ")@(Minutes is { } minutes ? DayLoad.Format(minutes) : "No duration")@(On is { } on && Stop.DescribeResult(on, Planner.Today) is { } result ? $" · {result}" : null)</div>
+    @if (Stop.Cover is { } cover)
+    {
+        <div><strong>@cover.FullText</strong></div>
+    }
+    @foreach (string handover in Stop.HandoverTexts)
+    {
+        <div><strong>@handover</strong></div>
+    }
+    @if (Stop.Closure is { } closure)
+    {
+        <div>@closure.Describe(Planner.Today)</div>
+    }
+    @if (On is null)
+    {
+        @foreach (string deadline in Stop.DescribeDeadlines(Planner.Today))
+        {
+            <div>@deadline</div>
+        }
+        @if (Stop.MissedDay is { } missed)
+        {
+            <div>Not visited on @VisitDueDto.Name(missed)</div>
+        }
+    }
+    <VisitReason OneOff="Stop.OneOff" />
+    @foreach (CampaignDto campaign in On is { } day ? Stop.CampaignsOn(day) : Stop.Campaigns)
+    {
+        <VisitReason Campaign="campaign" />
+    }
+    @if (Move is not null)
+    {
+        <div><a href="@Move.Page">@Move.MovedText</a> · @Move.StateText</div>
+    }
+    @if (CanMove)
+    {
+        <details>
+            <summary>@(On is null ? "Choose a day" : "Move")<span class="sr-only">: @Stop.Name</span></summary>
+            <MoveVisit Planner="Planner" Stop="Stop" From="On" Moved="Moved" />
+        </details>
+    }
+</li>
+
+@code {
+    [Parameter, EditorRequired] public PlannerDto Planner { get; set; } = null!;
+    [Parameter, EditorRequired] public PlannedLocationDto Stop { get; set; } = null!;
+
+    /// <summary>The day that it is listed on, or null among the visits that need one.</summary>
+    [Parameter] public DateOnly? On { get; set; }
+
+    /// <summary>See <see cref="MoveVisit.Moved" />.</summary>
+    [Parameter] public EventCallback<string> Moved { get; set; }
+
+    private int? Minutes => On is { } day ? Stop.MinutesOn(day) : Stop.UnscheduledMinutes;
+
+    /// <summary>What the rep moved here and did not send yet.</summary>
+    private CapturedMove? Move => Day.Moves.Unsent.FirstOrDefault(move => move.Stop == Stop.Stop &&
+        Stop.Visits.Any(visit => (On is null ? visit.NeedsDay : visit.ScheduledOn == On) &&
+            move.Visits.Any(moved => moved.Id == visit.Id)));
+
+    /// <summary>One at a Location that is not on the tablet could not be sent.</summary>
+    private bool CanMove => (On is { } day ? Stop.CanMove(day) : Stop.Unscheduled.Any()) &&
+        Day.Snapshot?.FindLocation(Stop.Location.Id) is not null;
+}

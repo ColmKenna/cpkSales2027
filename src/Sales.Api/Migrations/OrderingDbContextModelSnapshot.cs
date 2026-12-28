@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228055718_AddOfflinePositions";
+    public override string LastMigrationId => "20261228064915_AddScheduleConflicts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -3203,6 +3203,72 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("RemovedOrderLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.ScheduleConflict", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int?>("End")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("EndedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateOnly?>("EndedDay")
+                    .HasColumnType("date");
+
+                b.Property<string>("EndedMakerId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly?>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<string>("MakerId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("MoveId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RaisedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("Reason")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("ScheduledOn")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly?>("StartsOn")
+                    .HasColumnType("date");
+
+                b.Property<int?>("State")
+                    .HasColumnType("int");
+
+                b.Property<int?>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EndedAtUtc");
+
+                b.HasIndex("EndedMakerId");
+
+                b.HasIndex("MakerId");
+
+                b.HasIndex("MoveId");
+
+                b.HasIndex("VisitDueId");
+
+                b.ToTable("ScheduleConflicts");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.TemporaryClosure", b =>
             {
                 var id = b.Property<int>("Id")
@@ -3392,6 +3458,57 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("IsOneOff = 0");
 
                 b.ToTable("VisitDues");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitMove", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CapturedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.PrimitiveCollection<string>("Changes")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateOnly?>("Day")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly?>("From")
+                    .HasColumnType("date");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("OneOffId")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("LocationId");
+
+                b.HasIndex("SnapshotId");
+
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("VisitMoves");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.VisitRequest", b =>
@@ -4956,6 +5073,38 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.ScheduleConflict", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "EndedMaker")
+                    .WithMany()
+                    .HasForeignKey("EndedMakerId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Maker")
+                    .WithMany()
+                    .HasForeignKey("MakerId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitMove", "Move")
+                    .WithMany("Conflicts")
+                    .HasForeignKey("MoveId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", "Visit")
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                b.Navigation("EndedMaker");
+
+                b.Navigation("Maker");
+
+                b.Navigation("Move");
+
+                b.Navigation("Visit");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.TemporaryClosure", b =>
             {
                 b.HasOne("Sales.Api.Features.Directory.Location", "Location")
@@ -5022,6 +5171,31 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("LeftWith");
 
                 b.Navigation("RoutedTo");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitMove", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Location");
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.VisitRequest", b =>
@@ -5217,6 +5391,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Outcomes");
 
                 b.Navigation("Visits");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitMove", b =>
+            {
+                b.Navigation("Conflicts");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>

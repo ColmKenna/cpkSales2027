@@ -69,7 +69,7 @@ public sealed class TownMoveStoreTests : IAsyncLifetime
         Assert.Equal(23, await _coverage.OwnedBy(Brian.Id).CountAsync());
         Assert.Equal(0, await _coverage.OwnedBy(Colm.Id).CountAsync());
         Assert.Equal(RepOwnership.Current, await _coverage.ReadOwnershipAsync(shops[0].Id, Brian.Id));
-        TownMove kept = await _db.TownMoves.AsNoTracking().SingleAsync();
+        Api.Features.Directory.TownMove kept = await _db.TownMoves.AsNoTracking().SingleAsync();
         Assert.Equal((_wicklow.Id, "office", _clock.GetUtcNow()), (kept.FromCountyId, kept.MovedById, kept.MovedAtUtc));
     }
 

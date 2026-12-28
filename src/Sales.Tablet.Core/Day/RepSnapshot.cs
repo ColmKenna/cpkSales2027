@@ -6,6 +6,7 @@ using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Prospecting;
+using Sales.Tablet.Core.Visits;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Day;
@@ -23,6 +24,7 @@ namespace Sales.Tablet.Core.Day;
 /// <param name="Replacements">The products that replace those that are not Active.</param>
 /// <param name="Leads">The rep's Active, Stale and Scheduled Leads, newest first.</param>
 /// <param name="Towns">Every active town, by name.</param>
+/// <param name="Planner">That week and the next. What the rep moved here since is in <see cref="TabletDay.Planner" />.</param>
 public sealed record RepSnapshot(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -39,7 +41,8 @@ public sealed record RepSnapshot(
     SnapshotPricing Pricing,
     SnapshotReplacement[] Replacements,
     OpenLead[] Leads,
-    TownDto[] Towns)
+    TownDto[] Towns,
+    PlannerDto Planner)
 {
     private Dictionary<Guid, SnapshotProduct> ProductsById => field ??= Products.ToDictionary(product => product.Id);
 
@@ -247,5 +250,7 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(ProspectUpload))]
 [JsonSerializable(typeof(CapturedPosition))]
 [JsonSerializable(typeof(PositionUpload))]
+[JsonSerializable(typeof(CapturedMove))]
+[JsonSerializable(typeof(MoveUpload))]
 [JsonSerializable(typeof(SentWork))]
 internal sealed partial class TabletJson : JsonSerializerContext;

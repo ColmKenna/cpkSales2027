@@ -239,6 +239,7 @@ internal sealed class VisitDueService(
         {
             await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
             int updated = await scope.ServiceProvider.GetRequiredService<VisitDueStore>().GenerateAsync(stoppingToken);
+            await scope.ServiceProvider.GetRequiredService<ScheduleConflictStore>().SettleAsync(stoppingToken);
             if (updated > 0)
                 logger.LogInformation("Updated the visits due at {Count} locations.", updated);
         }
