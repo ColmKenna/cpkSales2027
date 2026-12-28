@@ -533,6 +533,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 /* The script opens it as a modal. Without the script it still floats above the page. */
 .popover {
+    overflow-wrap: anywhere;
     overflow-y: auto;
     max-height: calc(100% - 2rem);
     position: fixed;
@@ -546,6 +547,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-radius: 8px;
     color: var(--text);
     box-shadow: 0 1rem 3rem rgb(19 47 52 / 35%);
+}
+
+.popover .products li > * {
+    min-width: 0;
+    max-width: 100%;
 }
 
 .popover::backdrop {
