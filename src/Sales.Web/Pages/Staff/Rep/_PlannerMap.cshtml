@@ -39,6 +39,7 @@
                 <a class="day-mark pin @(days.Length == 0 ? "day-none" : PlannerDto.Style(days[0]))"
                    style="@map.Place(location.Position!)" href="@Model.Link(selected: location.Location.Id)"
                    data-location="@location.Location.Id" aria-current="@Model.Current(location)"
+                   aria-controls="pin-details-@location.Location.Id" aria-expanded="@(Model.Current(location) ?? "false")"
                    data-visit="@dragged?.Stop" data-from="@PlannerModel.Iso(dragged?.DayToMove)"
                    title="@location.Location.Name"
                    aria-label="@location.Location.Name, @location.Location.Town.Name: @when">@(days.Length == 0 ? null : PlannerDto.Mark(days[0]))</a>
@@ -50,7 +51,7 @@
         @foreach (IGrouping<int, PlannedLocationDto> stops in pinned)
         {
             PlannedLocationDto location = stops.First();
-            <li data-location="@location.Location.Id" aria-current="@Model.Current(location)">
+            <li id="pin-details-@location.Location.Id" tabindex="-1" data-location="@location.Location.Id" aria-current="@Model.Current(location)">
                 <strong>@location.Location.Name</strong>
                 <div>@location.Location.Town.Name, @location.Location.Town.County</div>
                 @foreach (PlannedLocationDto stop in stops)

@@ -3,8 +3,20 @@
 (() => {
     const planner = document.getElementById("planner");
 
+    // The same stop can appear on multiple days. Link each control to its own form.
+    for (const [index, link] of planner.querySelectorAll("a[data-location]:not(.pin)").entries()) {
+        const panel = link.parentElement.querySelector(":scope > .visit-day");
+        if (!panel)
+            continue;
+        panel.id = "visit-panel-" + index;
+        link.setAttribute("aria-controls", panel.id);
+        link.setAttribute("aria-expanded", String(link.hasAttribute("aria-current")));
+    }
+
     function select(id) {
         for (const element of planner.querySelectorAll("[data-location]")) {
+            if (element.hasAttribute("aria-controls"))
+                element.setAttribute("aria-expanded", String(element.dataset.location === id));
             if (element.dataset.location === id)
                 element.setAttribute("aria-current", "true");
             else
@@ -29,6 +41,13 @@
 
         event.preventDefault();
         select(link.dataset.location);
+        const panel = document.getElementById(link.getAttribute("aria-controls"));
+        if (panel) {
+            const name = link.getAttribute("aria-label") || link.textContent.trim();
+            document.getElementById("planner-selection").textContent = "Showing details for " + name;
+            if (link.classList.contains("pin") && event.detail === 0)
+                panel.focus();
+        }
 
         // Side by side, the other half shows the Location too. On a phone this would jump away from what was tapped.
         if (matchMedia("(min-width: 46.01rem)").matches)
