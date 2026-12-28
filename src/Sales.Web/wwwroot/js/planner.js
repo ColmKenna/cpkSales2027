@@ -130,13 +130,13 @@
         zoom = value;
         map.style.width = `${zoom * 100}%`;
         for (const button of buttons.children)
-            button.disabled = Number(button.dataset.zoom) > 1 ? zoom >= maxZoom : zoom <= 1;
+            button.ariaDisabled = String(Number(button.dataset.zoom) > 1 ? zoom >= maxZoom : zoom <= 1);
     };
     buttons.hidden = false;
     restoreView();
     buttons.addEventListener("click", event => {
         const button = event.target.closest("[data-zoom]");
-        if (!button)
+        if (!button || button.ariaDisabled === "true")
             return;
 
         // Zooms on the selected pin, or else on the middle of what is in view.

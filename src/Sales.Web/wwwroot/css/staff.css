@@ -554,6 +554,11 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     max-width: 100%;
 }
 
+button[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: .7;
+}
+
 .popover::backdrop {
     background: rgb(19 47 52 / 45%);
 }
