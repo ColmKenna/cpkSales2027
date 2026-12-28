@@ -105,52 +105,21 @@ internal sealed class RepTargetStore(
             await repFilter.ReadScopeAsync(managerId, currentReps, everywhere, cancellationToken);
         string[] repIds = [.. reps.Select(rep => rep.Id)];
 
-        Dictionary<string, StoredTarget> currentMap = [];
-        Dictionary<string, StoredTarget> priorMap = [];
-        if (repIds.Length > 0)
-        {
-            var rows = await db.RepTargets.AsNoTracking()
-                .Where(t => repIds.Contains(t.RepId) && t.PeriodKind == period.Kind &&
-                    ((t.Year == period.Year && t.PeriodNumber == period.Number) ||
-                     (prior != null && t.Year == prior.Value.Year && t.PeriodNumber == prior.Value.Number)))
-                .Select(t => new { t.RepId, t.Year, t.PeriodNumber, t.ValueTarget, t.UnitsTarget })
-                .ToListAsync(cancellationToken);
-
-            foreach (var row in rows)
-            {
-                var target = new StoredTarget(row.RepId, row.ValueTarget, row.UnitsTarget);
-                if (row.Year == period.Year && row.PeriodNumber == period.Number)
-                    currentMap[row.RepId] = target;
-                else
-                    priorMap[row.RepId] = target;
-            }
-        }
-
-        List<RepTargetRow> targetRows =
-        [
-            .. reps.Select(rep =>
-            {
-                currentMap.TryGetValue(rep.Id, out StoredTarget? current);
-                priorMap.TryGetValue(rep.Id, out StoredTarget? previous);
-                return new RepTargetRow(
-                    rep.Id,
-                    rep.Name,
-                    rep.Email,
-                    current?.ValueTarget,
-                    current?.UnitsTarget,
-                    previous?.ValueTarget,
-                    previous?.UnitsTarget);
-            })
-        ];
+        var targets = db.RepTargets.AsNoTracking()
+            .Where(t => repIds.Contains(t.RepId) && t.PeriodKind == period.Kind &&
+                ((t.Year == period.Year && t.PeriodNumber == period.Number) ||
+                 (prior != null && t.Year == prior.Value.Year && t.PeriodNumber == prior.Value.Number)))
+            .Select(t => new RepPeriodTarget(t.RepId, t.Year, t.PeriodNumber, t.ValueTarget, t.UnitsTarget));
+        RepTargetRows rows = await RepTargetRows.ReadAsync(targets, reps, period, cancellationToken);
 
         return new RepTargetSheet(
             TargetPeriodInfo.From(period, today),
             area,
             everywhere,
-            targetRows,
-            prior is not null && priorMap.Count > 0,
-            priorMap.Count,
-            currentMap.Count);
+            rows.Rows,
+            rows.PriorCount > 0,
+            rows.PriorCount,
+            rows.CurrentCount);
     }
 
     /// <summary>
