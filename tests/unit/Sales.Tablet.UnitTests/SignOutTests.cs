@@ -65,7 +65,7 @@ public sealed class SignOutTests : IAsyncLifetime
 
         await ClickAsync("Sign out");
         await ClickAsync("Sign out anyway");
-        Assert.Contains("Still on this tablet and not sent: 2 Calls.", _screen.Find("#left-here").TextContent);
+        Assert.Contains("Still on this tablet and not sent: 2 Calls.", _screen.WaitForElement("#left-here").TextContent);
         Assert.DoesNotContain("Murphy", _screen.Markup);
         Assert.Empty(_tablet.CallsSent);
 
@@ -75,7 +75,7 @@ public sealed class SignOutTests : IAsyncLifetime
         Assert.Equal("Home", _screen.Find("h1").TextContent);
         Assert.Empty(Day.Work);
         await ClickAsync("Sign out");
-        Assert.Contains("Still on this tablet and not sent: 2 Calls.", _screen.Find("#left-here").TextContent);
+        Assert.Contains("Still on this tablet and not sent: 2 Calls.", _screen.WaitForElement("#left-here").TextContent);
         Assert.Empty(_tablet.CallsSent);
 
         _tablet.Rep = "colm";
@@ -234,12 +234,12 @@ public sealed class SignOutTests : IAsyncLifetime
 
         Assert.Equal("Sign in", _screen.Find("h1").TextContent);
         Assert.Contains("This account can't open the reps' work.", _screen.Find("[role=status]").TextContent);
-        Assert.Contains($"Still on this tablet and not sent: {left}.", _screen.Find("#left-here").TextContent);
+        Assert.Contains($"Still on this tablet and not sent: {left}.", _screen.WaitForElement("#left-here").TextContent);
 
         // Not without a connection either.
         _tablet.IsOnline = false;
         await RestartAsync(".card button");
-        Assert.Contains($"Still on this tablet and not sent: {left}.", _screen.Find("#left-here").TextContent);
+        Assert.Contains($"Still on this tablet and not sent: {left}.", _screen.WaitForElement("#left-here").TextContent);
 
         (_tablet.IsOnline, _tablet.ApiStatus, _tablet.CallStatus) = (true, HttpStatusCode.OK, _ => null);
         await ClickAsync("Sign in");

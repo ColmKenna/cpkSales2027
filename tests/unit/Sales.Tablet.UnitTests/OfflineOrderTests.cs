@@ -108,10 +108,10 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Contains("Unavailable now: Hand Cream", Text("main"));
         Assert.Contains("Order cut-off: 28 Dec 2026, 17:00", Text("main"));
         Assert.Empty(_screen.FindAll("main input"));
-        _tablet.IsOnline = false;
+        await _screen.InvokeAsync(() => _tablet.IsOnline = false);
         Assert.True(Button("Open on website").HasAttribute("disabled"));
         Assert.Contains("Needs a connection", Text("main"));
-        _tablet.IsOnline = true;
+        await _screen.InvokeAsync(() => _tablet.IsOnline = true);
         await ClickAsync("Open on website");
         Assert.Equal("https://website.test/rep/locations/1/orders/900/details", Assert.Single(_tablet.Opened));
     }

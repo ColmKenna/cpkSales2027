@@ -1,9 +1,13 @@
-@* Asks before a Call or an Order leaves this tablet for good. *@
+@* Asks before something that the rep recorded leaves this tablet for good. *@
 <div class="alert alert-warning" role="alert">
     This deletes the @Work.Kind from this tablet. @(Work.State == WorkState.Refused ? "The server did not accept it" : "It was not sent"), so nobody else has it.
     @if (Work is CapturedCall && Day.Orders.All.Any(order => order.CallId == Work.Id))
     {
         @:Orders that you took on this Call stay.
+    }
+    else if (Work is CapturedLead && Day.Prospects.FindFrom(Work.Id) is not null)
+    {
+        @:The Prospect that you saved from this Lead stays.
     }
     <div class="actions">
         <button type="button" class="btn btn-primary" @onclick="DeleteAsync">Delete the @Work.Kind</button>

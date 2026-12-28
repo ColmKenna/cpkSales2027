@@ -1,4 +1,4 @@
-@* Calls and Orders that the server did not accept, with what the rep can do about each. It shows nothing when there are none. *@
+@* What the rep recorded and the server did not accept, with what the rep can do about each. It shows nothing when there are none. *@
 @if (Items.Length > 0)
 {
     <section class="card" id="attention">
@@ -7,10 +7,10 @@
         <ul class="attention" role="list">
             @foreach (CapturedWork item in Items)
             {
-                string name = $"{item.Title}, {item.Location}";
+                string name = $"{item.Title}, {item.About}";
                 <li @key="item.Id">
                     <strong>@item.Title</strong>
-                    <div>@item.Location · @WorkText.Format(item.SavedAt ?? item.StartedAt)</div>
+                    <div>@item.About · @WorkText.Format(item.SavedAt ?? item.StartedAt)</div>
                     <div><RefusalReason Work="item" /></div>
                     @if (_deleting == item.Id)
                     {

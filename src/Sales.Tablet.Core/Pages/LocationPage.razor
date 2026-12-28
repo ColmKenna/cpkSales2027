@@ -6,7 +6,7 @@
 {
     <h1 tabindex="-1">Location not on this tablet</h1>
     <p>It may be someone else's since your last Sync. <a href="locations">Find a Location</a></p>
-    <WorkList Title="Your work here" Items="[.. Day.Work.Where(item => item.LocationId == Id)]" />
+    <WorkList Title="Your work here" Items="[.. WorkHere]" />
 }
 else
 {
@@ -78,7 +78,8 @@ else
             <a class="btn btn-secondary" href="@($"locations/{Id}/prices")">Prices and offers</a>
         </p>
     }
-    <WorkList Title="On this tablet" Items="[.. Day.Work.Where(item => item.LocationId == Id)]" />
+    <WorkList Title="On this tablet" Items="[.. WorkHere]" />
+    <PositionCard @key="Id" Location="location" />
     <section class="card" id="recent-calls">
         <h2>Recent Calls</h2>
         @{
@@ -143,6 +144,8 @@ else
 
 @code {
     [Parameter] public int Id { get; set; }
+
+    private IEnumerable<LocationWork> WorkHere => Day.Work.OfType<LocationWork>().Where(item => item.LocationId == Id);
 
     private void Record(SnapshotLocation location) =>
         Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, location).Page);

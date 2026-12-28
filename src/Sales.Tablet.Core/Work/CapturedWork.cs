@@ -25,8 +25,8 @@ public enum WorkState
 public sealed record Refusal(DateTimeOffset At, int Status);
 
 /// <summary>
-///     Something that a rep recorded on this tablet at a Location: a Call or an Order. It has everything that its page shows,
-///     names included, because a later snapshot can lack the Location or a product.
+///     Something that a rep recorded on this tablet, such as a Call. It has everything that its page shows, names included,
+///     because a later snapshot can lack the Location or a product.
 /// </summary>
 public abstract class CapturedWork
 {
@@ -37,12 +37,6 @@ public abstract class CapturedWork
 
     /// <summary>The snapshot that the server checks it against.</summary>
     public required Guid SnapshotId { get; set; }
-
-    public required int LocationId { get; init; }
-    public required string Location { get; init; }
-
-    /// <summary>The town and the customer.</summary>
-    public required string Place { get; init; }
 
     public required DateTimeOffset StartedAt { get; init; }
 
@@ -62,20 +56,28 @@ public abstract class CapturedWork
     /// <summary>Its id on the server, or null until it was sent.</summary>
     public int? ServerId { get; set; }
 
+    /// <summary>
+    ///     The snapshot that the tablet had when it sent this, or null until then. That one does not know about it yet.
+    /// </summary>
+    public Guid? SentDuring { get; set; }
+
     /// <summary>What the server said had changed by the time that it was sent. See <see cref="SentWork" />.</summary>
     public string[] Changes { get; set; } = [];
 
     [JsonIgnore] public bool IsUnsent => State != WorkState.Sent;
-    [JsonIgnore] public bool CanEdit => State is WorkState.Ready or WorkState.Refused && !MayHaveArrived;
+    [JsonIgnore] public virtual bool CanEdit => State is WorkState.Ready or WorkState.Refused && !MayHaveArrived;
 
     /// <summary>Whether nobody else can have it, so that deleting it here is all there is to do.</summary>
     [JsonIgnore]
-    public bool CanDelete => State is WorkState.InProgress or WorkState.Refused && !MayHaveArrived;
+    public virtual bool CanDelete => State is WorkState.InProgress or WorkState.Refused && !MayHaveArrived;
 
     /// <summary>What a list calls it.</summary>
     [JsonIgnore] public abstract string Title { get; }
 
-    /// <summary>What it is: Call or Order.</summary>
+    /// <summary>Where it was recorded, or what else tells it from others of its kind.</summary>
+    [JsonIgnore] public abstract string About { get; }
+
+    /// <summary>What it is: one of <see cref="Kinds" />.</summary>
     [JsonIgnore] public abstract string Kind { get; }
 
     /// <summary>Its page in the app.</summary>
@@ -93,24 +95,45 @@ public abstract class CapturedWork
         _ => MayHaveArrived ? "Ready to send. The last try was interrupted" : "Ready to send"
     };
 
-    /// <summary>What the server is asked to save, and where beneath the Location.</summary>
+    /// <summary>What the server is asked to save, and at which of the reps' addresses.</summary>
     internal abstract (string Path, JsonContent Content) ToRequest();
 
     /// <summary>Takes over what the server said about it.</summary>
     internal virtual void Accept(SentWork sent) =>
         (State, ServerId, Changes, Refusal) = (WorkState.Sent, sent.Id, sent.Changes, null);
 
+    /// <summary>What a rep can record here, in the order in which it is counted.</summary>
+    private static readonly string[] Kinds = ["Call", "Order", "Lead", "Prospect", "Position"];
+
+    /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>
+    internal static string Count(IEnumerable<CapturedWork> work) =>
+        Count(work.CountBy(item => item.Kind).Select(kind => (kind.Key, kind.Value)));
+
+    /// <param name="before">What to say between the number and the kind, or null.</param>
+    internal static string Count(IEnumerable<(string Kind, int Count)> counts, string? before = null)
+    {
+        string[] parts =
+        [
+            .. counts.Where(kind => kind.Count > 0)
+                .OrderBy(kind => Array.IndexOf(Kinds, kind.Kind))
+                .Select(kind => $"{kind.Count} {before}{kind.Kind}{(kind.Count == 1 ? null : "s")}")
+        ];
+        return parts.Length < 2 ? string.Concat(parts) : $"{string.Join(", ", parts[..^1])} and {parts[^1]}";
+    }
+}
+
+/// <summary>Something that a rep recorded at a Location.</summary>
+public abstract class LocationWork : CapturedWork
+{
+    public required int LocationId { get; init; }
+    public required string Location { get; init; }
+
+    /// <summary>The town and the customer.</summary>
+    public required string Place { get; init; }
+
+    [JsonIgnore] public override string About => Location;
+
     internal static string PlaceOf(SnapshotLocation location) => location.Match.IsProspect
         ? $"{location.Town.Name}, Prospect"
         : $"{location.Town.Name}, {location.Match.Customer}";
-
-    /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>
-    internal static string Count(IReadOnlyCollection<CapturedWork> work) =>
-        Count(work.Count(item => item.Kind == "Call"), work.Count(item => item.Kind == "Order"));
-
-    internal static string Count(int calls, int orders, string? before = null) => string.Join(" and ", new[]
-    {
-        calls == 0 ? null : $"{calls} {before}{(calls == 1 ? "Call" : "Calls")}",
-        orders == 0 ? null : $"{orders} {before}{(orders == 1 ? "Order" : "Orders")}"
-    }.OfType<string>());
 }

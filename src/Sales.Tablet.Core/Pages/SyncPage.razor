@@ -9,10 +9,10 @@
     <span aria-current="page">Unsent work</span>
 </nav>
 <h1 tabindex="-1" @ref="_heading">Unsent work</h1>
-@if (Day.Calls.Unreadable + Day.Orders.Unreadable > 0)
+@if (Day.Unreadable is { Length: > 0 } unreadable)
 {
     <div class="alert alert-error">
-        @CapturedWork.Count(Day.Calls.Unreadable, Day.Orders.Unreadable, "saved ") on this tablet can't be read. Tell Head Office before you clear or remove the app.
+        @unreadable on this tablet can't be read. Tell Head Office before you clear or remove the app.
     </div>
 }
 @if (Day.Unsent.Length == 0)
@@ -24,6 +24,10 @@
 {
     <WorkList Title="Ready to send" Items="[.. work[WorkState.Ready]]" />
     <p class="actions"><button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="Day.SyncAsync">Sync now</button></p>
+    @if (work[WorkState.Ready].OfType<CapturedProspect>().Any(prospect => prospect.LeadId is { } lead && Day.Leads.Find(lead)?.State is WorkState.InProgress or WorkState.Refused))
+    {
+        <p>A Prospect waits until the Lead that it comes from is sent. Finish that Lead, or mark it ready to send, first.</p>
+    }
 }
 @if (work[WorkState.InProgress].Any())
 {

@@ -5,7 +5,7 @@ using Sales.Tablet.Core.Day;
 namespace Sales.Tablet.Core.Work;
 
 /// <summary>
-///     Keeps each Call or Order that a rep records here in a file of its own, apart from the snapshots and from other
+///     Keeps each Call, or anything else that a rep records here, in a file of its own, apart from the snapshots and from other
 ///     reps' work. Nothing but the rep, or the server having it for a week, ever deletes one.
 /// </summary>
 /// <param name="name">The folder that they are in.</param>

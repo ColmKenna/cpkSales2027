@@ -141,7 +141,9 @@ internal sealed class PlannerStore(
                 TownLongitude = l.Town.Longitude,
                 Position = db.LocationPositions
                     .Where(p => p.LocationId == l.Id && p.RevertedAtUtc == null)
-                    .OrderByDescending(p => p.Id)
+                    .OrderByDescending(p => p.RepId != null)
+                    .ThenByDescending(p => p.CapturedAtUtc)
+                    .ThenByDescending(p => p.Id)
                     .Select(p => new { p.Latitude, p.Longitude })
                     .FirstOrDefault(),
                 Closure = db.TemporaryClosures

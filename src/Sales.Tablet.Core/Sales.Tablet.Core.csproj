@@ -19,11 +19,16 @@
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
         <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
+        <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
+        <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
         <Compile Include="..\Shared\MeasureDto.cs" Link="Shared\MeasureDto.cs" />
         <Compile Include="..\Shared\OrderLineModels.cs" Link="Shared\OrderLineModels.cs" />
+        <Compile Include="..\Shared\PositionModels.cs" Link="Shared\PositionModels.cs" />
+        <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
         <Compile Include="..\Shared\PriceBreakdown.cs" Link="Shared\PriceBreakdown.cs" />
         <Compile Include="..\Shared\PriceStart.cs" Link="Shared\PriceStart.cs" />
         <Compile Include="..\Shared\PromotionModels.cs" Link="Shared\PromotionModels.cs" />
+        <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
         <Compile Include="..\Shared\RepProductDto.cs" Link="Shared\RepProductDto.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\RepDayModels.cs" Link="Shared\RepDayModels.cs" />
@@ -32,10 +37,11 @@
         <Compile Include="..\Shared\VisitModels.cs" Link="Shared\VisitModels.cs" />
         <Compile Include="..\Shared\VisitPlanRules.cs" Link="Shared\VisitPlanRules.cs" />
         <Compile Include="..\Shared\VisitStopDto.cs" Link="Shared\VisitStopDto.cs" />
-        <!-- The server's own rules for prices and offers, so that both always work out the same. -->
+        <!-- The server's own rules for prices, offers and distances, so that both always work out the same. -->
         <Compile Include="..\Sales.Api\Features\Catalog\ProductAvailability.cs" Link="Rules\ProductAvailability.cs" />
         <Compile Include="..\Sales.Api\Features\Catalog\ProductMeasure.cs" Link="Rules\ProductMeasure.cs" />
         <Compile Include="..\Sales.Api\Features\Catalog\UnitOfMeasure.cs" Link="Rules\UnitOfMeasure.cs" />
+        <Compile Include="..\Sales.Api\Features\Directory\GeoPosition.cs" Link="Rules\GeoPosition.cs" />
         <Compile Include="..\Sales.Api\Features\Pricing\CustomerPrice.cs" Link="Rules\CustomerPrice.cs" />
         <Compile Include="..\Sales.Api\Features\Pricing\DiscountAllowance.cs" Link="Rules\DiscountAllowance.cs" />
         <Compile Include="..\Sales.Api\Features\Pricing\OfferRules.cs" Link="Rules\OfferRules.cs" />

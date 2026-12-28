@@ -1,14 +1,17 @@
-@* Why the server did not accept a Call or an Order, and what the rep can do. It is always a fault, as no change at Head Office causes it. *@
+@* Why the server did not accept something, and what the rep can do. Except for a town that Head Office removed, it is always a fault, as no change at Head Office causes it. *@
 @switch (Work.Refusal?.Status)
 {
-    case 412 when Work is CapturedOrder && Day.Snapshot!.FindLocation(Work.LocationId) is not null:
+    case 412 when Work is CapturedOrder order && Day.Snapshot!.FindLocation(order.LocationId) is not null:
         @:The server works out other prices or offers for this Order than the tablet did. Edit the Order and save it, which prices it again.
         break;
+    case 410 when Work is CapturedProspect prospect:
+        @:Head Office has removed the town @prospect.Town?.Name. Edit the Prospect and choose another town.
+        break;
     case 409:
-        @:The server has something else from this tablet in its place. Look at the Location on the website before you delete this or record it again.
+        @:The server has something else from this tablet in its place. Look @(Work is LocationWork ? "at the Location" : "for it") on the website before you delete this or record it again.
         break;
     default:
-        @:Something went wrong in the app or on the server. Mark it ready to send to try again, or edit it first if something on it is wrong.
+        @:Something went wrong in the app or on the server. Mark it ready to send to try again@(Work.CanEdit ? ", or edit it first if something on it is wrong" : null).
         break;
 }
 @if (Work.Refusal is { } refusal)

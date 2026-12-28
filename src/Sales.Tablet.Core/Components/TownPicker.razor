@@ -1,0 +1,60 @@
+@* Finds the town of a Prospect by the start of its name, as on the website. *@
+@inject TabletDay Day
+
+<div id="town">
+    @if (Town is not null)
+    {
+        <p>Town: <strong>@NameOf(Town)</strong></p>
+        <button type="button" class="btn btn-secondary" @onclick="() => Choose.InvokeAsync(null)">Change town</button>
+    }
+    else
+    {
+        TownDto[] found = [.. string.IsNullOrWhiteSpace(_search) ? Day.Snapshot!.FindTownsEnding(LeadDescription ?? "") : Day.Snapshot!.FindTowns(_search)];
+        <div class="form-row">
+            <div class="field">
+                <label for="town-search">Start of the town's name</label>
+                <input id="town-search" type="search" autocomplete="off" maxlength="@GeographyLevel.MaxNameLength" aria-describedby="town-status town-error" aria-invalid="@(Problem is null ? null : "true")"
+                       @bind="_search" @bind:event="oninput" />
+                <FieldProblem Id="town-error" Text="@Problem" />
+            </div>
+        </div>
+        <p id="town-status" role="status">@Describe(found.Length)</p>
+        <ul class="products" role="list">
+            @foreach (TownDto town in found.Take(ProductFinder.Step))
+            {
+                <li @key="town.Id">
+                    <div>@NameOf(town)</div>
+                    <button type="button" class="btn btn-secondary" aria-label="Choose @NameOf(town)" @onclick="() => ChooseAsync(town)">Choose</button>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    private string? _search;
+
+    [Parameter, EditorRequired] public TownDto? Town { get; set; }
+
+    /// <summary>What a Lead said that it is and where, which can end with the town's name.</summary>
+    [Parameter] public string? LeadDescription { get; set; }
+
+    [Parameter] public string? Problem { get; set; }
+
+    /// <summary>Raised with the town that the rep chose, or null when they want another one.</summary>
+    [Parameter, EditorRequired] public EventCallback<TownDto?> Choose { get; set; }
+
+    private Task ChooseAsync(TownDto town)
+    {
+        _search = null;
+        return Choose.InvokeAsync(town);
+    }
+
+    private string? Describe(int count) =>
+        string.IsNullOrWhiteSpace(_search) ? count > 0 ? "Your Lead can mean these towns." : null
+        : count == 0 ? $"No town starts with '{_search.Trim()}'"
+        : count > ProductFinder.Step ? $"Showing {ProductFinder.Step} of {count} towns. Type more of the name."
+        : count == 1 ? "1 town" : $"{count} towns";
+
+    private static string NameOf(TownDto town) => $"{town.Name}, {town.County}, {town.Region}";
+}
