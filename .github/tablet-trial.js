@@ -20,6 +20,7 @@ async function app(device) {
   await sleep(15000); shot('2-browser');
   adb('forward tcp:9333 localabstract:chrome_devtools_remote');
   const chrome = await chromium.connectOverCDP('http://127.0.0.1:9333');
+  console.log('pages', chrome.contexts().flatMap(c => c.pages()).map(p => p.url()));
   const login = chrome.contexts().flatMap(c => c.pages()).find(p => p.url().includes('7201'));
   console.log('2:', login.url(), await login.innerText('body'));
   await login.fill('[name="Input.Username"]', 'testuser@example.com');
@@ -40,4 +41,4 @@ async function app(device) {
   await page.click('text=Find a Location'); await sleep(2000); shot('7-locations');
   console.log('7:', await page.innerText('body'));
   process.exit(0);
-})().catch(e => { console.error(e); try { shot('error'); } catch {} process.exit(1); });
+})().catch(e => { console.error(e); try { shot('error'); console.log(adb('shell "uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"').match(/text="[^"]+"/g)); console.log(adb('shell cat /proc/net/unix').split('\n').filter(l => l.includes('devtools'))); } catch (x) { console.log(x.message); } process.exit(1); });

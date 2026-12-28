@@ -68,7 +68,7 @@ jobs:
       - name: Use it
         timeout-minutes: 8
         run: |
-          mkdir -p /tmp/pw && npm --prefix /tmp/pw i playwright-core > /dev/null && (cd /tmp/pw && npx playwright-core install android)
+          mkdir -p /tmp/pw; pushd /tmp/pw; npm init -y > /dev/null; npm i playwright-core; npx playwright-core install android; ls node_modules; popd
           adb logcat -c
           NODE_PATH=/tmp/pw/node_modules set -o pipefail; node .github/tablet-trial.js 2>&1 | tee shots/out.txt
       - if: always()
