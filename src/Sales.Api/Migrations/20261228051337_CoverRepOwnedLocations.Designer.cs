@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228034855_CoverRepOwnedLocations")]
-partial class _20261228034855_CoverRepOwnedLocations
+[Migration("20261228051337_CoverRepOwnedLocations")]
+partial class _20261228051337_CoverRepOwnedLocations
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2113,6 +2113,9 @@ partial class _20261228034855_CoverRepOwnedLocations
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<byte[]>("Prices")
+                    .HasColumnType("varbinary(max)");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -2726,6 +2729,9 @@ partial class _20261228034855_CoverRepOwnedLocations
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<int?>("SplitFromId")
                     .HasColumnType("int");
 
@@ -2748,6 +2754,8 @@ partial class _20261228034855_CoverRepOwnedLocations
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
                 b.HasIndex("LocationId");
+
+                b.HasIndex("SnapshotId");
 
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
                     .HasFilter("CustomerContactId IS NOT NULL");
@@ -4691,6 +4699,11 @@ partial class _20261228034855_CoverRepOwnedLocations
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("AttributedRep");

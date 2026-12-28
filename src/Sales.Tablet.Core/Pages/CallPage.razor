@@ -1,5 +1,6 @@
 @page "/calls/{Id:guid}"
 @inherits DayView
+@inject NavigationManager Navigation
 
 @if (Day.Calls.Find(Id) is not { } call)
 {
@@ -13,11 +14,11 @@ else
         <a href="">Home</a>
         <a href="locations">Find a Location</a>
         <a href="@($"locations/{call.LocationId}")">@call.Location</a>
-        <span aria-current="page">@(call.State == CallState.InProgress ? $"Record a {callName}" : call.Title)</span>
+        <span aria-current="page">@(call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)</span>
     </nav>
-    <h1 tabindex="-1" @ref="_heading">@(_isReviewing ? $"Check your {callName}" : call.State == CallState.InProgress ? $"Record a {callName}" : call.Title)</h1>
+    <h1 tabindex="-1" @ref="_heading">@(_isReviewing ? $"Check your {callName}" : call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)</h1>
     <p>@call.Location, @call.Place</p>
-    @if (call.FollowUpText is { } original && call.State == CallState.InProgress)
+    @if (call.FollowUpText is { } original && call.State == WorkState.InProgress)
     {
         <p class="call-help">Adds to your @original. Record only what is new. The first Call stays as it is.</p>
     }
@@ -25,18 +26,18 @@ else
     {
         @if (Day.Snapshot!.FindLocation(call.LocationId) is not { } location)
         {
-            <div class="notice"><strong>No longer assigned to you.</strong> You can still finish this Call and send it.</div>
+            <div class="notice"><span><strong>No longer assigned to you.</strong> You can still finish this Call and send it.</span></div>
         }
         else if (location.Match.IsClosed)
         {
-            <div class="notice"><strong>Closed for good.</strong> Head Office closed this Location. You can still finish this Call and send it.</div>
+            <div class="notice"><span><strong>Closed for good.</strong> Head Office closed this Location. You can still finish this Call and send it.</span></div>
         }
     }
-    @if (call.State == CallState.InProgress && !_isReviewing)
+    @if (call.State == WorkState.InProgress && !_isReviewing)
     {
         <CallForm @key="call.Id" Call="call" Finish="FinishAsync" />
     }
-    else if (call.State == CallState.InProgress)
+    else if (call.State == WorkState.InProgress)
     {
         <section class="card">
             <p>The Call is not finished yet.</p>
@@ -49,7 +50,17 @@ else
     }
     else
     {
-        <CallActions Call="call" />
+        <WorkActions Work="call">
+            <Next Context="location">
+                <button type="button" class="btn btn-secondary" @onclick="() => FollowUp(location, call)">Record follow-up call</button>
+            </Next>
+        </WorkActions>
+        @if (call.SavedAt is not null && Day.Snapshot!.FindLocation(call.LocationId) is { Match.IsClosed: false } here)
+        {
+            CapturedOrder[] orders = [.. Day.Orders.All.Where(order => order.CallId == call.Id)];
+            <WorkList Title="Orders on this Call" Items="orders" />
+            <p class="actions"><button type="button" class="btn btn-primary" @onclick="() => TakeOrder(here, call)">Take @(orders.Length == 0 ? "an" : "another") Order</button></p>
+        }
         <section class="card">
             <h2>Details</h2>
             <CallSummary Call="call" />
@@ -79,6 +90,12 @@ else
             return;
         await ReviewAsync(false);
     }
+
+    private void FollowUp(SnapshotLocation location, CapturedCall call) =>
+        Navigation.NavigateTo(Day.Calls.StartFollowUp(Day.Snapshot!, location, call).Page);
+
+    private void TakeOrder(SnapshotLocation location, CapturedCall call) =>
+        Navigation.NavigateTo(Day.Orders.Start(Day.Snapshot!, location, call).Page);
 
     private async Task ReviewAsync(bool isReviewing)
     {

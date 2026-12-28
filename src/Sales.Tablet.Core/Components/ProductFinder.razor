@@ -35,7 +35,11 @@
             <li @key="product.Id">
                 <div>
                     <strong>@product.Name</strong> @product.Sku
-                    @if (product.NoticeText is { } notice)
+                    @if (Details is not null)
+                    {
+                        @Details(product)
+                    }
+                    else if (product.NoticeText is { } notice)
                     {
                         <div class="source">@notice</div>
                     }
@@ -61,6 +65,9 @@
     [Parameter, EditorRequired] public string Id { get; set; } = "";
 
     [Parameter, EditorRequired] public RenderFragment<SnapshotProduct> ChildContent { get; set; } = null!;
+
+    /// <summary>What to say beneath a product's name, instead of whether it can be counted.</summary>
+    [Parameter] public RenderFragment<SnapshotProduct>? Details { get; set; }
 
     private void Find(string? search, int? categoryId) => (_search, _categoryId, _shown) = (search, categoryId, Step);
 }

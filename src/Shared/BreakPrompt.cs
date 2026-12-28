@@ -1,4 +1,4 @@
-namespace Sales.Web.Services;
+namespace Sales;
 
 /// <summary>Says what a line would gain by reaching the next quantity break.</summary>
 /// <param name="From">The smallest quantity that is close enough to the break.</param>

@@ -7,7 +7,8 @@ namespace Sales.Api.Features.Tablet;
 
 /// <summary>
 ///     Says that a rep downloaded their day to a tablet, and when. What they record offline names the snapshot that they
-///     had, so that it can be checked against how things were then. Of the content, only the locations are kept.
+///     had, so that it can be checked against how things were then. Of the content, only the locations and
+///     what prices follow from are kept.
 /// </summary>
 internal sealed class RepSnapshot
 {
@@ -20,6 +21,12 @@ internal sealed class RepSnapshot
 
     /// <summary>The locations in it: those where the rep could work then.</summary>
     public required int[] LocationIds { get; init; }
+
+    /// <summary>
+    ///     What its prices follow from, as <see cref="SnapshotFacts.Pack" /> makes it. Null for one that was taken before
+    ///     the tablet could take orders.
+    /// </summary>
+    public byte[]? Prices { get; init; }
 }
 
 /// <summary>What a tablet needs to show a rep's day without a connection.</summary>
@@ -29,6 +36,8 @@ internal sealed class RepSnapshot
 /// <param name="Products">Every product that the rep may see, by name.</param>
 /// <param name="Categories">See <see cref="RepProductStore.ReadCategoriesAsync" />.</param>
 /// <param name="LowStockLevels">The levels of locations with the same profiles, once for all of those.</param>
+/// <param name="Pricing">What prices and offers follow from, besides the products and locations.</param>
+/// <param name="Replacements">The products that replace those that are not active. The rep may see both.</param>
 internal sealed record SnapshotContent(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -41,7 +50,9 @@ internal sealed record SnapshotContent(
     IReadOnlyList<SnapshotLocation> Locations,
     IReadOnlyList<CountableProduct> Products,
     IReadOnlyList<CategoryMatch> Categories,
-    IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels);
+    IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
+    SnapshotPricing Pricing,
+    IReadOnlyList<ReplacedProduct> Replacements);
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>
 /// <param name="Campaigns">See <see cref="CallStore.ReadCampaignsAsync" />.</param>
@@ -50,6 +61,10 @@ internal sealed record SnapshotContent(
 /// <param name="Suggested">What a stock check starts from, by product name.</param>
 /// <param name="LowStock">Which of the snapshot's low-stock levels it has, or null for none.</param>
 /// <param name="RecentCalls">The latest calls there, whoever recorded them, latest first.</param>
+/// <param name="CustomerId">Whom it belongs to, which decides its promotions.</param>
+/// <param name="PriceTierIds">The tiers of that customer.</param>
+/// <param name="RecentOrders">The latest submitted orders for it, whoever took them, latest first.</param>
+/// <param name="Usual">See <see cref="DraftOrderStore.ReadUsualQuantitiesAsync" />.</param>
 internal sealed record SnapshotLocation(
     RepLocationMatch Match,
     TownSummary Town,
@@ -60,7 +75,11 @@ internal sealed record SnapshotLocation(
     DateTimeOffset? LastCheckedAt,
     IReadOnlyList<SuggestedProduct> Suggested,
     int? LowStock,
-    IReadOnlyList<SnapshotCall> RecentCalls);
+    IReadOnlyList<SnapshotCall> RecentCalls,
+    int CustomerId,
+    IReadOnlyList<int> PriceTierIds,
+    IReadOnlyList<SnapshotOrder> RecentOrders,
+    IReadOnlyList<UsualQuantity> Usual);
 
 /// <param name="At">In the reps' local time.</param>
 /// <param name="RepName">Who recorded it, or null when the reader did.</param>
@@ -75,3 +94,19 @@ internal sealed record SnapshotCall(
     string? PitchNotes,
     IReadOnlyList<StockEntry> Stock,
     IReadOnlyList<string> CompetitorNotes);
+
+/// <param name="At">When it was taken, in the reps' local time.</param>
+/// <param name="TakenBy">Who took it, or null when the reader did.</param>
+/// <param name="Total">Without tax, after its offers.</param>
+internal sealed record SnapshotOrder(
+    int Id,
+    LocationOrderState State,
+    DateTimeOffset At,
+    string? TakenBy,
+    decimal Total,
+    IReadOnlyList<SnapshotOrderLine> Lines);
+
+/// <summary>A product that the reader may not see is not among the snapshot's.</summary>
+/// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
+internal sealed record SnapshotOrderLine(
+    Guid ProductId, decimal Quantity, UnitOfMeasure Unit, decimal UnitPrice, bool IsFree);

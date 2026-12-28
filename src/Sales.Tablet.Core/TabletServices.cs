@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Orders;
+using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core;
 
@@ -23,9 +25,11 @@ public static class TabletServices
         services.AddSingleton<SnapshotFiles>();
         services.AddSingleton<SnapshotClient>();
         services.AddSingleton<SignInClient>();
-        services.AddSingleton<CallFiles>();
+        services.AddSingleton(new WorkFiles<CapturedCall>(settings, "calls", TabletJson.Default.CapturedCall));
+        services.AddSingleton(new WorkFiles<CapturedOrder>(settings, "orders", TabletJson.Default.CapturedOrder));
         services.AddSingleton<CallBook>();
-        services.AddSingleton<CallUploads>();
+        services.AddSingleton<OrderBook>();
+        services.AddSingleton<WorkUploads>();
         services.AddSingleton<TabletDay>();
         return services;
     }

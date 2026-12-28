@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using IBrowser = Duende.IdentityModel.OidcClient.Browser.IBrowser;
 using Sales.Tablet.Core;
@@ -9,6 +10,9 @@ public static class MauiProgram
 {
     public static MauiApp CreateMauiApp()
     {
+        // Prices are in euros and dates are Irish, whatever country the tablet itself is set to.
+        CultureInfo.CurrentCulture = CultureInfo.DefaultThreadCurrentCulture = CultureInfo.GetCultureInfo("en-IE");
+
         MauiAppBuilder builder = MauiApp.CreateBuilder();
         builder.UseMauiApp<TabletApplication>();
         builder.Services.AddMauiBlazorWebView();

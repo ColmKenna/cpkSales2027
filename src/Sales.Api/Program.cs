@@ -198,6 +198,7 @@ rep.MapLeadEndpoints();
 rep.MapProspectEndpoints();
 rep.MapRepPerformanceEndpoints();
 rep.MapSnapshotEndpoints();
+rep.MapCapturedOrderEndpoints();
 rep.MapCustomerAccess(manager: false);
 
 app.MapCatalogEndpoints();
