@@ -29,6 +29,36 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  tablet-app:
+    name: Android Tablet App
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '21'
+
+      - name: Install the Android tools
+        run: |
+          dotnet workload install maui-android
+          dotnet build src/Sales.Tablet -t:InstallAndroidDependencies -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSDKLicenses=true
+
+      - name: Build
+        run: dotnet build src/Sales.Tablet
+
+      # Signed with a key that each run makes for itself, so it is for trying the app and not for the reps.
+      - name: Keep the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: tablet-app
+          path: src/Sales.Tablet/bin/Debug/net11.0-android/*-Signed.apk
+          if-no-files-found: error
+
   # samples:end
   build-and-test:
     name: Build & Test
