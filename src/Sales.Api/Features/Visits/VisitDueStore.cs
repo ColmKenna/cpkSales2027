@@ -220,33 +220,18 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
 internal sealed class VisitDueService(
     IServiceScopeFactory scopeFactory,
     TimeProvider timeProvider,
-    ILogger<VisitDueService> logger) : BackgroundService
+    ILogger<VisitDueService> logger) : PollingService(scopeFactory, timeProvider, logger)
 {
-    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(1);
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task<int> PollAsync(IServiceProvider services, CancellationToken token)
     {
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            await GenerateAsync(stoppingToken);
-            await Task.Delay(MaxWait, timeProvider, stoppingToken);
-        }
+        int updated = await services.GetRequiredService<VisitDueStore>().GenerateAsync(token);
+        await services.GetRequiredService<ScheduleConflictStore>().SettleAsync(token);
+        return updated;
     }
 
-    private async Task GenerateAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
-            int updated = await scope.ServiceProvider.GetRequiredService<VisitDueStore>().GenerateAsync(stoppingToken);
-            await scope.ServiceProvider.GetRequiredService<ScheduleConflictStore>().SettleAsync(stoppingToken);
-            if (updated > 0)
-                logger.LogInformation("Updated the visits due at {Count} locations.", updated);
-        }
-        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
-        {
-            // An unhandled error would stop the whole application. The next attempt does what is left.
-            logger.LogError(exception, "Visits due could not be generated. Trying again shortly.");
-        }
-    }
+    protected override void LogSuccess(int count) =>
+        logger.LogInformation("Updated the visits due at {Count} locations.", count);
+
+    protected override void LogFailure(Exception exception) =>
+        logger.LogError(exception, "Visits due could not be generated. Trying again shortly.");
 }

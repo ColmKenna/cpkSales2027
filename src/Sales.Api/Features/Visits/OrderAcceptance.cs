@@ -254,36 +254,17 @@ internal sealed class OrderAcceptanceService(
     IServiceScopeFactory scopeFactory,
     OrderCutOff cutOff,
     TimeProvider timeProvider,
-    ILogger<OrderAcceptanceService> logger) : BackgroundService
+    ILogger<OrderAcceptanceService> logger) : PollingService(scopeFactory, timeProvider, logger)
 {
-    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(1);
+    protected override DateTimeOffset NextRun(DateTimeOffset started, DateTimeOffset finished) =>
+        cutOff.NextAfter(finished);
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            await AcceptDueAsync(stoppingToken);
+    protected override Task<int> PollAsync(IServiceProvider services, CancellationToken token) =>
+        services.GetRequiredService<OrderAcceptanceStore>().AcceptDueAsync(token);
 
-            DateTimeOffset now = timeProvider.GetUtcNow();
-            TimeSpan untilCutOff = cutOff.NextAfter(now) - now;
-            await Task.Delay(untilCutOff < MaxWait ? untilCutOff : MaxWait, timeProvider, stoppingToken);
-        }
-    }
+    protected override void LogSuccess(int count) =>
+        logger.LogInformation("Accepted {Count} orders at the order cut-off.", count);
 
-    private async Task AcceptDueAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
-            int accepted = await scope.ServiceProvider.GetRequiredService<OrderAcceptanceStore>()
-                .AcceptDueAsync(stoppingToken);
-            if (accepted > 0)
-                logger.LogInformation("Accepted {Count} orders at the order cut-off.", accepted);
-        }
-        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
-        {
-            // An unhandled error would stop the whole application. The next attempt accepts the same orders.
-            logger.LogError(exception, "Orders due at the order cut-off could not be accepted. Trying again shortly.");
-        }
-    }
+    protected override void LogFailure(Exception exception) =>
+        logger.LogError(exception, "Orders due at the order cut-off could not be accepted. Trying again shortly.");
 }
