@@ -1,14 +1,18 @@
 @page "/locations/{Id:int}"
 @inherits DayView
+@inject NavigationManager Navigation
 
-@if (Day.Snapshot!.Locations.FirstOrDefault(row => row.Match.Id == Id) is not { } location)
+@if (Day.Snapshot!.FindLocation(Id) is not { } location)
 {
     <h1 tabindex="-1">Location not on this tablet</h1>
     <p>It may be someone else's since your last Sync. <a href="locations">Find a Location</a></p>
+    <CallList Title="Your Calls here" Calls="[.. Day.Calls.All.Where(call => call.LocationId == Id)]" />
 }
 else
 {
     RepLocationMatchDto match = location.Match;
+    CapturedCall[] recorded = [.. Day.Calls.All.Where(call => call.LocationId == Id)];
+    CapturedCall? unfinished = Array.Find(recorded, call => call.State == CallState.InProgress);
     <nav class="path" aria-label="Breadcrumb">
         <a href="">Home</a>
         <a href="locations">Find a Location</a>
@@ -56,9 +60,56 @@ else
             <VisitReason Campaign="due.Campaign" OneOff="due.OneOff" />
         }
     </section>
-    <p>Recording Calls and taking Orders on the tablet is still to come. Use the website for those.</p>
+    @if (!match.IsClosed)
+    {
+        <p class="actions">
+            @if (unfinished is not null)
+            {
+                <a class="btn btn-primary" href="@($"calls/{unfinished.Id}")">Continue Call</a>
+            }
+            <button type="button" class="btn @(unfinished is null ? "btn-primary" : "btn-secondary")" @onclick="() => Record(location)">Record @(unfinished is null ? "a" : "another") Call</button>
+        </p>
+    }
+    <CallList Title="On this tablet" Calls="recorded" />
+    <section class="card" id="recent-calls">
+        <h2>Recent Calls</h2>
+        @{
+            SnapshotCall[] recent = [.. location.RecentCalls.Where(call => !Array.Exists(recorded, own => own.ServerId == call.Id))];
+        }
+        @if (recent.Length == 0)
+        {
+            <p>There were no @(location.RecentCalls.Length == 0 ? null : "other ")Calls here at your last Sync.</p>
+        }
+        @foreach (SnapshotCall call in recent)
+        {
+            <details>
+                <summary>@RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @CallBook.Format(call.At) by @(call.RepName ?? "you")</summary>
+                @if (call.PitchNotes is not null)
+                {
+                    <p class="typed">@call.PitchNotes</p>
+                }
+                <ul class="counts">
+                    @foreach (StockEntryDto line in call.Stock)
+                    {
+                        if (Day.Snapshot!.FindProduct(line.ProductId) is { } product)
+                        {
+                            <li>@product.Name: <strong>@SuggestedProductDto.DescribeStock(line.Count, line.Unit, line.IsLow)</strong></li>
+                        }
+                    }
+                    @foreach (string note in call.CompetitorNotes)
+                    {
+                        <li class="typed">Competitor Note: @note</li>
+                    }
+                </ul>
+            </details>
+        }
+    </section>
+    <p>Taking Orders on the tablet is still to come. Use the website for those.</p>
 }
 
 @code {
     [Parameter] public int Id { get; set; }
+
+    private void Record(SnapshotLocation location) =>
+        Navigation.NavigateTo($"calls/{Day.Calls.Start(Day.Snapshot!, location).Id}");
 }

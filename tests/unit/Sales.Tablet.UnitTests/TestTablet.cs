@@ -12,14 +12,44 @@ using Sales.Tablet.Core.Day;
 namespace Sales.Tablet.UnitTests;
 
 /// <summary>A tablet with real files and screens. Only its key store, its browser and the servers are simulated.</summary>
-internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, IBrowser
+internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDevice, IBrowser
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string _folder = Directory.CreateTempSubdirectory("tablet").FullName;
     private readonly Dictionary<string, string> _secrets = [];
 
     public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 28, 8, 0, 0, TimeSpan.Zero));
-    public bool IsOnline { get; set; } = true;
+
+    public bool IsOnline
+    {
+        get;
+        set
+        {
+            field = value;
+            ConnectionChanged?.Invoke();
+        }
+    } = true;
+
+    public bool HasConnection => IsOnline;
+    public event Action? ConnectionChanged;
+
+    /// <summary>The pages that the app opened in the browser.</summary>
+    public List<string> Opened { get; } = [];
+
+    /// <summary>What the API answers a Call with, given how many it was sent so far. Null when it saves it.</summary>
+    public Func<int, HttpStatusCode?> CallStatus { get; set; } = _ => null;
+
+    /// <summary>Runs when the API has saved a Call and is about to say so.</summary>
+    public Action AfterCall { get; set; } = () => { };
+
+    /// <summary>What the API says had changed since a Call was recorded.</summary>
+    public string[] Changes { get; set; } = [];
+
+    /// <summary>Every request with a Call, whatever the answer was.</summary>
+    public List<(string Path, JsonElement Call)> CallsSent { get; } = [];
+
+    /// <summary>The Calls that the API has, each once, by submission id.</summary>
+    public Dictionary<Guid, int> CallsSaved { get; } = [];
 
     /// <summary>Who signs in next, or null when they close the page.</summary>
     public string? Rep { get; set; } = "colm";
@@ -49,16 +79,29 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, IBrowser
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddSingleton<TimeProvider>(Clock);
         context.Services.AddSingleton<ITabletSecrets>(this);
+        context.Services.AddSingleton<ITabletDevice>(this);
         context.Services.AddSingleton<IBrowser>(this);
         context.Services.AddTablet(
-            new TabletSettings(new Uri("https://identity.test/"), new Uri("https://api.test/"), _folder), this);
+            new TabletSettings(
+                new Uri("https://identity.test/"), new Uri("https://api.test/"), new Uri("https://website.test/"), _folder),
+            this);
         return context;
     }
 
-    public void DamageSnapshots()
+    /// <param name="folder">Where the app keeps them: snapshots or calls.</param>
+    public void Damage(string folder)
     {
-        foreach (string file in Directory.GetFiles(_folder, "*", SearchOption.AllDirectories))
+        foreach (string file in Files(folder))
             File.WriteAllText(file, "{");
+    }
+
+    public string[] Files(string folder) =>
+        Directory.GetFiles(Path.Combine(_folder, folder), "*", SearchOption.AllDirectories);
+
+    public Task OpenAsync(Uri address)
+    {
+        Opened.Add(address.AbsoluteUri);
+        return Task.CompletedTask;
     }
 
     public Task<string?> ReadAsync(string key) => Task.FromResult(_secrets.GetValueOrDefault(key));
@@ -121,9 +164,24 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, IBrowser
                 return ApiStatus == HttpStatusCode.OK
                     ? Answer(Day(request.Headers.Authorization.Parameter!.Split('-')[1]))
                     : new HttpResponseMessage(ApiStatus);
+            case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
+                return await SaveCallAsync(request, cancellationToken);
             default:
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
+    }
+
+    private async Task<HttpResponseMessage> SaveCallAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        JsonElement call = JsonElement.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+        CallsSent.Add((request.RequestUri!.AbsolutePath, call));
+        if (CallStatus(CallsSent.Count) is { } status)
+            return new HttpResponseMessage(status);
+
+        Guid submission = call.GetProperty("submissionId").GetGuid();
+        CallsSaved.TryAdd(submission, 700 + CallsSaved.Count);
+        AfterCall();
+        return Answer(new { id = CallsSaved[submission], channel = "Phone", changes = Changes });
     }
 
     private string IdentityToken()
@@ -159,6 +217,10 @@ internal static class Days
     private static readonly TownDto Rathdrum = new(1, "Rathdrum", "Wicklow", "East");
     private static readonly TownDto Arklow = new(2, "Arklow", "Wicklow", "East");
 
+    public static readonly SnapshotProduct Plasters = new(Guid.NewGuid(), "PLA-1", "Plasters", "Each", 2, "Active", null);
+    public static readonly SnapshotProduct Cream = new(Guid.NewGuid(), "CRE-1", "Hand Cream", "Each", 3, "Active", null);
+    public static readonly SnapshotProduct Gauze = new(Guid.NewGuid(), "GAU-1", "Gauze Roll", "Metre", 2, "Active", null);
+
     /// <summary>A day with one scheduled visit, one that is overdue, and three locations.</summary>
     public static RepSnapshot Of(string rep, DateTimeOffset at)
     {
@@ -179,17 +241,40 @@ internal static class Days
             [],
             [
                 Location(2, "Harbour Chemist", "Byrne Ltd", Arklow, overdue),
-                Location(1, "Murphy's Pharmacy", "Murphy Group", Rathdrum, due),
+                Location(1, "Murphy's Pharmacy", "Murphy Group", Rathdrum, due) with
+                {
+                    LastCheckedAt = at.AddDays(-14),
+                    Suggested =
+                    [
+                        new SuggestedProductDto(Cream.Id, Cream.Sku, Cream.Name, true, 4, "Each", false, false),
+                        new SuggestedProductDto(Plasters.Id, Plasters.Sku, Plasters.Name, false, null, "Each", false, true)
+                    ],
+                    LowStock = 0,
+                    RecentCalls =
+                    [
+                        new SnapshotCall(
+                            55, "InPerson", at.AddDays(-14), "Aoife Byrne", false, "Wants a new display.",
+                            [new StockEntryDto(Cream.Id, 4, false, "Each")], ["Rival cream at the till."])
+                    ]
+                },
                 Location(3, "Old Mill Stores", "Murphy Group", Arklow) with
                 {
                     MainContact = new RepMainContactDto("Mary Walsh", false)
                 }
-            ]);
+            ],
+            [Gauze, Cream, Plasters],
+            [new RepCategoryDto(1, ["Health"]), new RepCategoryDto(2, ["Health", "First Aid"]), new RepCategoryDto(3, ["Skin"])],
+            [[new LowStockLevelDto(Cream.Id, 5, "Each")]]);
     }
 
     public static SnapshotLocation Location(
         int id, string name, string customer, TownDto town, params VisitDueDto[] visitsDue) =>
-        new(new RepLocationMatchDto(id, name, customer, town.Name, false, false, null, false), town, null, visitsDue);
+        new(new RepLocationMatchDto(id, name, customer, town.Name, false, false, null, false), town, null, visitsDue,
+            [], [], null, [], null, []);
+
+    /// <summary>Changes one location of a day.</summary>
+    public static RepSnapshot With(this RepSnapshot day, int id, Func<SnapshotLocation, SnapshotLocation> change) =>
+        day with { Locations = [.. day.Locations.Select(row => row.Match.Id == id ? change(row) : row)] };
 
     public static RepSnapshot WithLocations(this RepSnapshot day, int count) => day with
     {

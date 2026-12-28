@@ -18,8 +18,11 @@ public static class MauiProgram
 
         builder.Services.AddSingleton<ITabletSecrets, DeviceSecrets>();
         builder.Services.AddSingleton<IBrowser, DeviceBrowser>();
+        builder.Services.AddSingleton<ITabletDevice, TabletDevice>();
         builder.Services.AddTablet(
-            new TabletSettings(Address("IdentityServerAddress"), Address("SalesApiAddress"), FileSystem.AppDataDirectory),
+            new TabletSettings(
+                Address("IdentityServerAddress"), Address("SalesApiAddress"), Address("WebsiteAddress"),
+                FileSystem.AppDataDirectory),
             CreateHandler());
         return builder.Build();
     }

@@ -1,0 +1,89 @@
+@page "/calls/{Id:guid}"
+@inherits DayView
+
+@if (Day.Calls.Find(Id) is not { } call)
+{
+    <h1 tabindex="-1">Call not on this tablet</h1>
+    <p>A Call stays here for a week after it was sent. <a href="sync">See your unsent work</a></p>
+}
+else
+{
+    string callName = call.FollowUpOf is null ? "Call" : "follow-up Call";
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="locations">Find a Location</a>
+        <a href="@($"locations/{call.LocationId}")">@call.Location</a>
+        <span aria-current="page">@(call.State == CallState.InProgress ? $"Record a {callName}" : call.Title)</span>
+    </nav>
+    <h1 tabindex="-1" @ref="_heading">@(_isReviewing ? $"Check your {callName}" : call.State == CallState.InProgress ? $"Record a {callName}" : call.Title)</h1>
+    <p>@call.Location, @call.Place</p>
+    @if (call.FollowUpText is { } original && call.State == CallState.InProgress)
+    {
+        <p class="call-help">Adds to your @original. Record only what is new. The first Call stays as it is.</p>
+    }
+    @if (call.IsUnsent)
+    {
+        @if (Day.Snapshot!.FindLocation(call.LocationId) is not { } location)
+        {
+            <div class="notice"><strong>No longer assigned to you.</strong> You can still finish this Call and send it.</div>
+        }
+        else if (location.Match.IsClosed)
+        {
+            <div class="notice"><strong>Closed for good.</strong> Head Office closed this Location. You can still finish this Call and send it.</div>
+        }
+    }
+    @if (call.State == CallState.InProgress && !_isReviewing)
+    {
+        <CallForm @key="call.Id" Call="call" Finish="FinishAsync" />
+    }
+    else if (call.State == CallState.InProgress)
+    {
+        <section class="card">
+            <p>The Call is not finished yet.</p>
+            <CallSummary Call="call" />
+            <div class="actions">
+                <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(call)">Save Call</button>
+                <button type="button" class="btn btn-secondary" @onclick="() => ReviewAsync(false)">Change</button>
+            </div>
+        </section>
+    }
+    else
+    {
+        <CallActions Call="call" />
+        <section class="card">
+            <h2>Details</h2>
+            <CallSummary Call="call" />
+        </section>
+    }
+}
+
+@code {
+    private ElementReference _heading;
+    private bool _isReviewing;
+    private Guid _shown;
+
+    [Parameter] public Guid Id { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (_shown != Id)
+            (_shown, _isReviewing) = (Id, false);
+    }
+
+    /// <summary>An in-person Call is long, so the rep checks a summary first, as on the website.</summary>
+    private Task FinishAsync(CapturedCall call) => call.IsVisit ? ReviewAsync(true) : SaveAsync(call);
+
+    private async Task SaveAsync(CapturedCall call)
+    {
+        if (!await Day.Calls.FinishAsync(call))
+            return;
+        await ReviewAsync(false);
+    }
+
+    private async Task ReviewAsync(bool isReviewing)
+    {
+        _isReviewing = isReviewing;
+        StateHasChanged();
+        await _heading.FocusAsync();
+    }
+}

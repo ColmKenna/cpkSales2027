@@ -1,4 +1,5 @@
 using System.Globalization;
+using Sales.Tablet.Core.Calls;
 
 namespace Sales.Tablet.Core.Day;
 
@@ -28,9 +29,14 @@ public sealed class TabletDay(
     SignInClient signIn,
     SnapshotClient downloads,
     SnapshotFiles files,
+    CallUploads uploads,
+    CallBook calls,
     TimeProvider timeProvider)
 {
     public event Action? Changed;
+
+    /// <summary>What the rep recorded here. It is empty while the day is closed.</summary>
+    public CallBook Calls => calls;
 
     public DayState State { get; private set; } = DayState.Starting;
     public TabletSession? Session { get; private set; }
@@ -57,9 +63,9 @@ public sealed class TabletDay(
     public async Task StartAsync()
     {
         Session = await sessions.ReadAsync();
-        if (Session is not null && Session.IsOpen(timeProvider.GetUtcNow()))
+        if (Session is not null)
             await OpenAsync(Session);
-        else
+        if (Session?.IsOpen(timeProvider.GetUtcNow()) != true)
             Lock();
         Changed?.Invoke();
     }
@@ -75,7 +81,7 @@ public sealed class TabletDay(
         Changed?.Invoke();
     }
 
-    /// <summary>Signs a rep in and downloads their day.</summary>
+    /// <summary>Signs a rep in, sends what they saved here and downloads their day.</summary>
     public Task SignInAsync() => RunAsync("Signing in…", async () =>
     {
         SignInResult result = await signIn.SignInAsync();
@@ -93,11 +99,14 @@ public sealed class TabletDay(
         await sessions.SaveAsync(result.Session);
         Session = result.Session;
         await OpenAsync(Session);
-        await DownloadAsync();
+        await SendAndDownloadAsync();
     });
 
-    /// <summary>Downloads the rep's day again. When that fails, the one that they had stays.</summary>
-    public Task SyncAsync() => RunAsync("Syncing…", DownloadAsync);
+    /// <summary>
+    ///     Sends what the rep saved and downloads their day again. When that fails, what was not sent and the day that they
+    ///     had stay.
+    /// </summary>
+    public Task SyncAsync() => RunAsync("Syncing…", SendAndDownloadAsync);
 
     private async Task RunAsync(string progress, Func<Task> action)
     {
@@ -117,36 +126,104 @@ public sealed class TabletDay(
         }
     }
 
-    private async Task DownloadAsync()
+    /// <summary>
+    ///     Sends what the rep saved, one by one, and then downloads their day, which so has what was just sent. A problem
+    ///     with the day never undoes what was sent.
+    /// </summary>
+    private async Task SendAndDownloadAsync()
     {
         Progress = "Syncing…";
         Changed?.Invoke();
+        await calls.ForgetSentAsync();
 
-        SignInResult renewed = await signIn.RenewAsync(Session!);
-        if (renewed.Session is null)
+        CapturedCall[] ready = [.. calls.Ready];
+        int sent = 0, refused = 0, failed = 0;
+        foreach ((int i, CapturedCall call) in ready.Index())
         {
-            Message = renewed.Status switch
+            if (!await RenewAsync())
+                return;
+
+            // The rep can open one for changes while others are sent.
+            if (call.State != CallState.Ready)
+                continue;
+
+            Progress = $"Sending {i + 1} of {ready.Length}…";
+            Changed?.Invoke();
+            string token = Session!.AccessToken;
+            UploadResult result = await calls.SendAsync(call, () => uploads.SendAsync(call, token));
+            switch (result.Status)
             {
-                SignInStatus.NoConnection => Describe(DownloadStatus.NoConnection),
-                SignInStatus.SignInAgain => Describe(DownloadStatus.SignInAgain),
-                _ => Describe(DownloadStatus.Failed)
-            };
+                case UploadStatus.Done:
+                    sent++;
+                    break;
+                case UploadStatus.Refused:
+                    refused++;
+                    break;
+                case UploadStatus.Failed:
+                    failed++;
+                    break;
+                default:
+                    Message = Describe(result.Status switch
+                    {
+                        UploadStatus.SignInAgain => DownloadStatus.SignInAgain,
+                        UploadStatus.NotAllowed => DownloadStatus.NotAllowed,
+                        _ => DownloadStatus.NoConnection
+                    }, sent);
+                    return;
+            }
+        }
+
+        Progress = "Syncing…";
+        Changed?.Invoke();
+        if (!await RenewAsync())
             return;
-        }
+        await DownloadAsync(sent);
 
-        // An access token is renewed only once with the same refresh token, so the new one is saved before anything else.
-        if (renewed.Session != Session)
+        if (refused > 0)
+            Message = Message! with
+            {
+                Text = $"{Message.Text} {CountCalls(refused)} not accepted. See Unsent work.", IsProblem = true
+            };
+        if (failed > 0)
+            Message = Message! with
+            {
+                Text = $"{Message.Text} {CountCalls(failed)} could not be sent. Sync again later.", IsProblem = true
+            };
+
+        async Task<bool> RenewAsync()
         {
-            Session = renewed.Session;
-            await sessions.SaveAsync(Session);
-        }
+            SignInResult renewed = await signIn.RenewAsync(Session!);
+            if (renewed.Session is null)
+            {
+                Message = Describe(renewed.Status switch
+                {
+                    SignInStatus.NoConnection => DownloadStatus.NoConnection,
+                    SignInStatus.SignInAgain => DownloadStatus.SignInAgain,
+                    _ => DownloadStatus.Failed
+                }, sent);
+                return false;
+            }
 
-        SnapshotDownload download = await downloads.DownloadAsync(Session.AccessToken);
+            // An access token is renewed only once with the same refresh token, so the new one is saved before anything
+            // else.
+            if (renewed.Session != Session)
+            {
+                Session = renewed.Session;
+                await sessions.SaveAsync(Session);
+            }
+
+            return true;
+        }
+    }
+
+    private async Task DownloadAsync(int sent)
+    {
+        SnapshotDownload download = await downloads.DownloadAsync(Session!.AccessToken);
         RepSnapshot? snapshot =
             download.Content is { } content ? SnapshotFiles.Parse(content, Session.RepId) : null;
         if (snapshot is null)
         {
-            Message = Describe(download.Status == DownloadStatus.Done ? DownloadStatus.Failed : download.Status);
+            Message = Describe(download.Status == DownloadStatus.Done ? DownloadStatus.Failed : download.Status, sent);
             return;
         }
 
@@ -156,40 +233,58 @@ public sealed class TabletDay(
         }
         catch (IOException)
         {
-            Message = new DayMessage("Your day could not be saved. The tablet may be full.");
+            Message = new DayMessage($"{SentText(sent)}Your day could not be saved. The tablet may be full.");
             return;
         }
 
         (Snapshot, State) = (snapshot, DayState.Open);
         Message = new DayMessage(
-            $"Synced at {snapshot.TakenAt.ToString("HH:mm", CultureInfo.InvariantCulture)}.", IsProblem: false);
+            $"Synced at {snapshot.TakenAt.ToString("HH:mm", CultureInfo.InvariantCulture)}. {SentText(sent)}".TrimEnd(),
+            IsProblem: false);
     }
 
-    private DayMessage Describe(DownloadStatus status) => status switch
+    /// <param name="sent">How many Calls were sent before it went wrong.</param>
+    private DayMessage Describe(DownloadStatus status, int sent)
     {
-        DownloadStatus.NoConnection => new DayMessage(Snapshot is null
-            ? "No connection. Connect to the internet to download your day."
-            : "No connection — your day is still saved on this tablet."),
-        DownloadStatus.SignInAgain => new DayMessage("Sign in again to Sync.", AsksToSignIn: true),
-        DownloadStatus.NotAllowed => new DayMessage(
-            "This account can't open the reps' work. Ask your manager, or sign in with another account.",
-            AsksToSignIn: true),
-        _ => new DayMessage("The Sync did not work. Try again.")
-    };
+        int waiting = calls.Ready.Count();
+        DayMessage message = status switch
+        {
+            DownloadStatus.NoConnection => new DayMessage(Snapshot is null
+                ? "No connection. Connect to the internet to download your day."
+                : "No connection — your work is saved on this tablet."),
+            DownloadStatus.SignInAgain => new DayMessage(
+                waiting == 0 ? "Sign in again to Sync." : $"Sign in again to send {CountCalls(waiting)}.",
+                AsksToSignIn: true),
+            DownloadStatus.NotAllowed => new DayMessage(
+                "This account can't open the reps' work. Ask your manager, or sign in with another account." +
+                (waiting == 0 ? null : $" Still on this tablet and not sent: {CountCalls(waiting)}."),
+                AsksToSignIn: true),
+            _ => new DayMessage("The Sync did not work. Try again.")
+        };
+        return message with { Text = SentText(sent) + message.Text };
+    }
+
+    private static string SentText(int sent) => sent == 0 ? "" : $"{CountCalls(sent)} sent. ";
+
+    private static string CountCalls(int count) => count == 1 ? "1 Call" : $"{count} Calls";
 
     private async Task OpenAsync(TabletSession session)
     {
+        await calls.OpenAsync(session.RepId);
         Snapshot = await files.ReadAsync(session.RepId);
         State = Snapshot is null ? DayState.Download : DayState.Open;
     }
 
     private void Lock()
     {
+        int unsent = calls.Unsent.Count();
+        calls.Close();
         (State, Snapshot) = (DayState.SignIn, null);
         Message = Session is null
             ? null
             : new DayMessage(
-                "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again.",
+                "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again." +
+                (unsent == 0 ? null : $" Still on this tablet and not sent: {CountCalls(unsent)}."),
                 IsProblem: false);
     }
 }

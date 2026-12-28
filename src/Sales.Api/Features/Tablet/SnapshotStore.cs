@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
@@ -9,32 +10,54 @@ namespace Sales.Api.Features.Tablet;
 
 /// <summary>Puts together what a rep's tablet downloads.</summary>
 internal sealed class SnapshotStore(
-    OrderingDbContext db, RepStore reps, RepHomeStore home, RepLocationStore locations, BusinessCalendar calendar)
+    OrderingDbContext db,
+    RepStore reps,
+    RepHomeStore home,
+    RepLocationStore locations,
+    RepProductStore products,
+    CallStore calls,
+    StockSuggestionStore suggestions,
+    LocationSetupStore setups,
+    BusinessCalendar calendar)
 {
+    /// <summary>How many calls there are of each location.</summary>
+    public const int RecentCalls = 3;
+
     public async Task<SnapshotContent> TakeAsync(StaffMember rep, CancellationToken cancellationToken = default)
     {
         await reps.SaveAsync(rep, cancellationToken);
-        var snapshot = new RepSnapshot
-        {
-            Id = Guid.CreateVersion7(calendar.Now), RepId = rep.Id, TakenAtUtc = calendar.Now
-        };
-        db.RepSnapshots.Add(snapshot);
-        await db.SaveChangesAsync(cancellationToken);
-
-        return new SnapshotContent(
-            snapshot.Id,
-            BusinessCalendar.ToLocal(snapshot.TakenAtUtc),
+        DateTimeOffset takenAt = calendar.Now;
+        var id = Guid.CreateVersion7(takenAt);
+        IReadOnlyList<CountableProduct> countable = await products.ReadCountableAsync(rep.Id, cancellationToken);
+        (IReadOnlyList<SnapshotLocation> assigned, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
+            await ReadLocationsAsync(rep.Id, countable, cancellationToken);
+        var content = new SnapshotContent(
+            id,
+            BusinessCalendar.ToLocal(takenAt),
             rep.Id,
             rep.Name,
             await home.ReadTodayAsync(rep.Id, cancellationToken),
             await home.ReadUpcomingAsync(rep.Id, cancellationToken),
             await home.ReadCoveringAsync(rep.Id, cancellationToken),
             await home.ReadLeftAsync(rep.Id, cancellationToken),
-            await ReadLocationsAsync(rep.Id, cancellationToken));
+            assigned,
+            countable,
+            await products.ReadCategoriesAsync(rep.Id, cancellationToken),
+            levels);
+
+        db.RepSnapshots.Add(new RepSnapshot
+        {
+            Id = id,
+            RepId = rep.Id,
+            TakenAtUtc = takenAt,
+            LocationIds = [.. assigned.Select(location => location.Match.Id)]
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        return content;
     }
 
-    private async Task<IReadOnlyList<SnapshotLocation>> ReadLocationsAsync(
-        string repId, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<SnapshotLocation>, IReadOnlyList<IReadOnlyList<LowStockLevel>>)> ReadLocationsAsync(
+        string repId, IReadOnlyList<CountableProduct> countable, CancellationToken cancellationToken)
     {
         DateOnly today = calendar.Today;
         IQueryable<Location> assigned = locations.SearchableBy(repId);
@@ -75,11 +98,96 @@ internal sealed class SnapshotStore(
             .ToListAsync(cancellationToken);
         ILookup<int, VisitDueSummary> visitsDue = visits.ToLookup(due => due.LocationId, due => due.Summary);
 
-        return
+        // One that the rep got or lost between the two reads waits for the next snapshot.
+        matches.RemoveAll(match => !details.ContainsKey(match.Id));
+        int[] ids = [.. matches.Select(match => match.Id)];
+        ILookup<int, CallCampaign> outcomes = await calls.ReadWaitingCampaignsAsync(ids, repId, cancellationToken);
+        ILookup<int, CallOneOff> single = await calls.ReadWaitingOneOffsAsync(ids, repId, cancellationToken);
+        IReadOnlyDictionary<int, SuggestedStock> suggested =
+            await suggestions.ReadAtAsync(ids, repId, cancellationToken);
+        ILookup<int, SnapshotCall> recent = await ReadRecentCallsAsync(ids, repId, cancellationToken);
+        (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
+            await ReadLowStockLevelsAsync(ids, [.. countable.Select(product => product.Id)], cancellationToken);
+        return (
         [
-            // One that the rep got or lost between the two reads waits for the next snapshot.
-            .. matches.Where(match => details.ContainsKey(match.Id)).Select(match => new SnapshotLocation(
-                match, details[match.Id].Town, details[match.Id].MainContact, [.. visitsDue[match.Id]]))
-        ];
+            .. matches.Select(match => new SnapshotLocation(
+                match,
+                details[match.Id].Town,
+                details[match.Id].MainContact,
+                [.. visitsDue[match.Id]],
+                [.. outcomes[match.Id]],
+                [.. single[match.Id]],
+                suggested[match.Id].LastCheckedAt,
+                suggested[match.Id].Items,
+                levelsOf.TryGetValue(match.Id, out int index) ? index : null,
+                [.. recent[match.Id]]))
+        ], levels);
+    }
+
+    private async Task<ILookup<int, SnapshotCall>> ReadRecentCallsAsync(
+        int[] locationIds, string repId, CancellationToken cancellationToken)
+    {
+        List<int> recent = await db.Locations.Where(l => locationIds.Contains(l.Id))
+            .SelectMany(l => db.Calls.Where(call => call.LocationId == l.Id)
+                .OrderByDescending(call => call.CapturedAtUtc)
+                .ThenByDescending(call => call.Id)
+                .Take(RecentCalls)
+                .Select(call => call.Id))
+            .ToListAsync(cancellationToken);
+        var rows = await db.Calls.AsNoTracking()
+            .Where(call => recent.Contains(call.Id))
+            .OrderByDescending(call => call.CapturedAtUtc)
+            .ThenByDescending(call => call.Id)
+            .Select(call => new
+            {
+                call.Id,
+                call.LocationId,
+                call.Channel,
+                call.CapturedAtUtc,
+                call.RepId,
+                RepName = call.Rep.Name,
+                IsFollowUp = call.FollowUpOfId != null,
+                call.PitchNotes,
+                Stock = call.StockLines.OrderBy(line => line.Product.Name).ThenBy(line => line.Product.Sku)
+                    .Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit)).ToList(),
+                Notes = call.CompetitorNotes.OrderBy(note => note.Number).Select(note => note.Text).ToList()
+            })
+            .AsSplitQuery()
+            .ToListAsync(cancellationToken);
+        return rows.ToLookup(call => call.LocationId, call => new SnapshotCall(
+            call.Id,
+            call.Channel,
+            BusinessCalendar.ToLocal(call.CapturedAtUtc),
+            call.RepId == repId ? null : call.RepName,
+            call.IsFollowUp,
+            call.PitchNotes,
+            call.Stock,
+            call.Notes));
+    }
+
+    /// <summary>Hundreds of locations share a few combinations of profiles, so each combination is settled once.</summary>
+    private async Task<(IReadOnlyDictionary<int, int>, IReadOnlyList<IReadOnlyList<LowStockLevel>>)> ReadLowStockLevelsAsync(
+        int[] locationIds, Guid[] productIds, CancellationToken cancellationToken)
+    {
+        var profiles = await db.LocationProfileLinks.AsNoTracking()
+            .Where(link => locationIds.Contains(link.LocationId))
+            .OrderBy(link => link.ProfileId)
+            .Select(link => new { link.LocationId, link.ProfileId })
+            .ToListAsync(cancellationToken);
+        Dictionary<int, int> levelsOf = [];
+        List<IReadOnlyList<LowStockLevel>> levels = [];
+        foreach (var alike in profiles.GroupBy(link => link.LocationId)
+                     .GroupBy(links => string.Join(',', links.Select(link => link.ProfileId)), links => links.Key))
+        {
+            foreach (int id in alike)
+                levelsOf[id] = levels.Count;
+            levels.Add(
+            [
+                .. (await setups.ReadThresholdsAsync(alike.First(), productIds, cancellationToken))
+                    .Select(applied => new LowStockLevel(applied.ProductId, applied.Threshold.Value, applied.Unit))
+            ]);
+        }
+
+        return (levelsOf, levels);
     }
 }
