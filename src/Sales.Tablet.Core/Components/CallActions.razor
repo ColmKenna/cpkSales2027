@@ -1,0 +1,67 @@
+@* What became of a finished Call, and what the rep can still do with it. *@
+@inherits DayView
+@inject ITabletDevice Device
+@inject NavigationManager Navigation
+@inject TabletSettings Settings
+
+@if (Call.State == CallState.Sent)
+{
+    <div class="alert alert-success"><strong>Sent</strong></div>
+    @foreach (string change in Call.Changes.Select(SentCall.Describe).OfType<string>())
+    {
+        <div class="notice">@change</div>
+    }
+    <div class="actions">
+        <button type="button" class="btn btn-secondary" disabled="@(!Device.HasConnection)"
+                aria-describedby="@(Device.HasConnection ? null : "needs-connection")" @onclick="OpenAsync">Open on website</button>
+        @if (Day.Snapshot!.FindLocation(Call.LocationId) is { Match.IsClosed: false } location)
+        {
+            <button type="button" class="btn btn-secondary" @onclick="() => FollowUp(location)">Record follow-up call</button>
+        }
+        @if (!Device.HasConnection)
+        {
+            <span id="needs-connection">Needs a connection</span>
+        }
+    </div>
+}
+else
+{
+    @if (Call.State == CallState.Refused)
+    {
+        <div class="alert alert-error"><strong>Needs attention.</strong> The server did not accept this Call. It is still saved on this tablet. Check it, then save it to send it again.</div>
+    }
+    else
+    {
+        <div class="notice"><strong>Ready to send.</strong> It is saved on this tablet, and goes at your next Sync.</div>
+    }
+    @if (Call.CanEdit)
+    {
+        <p class="actions"><button type="button" class="btn btn-secondary" @onclick="() => Day.Calls.EditAsync(Call)">Edit Call</button></p>
+    }
+    else
+    {
+        <p>Sending was interrupted, so this Call may have arrived. Sync before you change it.</p>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public CapturedCall Call { get; set; } = null!;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Device.ConnectionChanged += Refresh;
+    }
+
+    public override void Dispose()
+    {
+        Device.ConnectionChanged -= Refresh;
+        base.Dispose();
+    }
+
+    private Task OpenAsync() =>
+        Device.OpenAsync(new Uri(Settings.Website, $"rep/locations/{Call.LocationId}/calls/{Call.ServerId}"));
+
+    private void FollowUp(SnapshotLocation location) =>
+        Navigation.NavigateTo($"calls/{Day.Calls.StartFollowUp(Day.Snapshot!, location, Call).Id}");
+}

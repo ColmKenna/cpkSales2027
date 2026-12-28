@@ -1,3 +1,4 @@
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
@@ -6,7 +7,7 @@ namespace Sales.Api.Features.Tablet;
 
 /// <summary>
 ///     Says that a rep downloaded their day to a tablet, and when. What they record offline names the snapshot that they
-///     had, so that it can be checked against how things were then. The content itself is not kept.
+///     had, so that it can be checked against how things were then. Of the content, only the locations are kept.
 /// </summary>
 internal sealed class RepSnapshot
 {
@@ -16,12 +17,18 @@ internal sealed class RepSnapshot
 
     /// <summary>A moment before anything in it was read, so nothing in it is older.</summary>
     public required DateTimeOffset TakenAtUtc { get; init; }
+
+    /// <summary>The locations in it: those where the rep could work then.</summary>
+    public required int[] LocationIds { get; init; }
 }
 
 /// <summary>What a tablet needs to show a rep's day without a connection.</summary>
 /// <param name="TakenAt">In the reps' local time.</param>
 /// <param name="Upcoming">See <see cref="RepHomeStore.ReadUpcomingAsync" />.</param>
 /// <param name="Locations">Every location where the rep can work, in the order in which they are listed.</param>
+/// <param name="Products">Every product that the rep may see, by name.</param>
+/// <param name="Categories">See <see cref="RepProductStore.ReadCategoriesAsync" />.</param>
+/// <param name="LowStockLevels">The levels of locations with the same profiles, once for all of those.</param>
 internal sealed record SnapshotContent(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -31,8 +38,40 @@ internal sealed record SnapshotContent(
     IReadOnlyList<UpcomingVisit> Upcoming,
     IReadOnlyList<CoveredVisit> Covering,
     IReadOnlyList<LeftVisit> Left,
-    IReadOnlyList<SnapshotLocation> Locations);
+    IReadOnlyList<SnapshotLocation> Locations,
+    IReadOnlyList<CountableProduct> Products,
+    IReadOnlyList<CategoryMatch> Categories,
+    IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels);
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>
+/// <param name="Campaigns">See <see cref="CallStore.ReadCampaignsAsync" />.</param>
+/// <param name="OneOffs">See <see cref="CallStore.ReadOneOffsAsync" />.</param>
+/// <param name="LastCheckedAt">See <see cref="SuggestedStock" />.</param>
+/// <param name="Suggested">What a stock check starts from, by product name.</param>
+/// <param name="LowStock">Which of the snapshot's low-stock levels it has, or null for none.</param>
+/// <param name="RecentCalls">The latest calls there, whoever recorded them, latest first.</param>
 internal sealed record SnapshotLocation(
-    RepLocationMatch Match, TownSummary Town, RepMainContact? MainContact, IReadOnlyList<VisitDueSummary> VisitsDue);
+    RepLocationMatch Match,
+    TownSummary Town,
+    RepMainContact? MainContact,
+    IReadOnlyList<VisitDueSummary> VisitsDue,
+    IReadOnlyList<CallCampaign> Campaigns,
+    IReadOnlyList<CallOneOff> OneOffs,
+    DateTimeOffset? LastCheckedAt,
+    IReadOnlyList<SuggestedProduct> Suggested,
+    int? LowStock,
+    IReadOnlyList<SnapshotCall> RecentCalls);
+
+/// <param name="At">In the reps' local time.</param>
+/// <param name="RepName">Who recorded it, or null when the reader did.</param>
+/// <param name="Stock">A product that the reader may not see is not among the snapshot's.</param>
+/// <param name="CompetitorNotes">Their text.</param>
+internal sealed record SnapshotCall(
+    int Id,
+    CallChannel Channel,
+    DateTimeOffset At,
+    string? RepName,
+    bool IsFollowUp,
+    string? PitchNotes,
+    IReadOnlyList<StockEntry> Stock,
+    IReadOnlyList<string> CompetitorNotes);

@@ -119,7 +119,7 @@ public sealed class TabletDayTests : IDisposable
 
         _tablet.IsOnline = false;
         await screen.Find("header button").ClickAsync();
-        Assert.Contains("No connection — your day is still saved on this tablet.", screen.Markup);
+        Assert.Contains("No connection — your work is saved on this tablet.", screen.Markup);
         Assert.Contains("Murphy's Pharmacy", screen.Find("#today").TextContent);
 
         _tablet.IsOnline = true;
@@ -198,7 +198,7 @@ public sealed class TabletDayTests : IDisposable
     public async Task Should_AskToDownloadAgain_When_TheSavedDayIsDamaged()
     {
         await SignInOnceAsync();
-        _tablet.DamageSnapshots();
+        _tablet.Damage("snapshots");
 
         await using BunitContext app = _tablet.Start();
         IRenderedComponent<App> screen = app.Render<App>();

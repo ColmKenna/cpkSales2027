@@ -1,8 +1,10 @@
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Tablet;
 
 namespace Sales.Api.Features.Visits;
 
@@ -58,6 +60,33 @@ internal sealed record CallSubmission(
 
     /// <summary>The ranges to ask Head Office for, each once. Only a call at a Master Location can have any.</summary>
     public IReadOnlyList<RangeChange> RangeChanges { get; init; } = [];
+
+    /// <summary>
+    ///     Set when the rep recorded the call on a tablet and sends it now. It is then judged by how things were when they
+    ///     recorded it.
+    /// </summary>
+    public OfflineCapture? Captured { get; init; }
+}
+
+/// <summary>When a rep recorded something on a tablet, by its own clock, and what the tablet knew.</summary>
+/// <param name="SnapshotId">The snapshot that it had when they began.</param>
+internal sealed record OfflineCapture(Guid SnapshotId, DateTimeOffset At);
+
+/// <summary>What was not so any more when a call from a tablet arrived.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<CaptureChange>))]
+internal enum CaptureChange
+{
+    /// <summary>The rep can't work at the location now.</summary>
+    LocationReassigned = 1,
+
+    /// <summary>The location is closed for good.</summary>
+    LocationClosed,
+
+    /// <summary>
+    ///     The call did not complete the one-off or a campaign's visit that it would have completed, because that was
+    ///     made, missed or cancelled already.
+    /// </summary>
+    VisitSettled
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
@@ -126,7 +155,10 @@ internal enum SaveCallStatus
     ///     A range can't be assigned or removed as proposed. It was agreed, removed, archived or proposed since, or the
     ///     location is not a Master Location.
     /// </summary>
-    RangesChanged
+    RangesChanged,
+
+    /// <summary>The snapshot that the call names is not the rep's, or the location was not in it.</summary>
+    NotInSnapshot
 }
 
 internal readonly record struct SaveCallResult(SaveCallStatus Status, int? CallId = null);
@@ -143,7 +175,8 @@ internal sealed class CallStore(
     ///     step can change while the rep records the call. The call is saved with what they entered, and a draft that
     ///     no longer fits cannot be submitted. A visit completes every recurring visit that the location is waiting for,
     ///     and those of campaigns with an outcome that does so. One that was for a single one-off completes that instead of
-    ///     the recurring visits.
+    ///     the recurring visits. A call from a tablet is saved whatever happened to the location, the products or the visits
+    ///     since the snapshot that it names, and counts for the moment when the rep recorded it.
     /// </summary>
     public async Task<SaveCallResult> SaveAsync(
         int locationId, string repId, CallSubmission submission, CancellationToken cancellationToken = default)
@@ -156,9 +189,22 @@ internal sealed class CallStore(
             : null;
         if (await FindSavedAsync(locationId, repId, submission, originalId, cancellationToken) is { } saved)
             return saved;
-        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        if (submission.Captured is { } captured)
+        {
+            RepSnapshot? snapshot = await db.RepSnapshots.AsNoTracking()
+                .SingleOrDefaultAsync(s => s.Id == captured.SnapshotId && s.RepId == repId, cancellationToken);
+            if (snapshot?.LocationIds.Contains(locationId) != true)
+                return new SaveCallResult(SaveCallStatus.NotInSnapshot);
+
+            // The tablet's clock can be wrong, but the rep recorded it after the snapshot and before now.
+            now = captured.At < snapshot.TakenAtUtc ? snapshot.TakenAtUtc
+                : captured.At > now ? now
+                : captured.At.ToUniversalTime();
+        }
+        else if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
             return new SaveCallResult(SaveCallStatus.NotAssigned);
-        if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
+        else if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
             return new SaveCallResult(SaveCallStatus.LocationClosed);
         if (submission.FollowUpOf is not null && originalId is null)
             return new SaveCallResult(SaveCallStatus.OriginalNotFound);
@@ -169,11 +215,7 @@ internal sealed class CallStore(
                 .Union(submission.Order.Select(line => line.ProductId))
                 .Union(submission.CompetitorNotes.SelectMany(note => note.ProductIds))
         ];
-        Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
-            .ToDictionary(product => product.Id);
-        if (visible.Count != productIds.Length ||
-            submission.Order.Any(line => !visible[line.ProductId].IsOrderable) ||
-            !await products.CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken))
+        if (!await CanRecordAsync(repId, submission, productIds, cancellationToken))
             return new SaveCallResult(SaveCallStatus.ProductUnavailable);
 
         // One that the rep may no longer see is left out, because the order no longer shows it either.
@@ -184,15 +226,23 @@ internal sealed class CallStore(
                 .Select(item => item.Id)
                 .ToListAsync(cancellationToken);
 
-        DateTimeOffset now = timeProvider.GetUtcNow();
-
         // Two copies of one submission can arrive together. The index lets one in, and the other finds it.
         return await db.InSerializableTransactionAsync(async cancellation =>
         {
-            DateOnly today = _calendar.Today;
+            DateOnly today = submission.Captured is null ? _calendar.Today : BusinessCalendar.DayOf(now);
+
+            // What a rep recorded on a tablet stays on the call, also when the visit was settled in the meantime.
+            IQueryable<VisitDue> campaignVisits = db.CampaignVisitsOn(locationId, today);
+            IQueryable<VisitDue> oneOffVisits = db.OneOffVisitsOn(locationId, today);
+            if (submission.Captured is not null)
+            {
+                campaignVisits = db.VisitDues.Where(due => due.LocationId == locationId && due.CampaignId != null);
+                oneOffVisits = db.VisitDues.Where(due => due.LocationId == locationId).WhereSingleOneOff();
+            }
+
             var outcomes = submission.OutcomeIds.Count == 0
                 ? []
-                : await db.CampaignVisitsOn(locationId, today)
+                : await campaignVisits
                     .Join(
                         db.CampaignOutcomes.Where(outcome => submission.OutcomeIds.Contains(outcome.Id)),
                         due => due.CampaignId,
@@ -204,7 +254,7 @@ internal sealed class CallStore(
             if (outcomes.Count != submission.OutcomeIds.Count ||
                 outcomes.DistinctBy(outcome => outcome.VisitDueId).Count() != outcomes.Count ||
                 (submission.OneOffVisitId is { } oneOffId &&
-                    !await db.OneOffVisitsOn(locationId, today).AnyAsync(due => due.Id == oneOffId, cancellation)))
+                    !await oneOffVisits.AnyAsync(due => due.Id == oneOffId, cancellation)))
                 return await FindSavedAsync(locationId, repId, submission, originalId, cancellation) ??
                     new SaveCallResult(SaveCallStatus.VisitChanged);
 
@@ -234,7 +284,8 @@ internal sealed class CallStore(
                 int[] completed =
                     [.. outcomes.Where(outcome => outcome.CompletesVisit).Select(outcome => outcome.VisitDueId)];
                 if (completed.Length > 0)
-                    await db.VisitDues.Where(due => completed.Contains(due.Id)).CompleteAsync(call.Id, cancellation);
+                    await db.CampaignVisitsOn(locationId, today).Where(due => completed.Contains(due.Id))
+                        .CompleteAsync(call.Id, cancellation);
             }
 
             return new SaveCallResult(SaveCallStatus.Saved, call.Id);
@@ -282,6 +333,7 @@ internal sealed class CallStore(
                 OneOffVisitId = submission.OneOffVisitId,
                 Channel = submission.Channel,
                 CapturedAtUtc = now,
+                SnapshotId = submission.Captured?.SnapshotId,
                 PitchNotes = submission.PitchNotes,
                 StockLines =
                 [
@@ -318,6 +370,47 @@ internal sealed class CallStore(
                 Orders = orders
             };
         }
+    }
+
+    private async Task<bool> CanRecordAsync(
+        string repId, CallSubmission submission, Guid[] productIds, CancellationToken cancellationToken)
+    {
+        if (submission.Captured is not null)
+        {
+            // The rep could see them when they recorded the call. Nothing is ever deleted, so what is unknown never was there.
+            int[] categoryIds = [.. submission.CompetitorNotes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+            return await db.CatalogItems.CountAsync(item => productIds.Contains(item.Id), cancellationToken) == productIds.Length &&
+                await db.Categories.CountAsync(category => categoryIds.Contains(category.Id), cancellationToken) == categoryIds.Length;
+        }
+
+        Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
+            .ToDictionary(product => product.Id);
+        return visible.Count == productIds.Length &&
+            submission.Order.All(line => visible[line.ProductId].IsOrderable) &&
+            await products.CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken);
+    }
+
+    /// <summary>Says what changed between recording a saved call on a tablet and now, so that the rep can be told.</summary>
+    public async Task<IReadOnlyList<CaptureChange>> ReadChangesAsync(
+        int callId, string repId, CancellationToken cancellationToken = default)
+    {
+        var call = await db.Calls.AsNoTracking()
+            .Where(c => c.Id == callId)
+            .Select(c => new
+            {
+                c.LocationId,
+                IsVisitSettled = c.Channel == CallChannel.InPerson && db.VisitDues.Any(due => due.CallId != callId &&
+                    (due.Id == c.OneOffVisitId || c.Outcomes.Any(o => o.VisitDueId == due.Id && o.Outcome.CompletesVisit)))
+            })
+            .SingleAsync(cancellationToken);
+        List<CaptureChange> changes = [];
+        if (!await coverage.IsAssignedAsync(call.LocationId, repId, cancellationToken))
+            changes.Add(CaptureChange.LocationReassigned);
+        if (await db.IsClosedForGoodAsync(call.LocationId, cancellationToken))
+            changes.Add(CaptureChange.LocationClosed);
+        if (call.IsVisitSettled)
+            changes.Add(CaptureChange.VisitSettled);
+        return changes;
     }
 
     /// <summary>
@@ -374,16 +467,36 @@ internal sealed class CallStore(
         if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
             return null;
 
+        IQueryable<VisitDue> waiting = db.CampaignVisitsOn(locationId, _calendar.Today);
+        return await DescribeCampaigns(
+                db.VisitDues.Where(due => waiting.Any(visit => visit.Id == due.Id) ||
+                    (due.LocationId == locationId && db.CampaignOutcomes.Any(outcome =>
+                        outcome.CampaignId == due.CampaignId && chosenIds.Contains(outcome.Id)))),
+                repId)
+            .Select(row => row.Campaign)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    ///     Lists the campaigns of each of these locations that a call there today can have an outcome for. The caller knows
+    ///     that the locations are the rep's.
+    /// </summary>
+    public async Task<ILookup<int, CallCampaign>> ReadWaitingCampaignsAsync(
+        IReadOnlyCollection<int> locationIds, string repId, CancellationToken cancellationToken) =>
+        (await DescribeCampaigns(
+                db.CampaignVisitsOn(_calendar.Today).Where(due => locationIds.Contains(due.LocationId)), repId)
+            .ToListAsync(cancellationToken))
+        .ToLookup(row => row.LocationId, row => row.Campaign);
+
+    private IQueryable<LocationCampaign> DescribeCampaigns(IQueryable<VisitDue> visits, string repId)
+    {
         DateOnly today = _calendar.Today;
-        IQueryable<VisitDue> waiting = db.CampaignVisitsOn(locationId, today);
+        IQueryable<VisitDue> waiting = db.CampaignVisitsOn(today);
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
-        return await db.VisitDues.AsNoTracking()
-            .Where(due => waiting.Any(visit => visit.Id == due.Id) ||
-                (due.LocationId == locationId && db.CampaignOutcomes.Any(outcome =>
-                    outcome.CampaignId == due.CampaignId && chosenIds.Contains(outcome.Id))))
+        return visits.AsNoTracking()
             .OrderBy(due => due.EndsOn)
             .ThenBy(due => due.Id)
-            .Select(due => new CallCampaign(
+            .Select(due => new LocationCampaign(due.LocationId, new CallCampaign(
                 campaigns.First(campaign => campaign.Id == due.CampaignId),
                 due.EndsOn,
                 due.EndsOn < today,
@@ -392,9 +505,10 @@ internal sealed class CallStore(
                 db.CampaignOutcomes.Where(outcome => outcome.CampaignId == due.CampaignId)
                     .OrderBy(outcome => outcome.Position)
                     .Select(outcome => new CampaignOutcomeSummary(outcome.Id, outcome.Name, outcome.CompletesVisit))
-                    .ToList()))
-            .ToListAsync(cancellationToken);
+                    .ToList())));
     }
+
+    private sealed record LocationCampaign(int LocationId, CallCampaign Campaign);
 
     /// <summary>
     ///     Lists the single one-offs that a call to a location today can be for, first deadline first. Anyone who visits
@@ -408,23 +522,44 @@ internal sealed class CallStore(
         if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
             return null;
 
+        IQueryable<VisitDue> waiting = db.OneOffVisitsOn(locationId, _calendar.Today);
+        return await DescribeOneOffs(
+                db.VisitDues.Where(due => due.LocationId == locationId &&
+                    (waiting.Any(visit => visit.Id == due.Id) || due.Id == chosenId)),
+                repId)
+            .Select(row => row.OneOff)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    ///     Lists the single one-offs of each of these locations that a call there today can be for. The caller knows that
+    ///     the locations are the rep's.
+    /// </summary>
+    public async Task<ILookup<int, CallOneOff>> ReadWaitingOneOffsAsync(
+        IReadOnlyCollection<int> locationIds, string repId, CancellationToken cancellationToken) =>
+        (await DescribeOneOffs(
+                db.OneOffVisitsOn(_calendar.Today).Where(due => locationIds.Contains(due.LocationId)), repId)
+            .ToListAsync(cancellationToken))
+        .ToLookup(row => row.LocationId, row => row.OneOff);
+
+    private IQueryable<LocationOneOff> DescribeOneOffs(IQueryable<VisitDue> visits, string repId)
+    {
         DateOnly today = _calendar.Today;
-        IQueryable<VisitDue> waiting = db.OneOffVisitsOn(locationId, today);
+        IQueryable<VisitDue> waiting = db.OneOffVisitsOn(today);
         IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
-        return await db.VisitDues.AsNoTracking()
-            .Where(due => due.LocationId == locationId &&
-                (waiting.Any(visit => visit.Id == due.Id) || due.Id == chosenId))
+        return visits.AsNoTracking()
             .WhereSingleOneOff()
             .OrderBy(due => due.EndsOn)
             .ThenBy(due => due.Id)
-            .Select(due => new CallOneOff(
+            .Select(due => new LocationOneOff(due.LocationId, new CallOneOff(
                 oneOffs.First(oneOff => oneOff.Id == due.Id),
                 due.EndsOn,
                 due.EndsOn < today,
                 due.RoutedToId != repId ? due.RoutedTo!.Name : null,
-                waiting.Any(visit => visit.Id == due.Id)))
-            .ToListAsync(cancellationToken);
+                waiting.Any(visit => visit.Id == due.Id))));
     }
+
+    private sealed record LocationOneOff(int LocationId, CallOneOff OneOff);
 
     private async Task<SaveCallResult?> FindSavedAsync(
         int locationId,
@@ -444,6 +579,10 @@ internal sealed class CallStore(
                 c => c.RepId == repId && c.SubmissionId == submission.SubmissionId, cancellationToken);
         if (call is null)
             return null;
+
+        // A tablet sends a call again only when the reply was lost, and by then the rep may have corrected it on the website.
+        if (call.Revision > 0 && call.SnapshotId is { } snapshotId && snapshotId == submission.Captured?.SnapshotId)
+            return new SaveCallResult(SaveCallStatus.Saved, call.Id);
 
         bool isSame = call.LocationId == locationId &&
             call.FollowUpOfId == originalId &&

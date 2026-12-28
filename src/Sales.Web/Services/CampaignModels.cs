@@ -71,32 +71,6 @@ public sealed record CampaignFormDto(RepDto[] Reps, ScopeChoicesDto Scope, Campa
 public sealed record CampaignFilterDto(
     string? Search, bool MyArea, int? RegionId, int? CountyId, int? ProfileId, int? TypeId, int? BrandId);
 
-/// <param name="Id">Null for one that is not saved yet.</param>
-public sealed record CampaignOutcomeDto(string Name, bool CompletesVisit, int? Id = null)
-{
-    public string EffectText => CompletesVisit ? "Completes the visit" : "The visit stays due";
-}
-
-/// <summary>A campaign that a call to a location can have an outcome for.</summary>
-/// <param name="EndsOn">When its visit there is due.</param>
-/// <param name="RoutedTo">Who makes the visit instead of the location's rep. Null when that is the location's rep or the reader.</param>
-/// <param name="IsWaiting">Whether the visit is still to be made. Otherwise a call can't have an outcome for it any more.</param>
-public sealed record CallCampaignDto(
-    CampaignDto Campaign,
-    DateOnly EndsOn,
-    bool IsOverdue,
-    string? RoutedTo,
-    bool IsWaiting,
-    CampaignOutcomeDto[] Outcomes)
-{
-    /// <summary>Such as "Due by Fri 16 Oct 2026. Aoife makes this visit."</summary>
-    public string DueText => DescribeDue(EndsOn, IsOverdue, RoutedTo);
-
-    internal static string DescribeDue(DateOnly endsOn, bool isOverdue, string? routedTo) =>
-        $"{(isOverdue ? "Overdue since" : "Due by")} {VisitDueDto.Format(endsOn)}." +
-        (routedTo is null ? null : $" {routedTo} makes this visit.");
-}
-
 /// <summary>The outcomes of one campaign to choose from on a call.</summary>
 /// <param name="Note">What to know about the campaign's visit.</param>
 /// <param name="ChosenId">Null for no outcome.</param>

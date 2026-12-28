@@ -7,6 +7,10 @@
 <p class="eyebrow">Field salesperson</p>
 <h1 tabindex="-1">Home</h1>
 <p class="actions"><a class="btn btn-primary" href="locations">Find a Location</a></p>
+@if (Day.Calls.Unsent.Count() is > 0 and var unsent)
+{
+    <p id="unsent"><a href="sync">@(unsent == 1 ? "1 Call is" : $"{unsent} Calls are") not sent yet</a></p>
+}
 <section class="card" id="today">
     <h2>@(Day.IsEarlierDay ? "Scheduled for that day" : "Today")</h2>
     <p>@day.Today.Date.ToString("dddd d MMMM yyyy", CultureInfo.InvariantCulture)</p>

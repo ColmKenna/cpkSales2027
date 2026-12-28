@@ -1,16 +1,5 @@
 namespace Sales.Web.Services;
 
-/// <summary>A single one-off visit that a call to a location can be for.</summary>
-/// <param name="EndsOn">When the visit is due.</param>
-/// <param name="RoutedTo">Who makes the visit instead of the location's rep. Null when that is the location's rep or the reader.</param>
-/// <param name="IsWaiting">Whether the visit is still to be made. Otherwise a call can't be for it any more.</param>
-public sealed record CallOneOffDto(
-    OneOffDto OneOff, DateOnly EndsOn, bool IsOverdue, string? RoutedTo, bool IsWaiting)
-{
-    /// <summary>Such as "Due by Fri 16 Oct 2026. Aoife makes this visit."</summary>
-    public string DueText => CallCampaignDto.DescribeDue(EndsOn, IsOverdue, RoutedTo);
-}
-
 /// <summary>What a manager sees while they ask for a one-off visit at a location.</summary>
 /// <param name="OwnerId">The Primary Rep, or null while there is none.</param>
 /// <param name="Closure">When the location is closed for a while, now or later, or null.</param>

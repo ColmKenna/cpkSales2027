@@ -1,0 +1,23 @@
+@* Calls that the rep recorded on this tablet. It shows nothing when there are none. *@
+@if (Calls.Length > 0)
+{
+    <section class="card">
+        <h2>@Title</h2>
+        <ul class="found" role="list">
+            @foreach (CapturedCall call in Calls)
+            {
+                <li @key="call.Id">
+                    <a href="@($"calls/{call.Id}")">
+                        <strong>@call.Title</strong>
+                        @call.Location · @(call.SavedAt is { } savedAt ? CallBook.Format(savedAt) : $"Started {CallBook.Format(call.StartedAt)}") · @call.StateText
+                    </a>
+                </li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public CapturedCall[] Calls { get; set; } = [];
+}

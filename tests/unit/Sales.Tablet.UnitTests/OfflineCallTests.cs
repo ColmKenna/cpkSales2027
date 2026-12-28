@@ -1,0 +1,476 @@
+using System.Net;
+using System.Text.Json;
+using AngleSharp.Dom;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Sales.Tablet.Core.Calls;
+using App = Sales.Tablet.Core.App;
+
+namespace Sales.Tablet.UnitTests;
+
+public sealed class OfflineCallTests : IAsyncLifetime
+{
+    private readonly TestTablet _tablet = new();
+    private BunitContext _app = null!;
+    private IRenderedComponent<App> _screen = null!;
+
+    private CallBook Calls => _app.Services.GetRequiredService<CallBook>();
+
+    public async ValueTask InitializeAsync()
+    {
+        Start();
+        await ClickAsync("Sign in");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.DisposeAsync();
+        _tablet.Dispose();
+    }
+
+    [Fact]
+    public async Task Should_SendAStockCheckOnce_When_TheRepSyncsAfterRecordingItWithoutAConnection()
+    {
+        _tablet.IsOnline = false;
+        await GoAsync("locations/1");
+        Assert.Contains("In-person Call on 14 Dec 2026, 08:00 by Aoife Byrne", _screen.Find("#recent-calls").TextContent);
+        Assert.Contains("Rival cream at the till.", _screen.Find("#recent-calls").TextContent);
+        await ClickAsync("Record a Call");
+        Guid snapshot = _app.Services.GetRequiredService<Core.Day.TabletDay>().Snapshot!.Id;
+
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        Assert.Contains("The last Stock Check here was on 14 Dec 2026.", _screen.Markup);
+        Assert.Contains("Last Stock Check: 4", _screen.Find("#stock").TextContent);
+        await CountAsync(Days.Cream, "3");
+        Assert.Contains("Below low-stock level (5)", _screen.Find("#stock").TextContent);
+        await _screen.Find("#product-search").InputAsync("gau");
+        await ClickAsync("Add count", "Add count: Gauze Roll");
+        await CountAsync(Days.Gauze, "2.5");
+        await ClickAsync("Add a competitor note");
+        await _screen.Find("#note-text-0").InputAsync("Rival plasters at €2.");
+        await ClickAsync("Category");
+        await _screen.Find("#note-category-0").ChangeAsync("2");
+        await _screen.Find("#pitch-notes").InputAsync("Wants more cream.");
+
+        await ClickAsync("Save Call");
+        Assert.Equal("Check your Call", _screen.Find("h1").TextContent);
+        Assert.Contains("2 checked, 1 not checked", _screen.Find(".summary").TextContent);
+        Assert.Empty(Calls.Ready);
+        await ClickAsync("Save Call");
+        Assert.Contains("Ready to send", _screen.Markup);
+        Assert.Contains("Unsent work (1)", _screen.Find("nav").TextContent);
+        await SyncAsync();
+        Assert.Contains("No connection — your work is saved on this tablet.", _screen.Markup);
+
+        _tablet.IsOnline = true;
+        _tablet.Clock.Advance(TimeSpan.FromHours(1));
+        await SyncAsync();
+
+        Assert.Contains("Synced at 09:00. 1 Call sent.", _screen.Markup);
+        (string path, JsonElement call) = Assert.Single(_tablet.CallsSent);
+        Assert.Equal("/api/v1/staff/rep/locations/1/calls", path);
+        Assert.Equal("InPerson", call.GetProperty("channel").GetString());
+        Assert.Equal("Wants more cream.", call.GetProperty("pitchNotes").GetString());
+        Assert.Equal(snapshot, call.GetProperty("captured").GetProperty("snapshotId").GetGuid());
+        Assert.Equal(
+            new DateTimeOffset(2026, 12, 28, 8, 0, 0, TimeSpan.Zero),
+            call.GetProperty("captured").GetProperty("at").GetDateTimeOffset());
+        Assert.Equal(
+            [(Days.Cream.Id, 3m), (Days.Plasters.Id, null), (Days.Gauze.Id, 2.5m)],
+            call.GetProperty("stock").EnumerateArray().Select(line => (
+                line.GetProperty("productId").GetGuid(),
+                line.GetProperty("count") is { ValueKind: JsonValueKind.Number } count ? count.GetDecimal() : (decimal?)null)));
+        JsonElement note = Assert.Single(call.GetProperty("competitorNotes").EnumerateArray());
+        Assert.Equal("Category", note.GetProperty("link").GetString());
+        Assert.Equal(2, note.GetProperty("categoryId").GetInt32());
+
+        await SyncAsync();
+        Assert.Single(_tablet.CallsSent);
+    }
+
+    [Fact]
+    public async Task Should_KeepWhatWasTyped_When_TheAppClosesBeforeTheCallIsFinished()
+    {
+        await RecordAsync(1);
+        Assert.Empty(Calls.All);
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        await CountAsync(Days.Cream, "7");
+        await _screen.Find("#pitch-notes").InputAsync("Half a sent");
+
+        await RestartAsync();
+        await SyncAsync();
+        Assert.Empty(_tablet.CallsSent);
+        await GoAsync("locations/1");
+        await FollowAsync("Continue Call");
+
+        Assert.Equal("Half a sent", _screen.Find("#pitch-notes").GetAttribute("value"));
+        Assert.Equal("7", _screen.Find($"#count-{Days.Cream.Id}").GetAttribute("value"));
+        Assert.True(_screen.Find("#channel-in-person").HasAttribute("checked"));
+    }
+
+    [Fact]
+    public async Task Should_KeepNothing_When_TheRepStartsACallAndLeaves()
+    {
+        await RecordAsync(1);
+        await GoAsync("sync");
+
+        Assert.Contains("Everything that you saved has been sent.", _screen.Markup);
+    }
+
+    [Fact]
+    public async Task Should_LeaveOutWhatNobodyMentioned_When_ItIsAPhoneCall()
+    {
+        await RecordAsync(1);
+        await _screen.Find("#channel-phone").ChangeAsync("Phone");
+        await ClickAsync("Save Call");
+        Assert.Contains("Enter pitch notes, or add a competitor note or a product.", _screen.Find("[role=alert]").TextContent);
+
+        await _screen.Find("#product-category").ChangeAsync("1"); // Has first aid beneath it.
+        Assert.Contains("2 products", _screen.Find("#stock").TextContent);
+        await ClickAsync("Out", "Out: Plasters");
+        await _screen.Find("#product-search").InputAsync("GAU-1");
+        await ClickAsync("Add count", "Add count: Gauze Roll");
+        await ClickAsync("Save Call");
+        Assert.Contains("Enter a count or tick Low.", _screen.Find("#stock").TextContent);
+        await CountAsync(Days.Gauze, "-1");
+        await ClickAsync("Save Call");
+        Assert.Contains("Enter 0 or more", _screen.Find("#stock").TextContent);
+        await CountAsync(Days.Gauze, "1");
+        await ClickAsync("Save Call");
+        Assert.Equal("Phone Call", _screen.Find("h1").TextContent);
+        await SyncAsync();
+
+        Assert.Equal(
+            [(Days.Plasters.Id, 0m, true), (Days.Gauze.Id, 1m, false)],
+            _tablet.CallsSent[0].Call.GetProperty("stock").EnumerateArray().Select(line => (
+                line.GetProperty("productId").GetGuid(), line.GetProperty("count").GetDecimal(),
+                line.GetProperty("isLow").GetBoolean())));
+    }
+
+    [Fact]
+    public async Task Should_AskWhatTheVisitWasFor_When_ThereIsAOneOffAndACampaign()
+    {
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(1, row => row with
+        {
+            OneOffs = [new CallOneOffDto(new OneOffDto(9, "Fit the display", null), new DateOnly(2026, 12, 30), false, null, true)],
+            Campaigns =
+            [
+                new CallCampaignDto(
+                    new CampaignDto(4, "Spring range", null, null), new DateOnly(2026, 12, 31), false, null, true,
+                    [new CampaignOutcomeDto("Accepted", true, 41), new CampaignOutcomeDto("Call back", false, 42)])
+            ]
+        });
+        await SyncAsync();
+        await RecordAsync(1);
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        await _screen.Find("[name='outcome-4'][value='42']").ChangeAsync("42");
+        await ClickAsync("Save Call");
+        Assert.Contains("Choose what this Call is for.", _screen.Find("#visit-for").TextContent);
+
+        await _screen.Find("[name='VisitFor'][value='9']").ChangeAsync("9");
+        await ClickAsync("Save Call");
+        Assert.Contains("Completes the one-off visit.", _screen.Find(".summary").TextContent);
+        await ClickAsync("Save Call");
+        await SyncAsync();
+
+        JsonElement call = _tablet.CallsSent[0].Call;
+        Assert.Equal(9, call.GetProperty("oneOffVisitId").GetInt32());
+        Assert.Equal([42], call.GetProperty("outcomeIds").EnumerateArray().Select(id => id.GetInt32()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // The server saved it, and only its answer was lost.
+    public async Task Should_KeepTheRestWithoutSendingTwice_When_TheConnectionIsLostWhileSending(bool hasArrived)
+    {
+        await SavePhoneCallsAsync(3);
+        _tablet.CallStatus = sent => sent == 2 && !hasArrived ? throw new HttpRequestException("Lost.") : null;
+        _tablet.AfterCall = () =>
+        {
+            if (hasArrived && _tablet.CallsSaved.Count == 2)
+                throw new HttpRequestException("Lost.");
+        };
+        await SyncAsync();
+
+        Assert.Contains("1 Call sent. No connection — your work is saved on this tablet.", _screen.Markup);
+        Assert.Equal(2, _tablet.CallsSent.Count);
+        Assert.Equal(["Call 1"], Calls.All.Where(call => !call.IsUnsent).Select(call => call.PitchNotes));
+        CapturedCall interrupted = Assert.Single(Calls.All, call => call.MayHaveArrived);
+        await GoAsync($"calls/{interrupted.Id}");
+        Assert.Contains("Sync before you change it", _screen.Markup);
+        Assert.DoesNotContain("Edit Call", _screen.Markup);
+
+        // The tablet still knows after a restart.
+        await RestartAsync();
+        Assert.True(Calls.Find(interrupted.Id)!.MayHaveArrived);
+        (_tablet.CallStatus, _tablet.AfterCall) = (_ => null, () => { });
+        await SyncAsync();
+
+        Assert.Contains("2 Calls sent.", _screen.Markup);
+        Assert.Equal(3, _tablet.CallsSaved.Count);
+        Assert.Equal(4, _tablet.CallsSent.Count);
+        Assert.Empty(Calls.Unsent);
+    }
+
+    [Fact]
+    public async Task Should_ShowHowFarItIs_When_SendingSeveralCalls()
+    {
+        await SavePhoneCallsAsync(3);
+        List<string?> progress = [];
+        var day = _app.Services.GetRequiredService<Core.Day.TabletDay>();
+        day.Changed += () =>
+        {
+            if (progress.Count == 0 || progress[^1] != day.Progress)
+                progress.Add(day.Progress);
+        };
+
+        await SyncAsync();
+
+        Assert.Equal(
+            ["Syncing…", "Sending 1 of 3…", "Sending 2 of 3…", "Sending 3 of 3…", "Syncing…", null], progress);
+        Assert.Equal(
+            ["Call 1", "Call 2", "Call 3"], _tablet.CallsSent.Select(sent => sent.Call.GetProperty("pitchNotes").GetString()));
+    }
+
+    [Fact]
+    public async Task Should_SendAfterSigningIn_When_TheSessionHasEnded()
+    {
+        await SavePhoneCallsAsync(2);
+        _tablet.Clock.Advance(TimeSpan.FromHours(2));
+        _tablet.CanRenew = false;
+        await SyncAsync();
+        Assert.Contains("Sign in again to send 2 Calls.", _screen.Markup);
+        Assert.Empty(_tablet.CallsSent);
+
+        await ClickAsync("Sign in again");
+
+        Assert.Contains("2 Calls sent.", _screen.Markup);
+        Assert.Equal(2, _tablet.CallsSaved.Count);
+    }
+
+    [Fact]
+    public async Task Should_KeepUnsentCalls_When_TheApiNoLongerAcceptsTheSession()
+    {
+        await SavePhoneCallsAsync(2);
+        _tablet.CallStatus = sent => sent == 2 ? HttpStatusCode.Unauthorized : null;
+
+        await SyncAsync();
+
+        Assert.Contains("1 Call sent. Sign in again to send 1 Call.", _screen.Markup);
+        Assert.True(Assert.Single(Calls.Unsent).CanEdit);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, CallState.Refused, "1 Call not accepted.")]
+    [InlineData(HttpStatusCode.InternalServerError, CallState.Ready, "1 Call could not be sent.")]
+    public async Task Should_SendTheOthersAndKeepIt_When_TheServerDoesNotTakeACall(
+        HttpStatusCode status, CallState expected, string message)
+    {
+        await SavePhoneCallsAsync(2);
+        _tablet.CallStatus = sent => sent == 1 ? status : null;
+        await SyncAsync();
+
+        Assert.Contains($"1 Call sent. {message}", _screen.Markup);
+        CapturedCall kept = Assert.Single(Calls.Unsent);
+        Assert.Equal(expected, kept.State);
+        Assert.Equal("Call 1", kept.PitchNotes);
+    }
+
+    [Fact]
+    public async Task Should_SendACorrectedCall_When_TheServerRefusedIt()
+    {
+        await SavePhoneCallsAsync(1);
+        _tablet.CallStatus = _ => HttpStatusCode.BadRequest;
+        await SyncAsync();
+        await GoAsync("sync");
+        Assert.Contains("Needs attention", _screen.Markup);
+        CapturedCall call = Assert.Single(Calls.Unsent);
+        DateTimeOffset? savedAt = call.SavedAt;
+        await GoAsync($"calls/{call.Id}");
+
+        _tablet.Clock.Advance(TimeSpan.FromMinutes(10));
+        await ClickAsync("Edit Call");
+        await _screen.Find("#pitch-notes").InputAsync("Corrected");
+        await ClickAsync("Save Call");
+        _tablet.CallStatus = _ => null;
+        await SyncAsync();
+
+        Assert.Equal("Corrected", _tablet.CallsSent[1].Call.GetProperty("pitchNotes").GetString());
+        Assert.Equal(savedAt, _tablet.CallsSent[1].Call.GetProperty("captured").GetProperty("at").GetDateTimeOffset());
+        Assert.Empty(Calls.Unsent);
+    }
+
+    [Fact]
+    public async Task Should_OfferTheWebsiteAndAFollowUp_When_TheCallWasSent()
+    {
+        await RecordAsync(1);
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        await CountAsync(Days.Cream, "7");
+        await ClickAsync("Save Call");
+        await ClickAsync("Save Call");
+        _tablet.Changes = ["LocationReassigned"];
+        await SyncAsync();
+
+        Assert.DoesNotContain("Edit Call", _screen.Markup);
+        Assert.Contains("no longer yours when the Call was sent", _screen.Markup);
+        await ClickAsync("Open on website");
+        Assert.Equal(["https://website.test/rep/locations/1/calls/700"], _tablet.Opened);
+        await _screen.InvokeAsync(() => _tablet.IsOnline = false);
+        Assert.True(Button("Open on website").HasAttribute("disabled"));
+        Assert.Contains("Needs a connection", _screen.Markup);
+
+        await ClickAsync("Record follow-up call");
+        Assert.Equal("Record a follow-up Call", _screen.Find("h1").TextContent);
+        await _screen.Find("#channel-phone").ChangeAsync("Phone");
+        Assert.NotNull(_screen.Find($"#count-{Days.Plasters.Id}")); // Not checked on the first Call.
+        Assert.Empty(_screen.FindAll($"#count-{Days.Cream.Id}"));
+        await CountAsync(Days.Plasters, "1");
+        await ClickAsync("Save Call");
+        await _screen.InvokeAsync(() => _tablet.IsOnline = true);
+        await SyncAsync();
+        Assert.Equal(700, _tablet.CallsSent[1].Call.GetProperty("followUpOf").GetInt32());
+    }
+
+    [Fact]
+    public async Task Should_KeepTheCallAndSayWhatChanged_When_ANewSnapshotDiffers()
+    {
+        await RecordAsync(1);
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        await CountAsync(Days.Cream, "7");
+        await CountAsync(Days.Plasters, "2");
+
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with
+        {
+            Locations = [],
+            Products = [Days.Plasters with { Availability = "Unavailable" }]
+        };
+        await SyncAsync();
+
+        Assert.Contains("No longer assigned to you.", _screen.Markup);
+        Assert.Contains("No longer available to you.", _screen.Find("#stock").TextContent);
+        Assert.Contains("Unavailable. You can still count it.", _screen.Find("#stock").TextContent);
+        Assert.Equal("7", _screen.Find($"#count-{Days.Cream.Id}").GetAttribute("value"));
+        await ClickAsync("Save Call");
+        await ClickAsync("Save Call");
+        await SyncAsync();
+        Assert.Single(_tablet.CallsSaved);
+    }
+
+    [Fact]
+    public async Task Should_HideTheCallsAndKeepThem_When_AnotherRepSignsIn()
+    {
+        await SavePhoneCallsAsync(1);
+        _tablet.Clock.Advance(TimeSpan.FromHours(25));
+        await RestartAsync(isOpen: false);
+        Assert.Contains("Still on this tablet and not sent: 1 Call.", _screen.Markup);
+
+        _tablet.Rep = "aoife";
+        await ClickAsync("Sign in");
+        await GoAsync("sync");
+        Assert.Contains("Everything that you saved has been sent.", _screen.Markup);
+        Assert.Empty(_tablet.CallsSent);
+
+        _tablet.Clock.Advance(TimeSpan.FromHours(25));
+        _tablet.Rep = "colm";
+        await RestartAsync(isOpen: false);
+        await ClickAsync("Sign in");
+        Assert.Equal("Call 1", Assert.Single(_tablet.CallsSent).Call.GetProperty("pitchNotes").GetString());
+    }
+
+    [Fact]
+    public async Task Should_DeleteACallOnlyWhenConfirmed_When_ItIsInProgress()
+    {
+        await RecordAsync(1);
+        await _screen.Find("#pitch-notes").InputAsync("Wrong shop");
+        await ClickAsync("Delete");
+        await ClickAsync("Keep it");
+        Assert.Single(Calls.All);
+
+        await ClickAsync("Delete");
+        await ClickAsync("Delete the Call");
+
+        Assert.Equal("Murphy's Pharmacy", _screen.Find("h1").TextContent);
+        await RestartAsync();
+        Assert.Empty(Calls.All);
+    }
+
+    [Fact]
+    public async Task Should_ForgetSentCallsAfterAWeekButNoOthers_When_Syncing()
+    {
+        await SavePhoneCallsAsync(2);
+        _tablet.CallStatus = sent => sent == 2 ? HttpStatusCode.BadRequest : null;
+        await SyncAsync();
+        _tablet.Clock.Advance(TimeSpan.FromDays(8));
+        await RestartAsync(isOpen: false);
+        await ClickAsync("Sign in");
+
+        Assert.Equal(CallState.Refused, Assert.Single(Calls.All).State);
+    }
+
+    [Fact]
+    public async Task Should_SayThatACallCannotBeRead_When_ItsFileIsDamaged()
+    {
+        await SavePhoneCallsAsync(1);
+        _tablet.Damage("calls");
+        await RestartAsync();
+        await SyncAsync();
+        await GoAsync("sync");
+
+        Assert.Contains("1 saved Call on this tablet can't be read.", _screen.Markup);
+        Assert.Single(_tablet.Files("calls"));
+    }
+
+    private void Start()
+    {
+        _app = _tablet.Start();
+        _screen = _app.Render<App>();
+    }
+
+    private async Task RestartAsync(bool isOpen = true)
+    {
+        await _app.DisposeAsync();
+        Start();
+        _screen.WaitForElement(isOpen ? "header button" : ".card button");
+    }
+
+    private Task GoAsync(string address) =>
+        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
+
+    private Task SyncAsync() => _screen.Find("header button").ClickAsync();
+
+    private async Task RecordAsync(int location)
+    {
+        await GoAsync($"locations/{location}");
+        await ClickAsync(_screen.Markup.Contains("Record another Call") ? "Record another Call" : "Record a Call");
+    }
+
+    /// <summary>Saves phone Calls a minute apart, with "Call 1" and so on as notes.</summary>
+    private async Task SavePhoneCallsAsync(int count)
+    {
+        for (int i = 1; i <= count; i++)
+        {
+            await RecordAsync(1);
+            await _screen.Find("#channel-phone").ChangeAsync("Phone");
+            await _screen.Find("#pitch-notes").InputAsync($"Call {i}");
+            await ClickAsync("Save Call");
+            _tablet.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+    }
+
+    private Task CountAsync(Core.Day.SnapshotProduct product, string count) =>
+        _screen.Find($"#count-{product.Id}").InputAsync(count);
+
+    private IElement Button(string text, string? label = null) =>
+        _screen.FindAll("button").First(button =>
+            button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label));
+
+    private Task ClickAsync(string text, string? label = null)
+    {
+        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
+        return Button(text, label).ClickAsync();
+    }
+
+    private Task FollowAsync(string text) =>
+        GoAsync(_screen.FindAll("a").Single(link => link.TextContent.Trim() == text).GetAttribute("href")!);
+}

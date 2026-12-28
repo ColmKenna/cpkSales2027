@@ -1,0 +1,36 @@
+@page "/sync"
+@inherits DayView
+
+@{
+    ILookup<CallState, CapturedCall> calls = Day.Calls.All.ToLookup(call => call.State);
+}
+<nav class="path" aria-label="Breadcrumb">
+    <a href="">Home</a>
+    <span aria-current="page">Unsent work</span>
+</nav>
+<h1 tabindex="-1">Unsent work</h1>
+@if (Day.Calls.Unreadable is > 0 and var unreadable)
+{
+    <div class="alert alert-error">
+        @(unreadable == 1 ? "1 saved Call" : $"{unreadable} saved Calls") on this tablet can't be read. Tell Head Office before you clear or remove the app.
+    </div>
+}
+@if (!Day.Calls.Unsent.Any())
+{
+    <p>Everything that you saved has been sent.</p>
+}
+@if (calls[CallState.Refused].Any())
+{
+    <CallList Title="Needs attention" Calls="[.. calls[CallState.Refused]]" />
+}
+@if (calls[CallState.Ready].Any())
+{
+    <CallList Title="Ready to send" Calls="[.. calls[CallState.Ready]]" />
+    <p class="actions"><button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="Day.SyncAsync">Sync now</button></p>
+}
+@if (calls[CallState.InProgress].Any())
+{
+    <CallList Title="In progress" Calls="[.. calls[CallState.InProgress]]" />
+    <p>Calls in progress are not sent. Open one and save it when it is finished.</p>
+}
+<CallList Title="Sent from this tablet in the last week" Calls="[.. calls[CallState.Sent]]" />

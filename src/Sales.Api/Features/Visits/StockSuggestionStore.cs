@@ -42,76 +42,97 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
     ///     see are left out. Returns null unless the location is assigned to the rep now.
     /// </summary>
     public async Task<SuggestedStock?> ReadAsync(
-        int locationId, string repId, CancellationToken cancellationToken = default)
-    {
-        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
-            return null;
+        int locationId, string repId, CancellationToken cancellationToken = default) =>
+        await coverage.IsAssignedAsync(locationId, repId, cancellationToken)
+            ? (await ReadAtAsync([locationId], repId, cancellationToken))[locationId]
+            : null;
 
+    /// <summary>Does the same for each of these locations, which the caller knows to be the rep's.</summary>
+    public async Task<IReadOnlyDictionary<int, SuggestedStock>> ReadAtAsync(
+        IReadOnlyCollection<int> locationIds, string repId, CancellationToken cancellationToken = default)
+    {
         // Stock that was mentioned on the phone is not a stock check. Neither is a follow-up, which only adds to one.
-        var lastCheck = await db.Calls.AsNoTracking()
-            .Where(call => call.LocationId == locationId && call.Channel == CallChannel.InPerson &&
-                call.FollowUpOfId == null && call.StockLines.Any())
-            .OrderByDescending(call => call.CapturedAtUtc)
-            .ThenByDescending(call => call.Id)
-            .Select(call => new { call.Id, call.CapturedAtUtc })
-            .FirstOrDefaultAsync(cancellationToken);
+        IQueryable<Call> withStock = db.Calls.AsNoTracking()
+            .Where(call => locationIds.Contains(call.LocationId) && call.StockLines.Any());
+        IQueryable<Call> stockChecks =
+            withStock.Where(call => call.Channel == CallChannel.InPerson && call.FollowUpOfId == null);
 
         // A follow-up can add to an older call than the last stock check. What it found is still the latest.
-        int? lastCheckId = lastCheck?.Id;
-        DateTimeOffset since = lastCheck?.CapturedAtUtc ?? DateTimeOffset.MinValue;
-        var checks = await db.Calls.AsNoTracking()
-            .Where(call => call.LocationId == locationId && call.StockLines.Any() &&
-                (call.Id == lastCheckId ||
-                 (call.FollowUpOfId != null && call.CapturedAtUtc >= since &&
-                  (call.Channel == CallChannel.InPerson || call.FollowUpOf!.Channel == CallChannel.InPerson))))
+        var checks = await withStock
+            .Where(call => call.FollowUpOfId == null
+                ? call.Channel == CallChannel.InPerson && !stockChecks.Any(later =>
+                    later.LocationId == call.LocationId &&
+                    (later.CapturedAtUtc > call.CapturedAtUtc ||
+                     (later.CapturedAtUtc == call.CapturedAtUtc && later.Id > call.Id)))
+                : (call.Channel == CallChannel.InPerson || call.FollowUpOf!.Channel == CallChannel.InPerson) &&
+                    !stockChecks.Any(later =>
+                        later.LocationId == call.LocationId && later.CapturedAtUtc > call.CapturedAtUtc))
             .OrderBy(call => call.CapturedAtUtc)
             .ThenBy(call => call.Id)
             .Select(call => new
             {
+                call.LocationId,
                 call.CapturedAtUtc,
                 call.Channel,
                 Lines = call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
                     .ToList()
             })
             .ToListAsync(cancellationToken);
-        Dictionary<Guid, StockEntry> lastLines = StockReadings.Combine(checks.SelectMany(check => check.Lines));
-        DateTimeOffset? lastCheckedAt = checks.LastOrDefault(check => check.Channel == CallChannel.InPerson)?.CapturedAtUtc;
+        var checksAt = checks.ToLookup(check => check.LocationId);
 
-        List<Guid> ordered = await db.LocationOrders.AsNoTracking()
-            .Where(order => order.LocationId == locationId && order.State == LocationOrderState.Accepted)
-            .OrderByDescending(order => order.CapturedAtUtc)
-            .ThenByDescending(order => order.Id)
-            .Take(RecentOrders)
-            .SelectMany(order => order.Lines)
-            .Select(line => line.ProductId)
-            .Distinct()
-            .ToListAsync(cancellationToken);
+        ILookup<int, Guid> orderedAt = (await db.Locations.AsNoTracking()
+                .Where(l => locationIds.Contains(l.Id))
+                .SelectMany(l => db.LocationOrders
+                    .Where(order => order.LocationId == l.Id && order.State == LocationOrderState.Accepted)
+                    .OrderByDescending(order => order.CapturedAtUtc)
+                    .ThenByDescending(order => order.Id)
+                    .Take(RecentOrders))
+                .SelectMany(order => order.Lines, (order, line) => new { order.LocationId, line.ProductId })
+                .Distinct()
+                .ToListAsync(cancellationToken))
+            .ToLookup(line => line.LocationId, line => line.ProductId);
 
-        SuggestedProduct[] suggested =
+        Guid[] productIds =
         [
-            .. (await products.ReadAsync(repId, [.. lastLines.Keys.Union(ordered)], cancellationToken))
-                .Select(product => new SuggestedProduct(
-                    product.Id,
-                    product.Sku,
-                    product.Name,
-                    lastLines.ContainsKey(product.Id),
-                    lastLines.GetValueOrDefault(product.Id)?.Count,
-                    lastLines.GetValueOrDefault(product.Id)?.Unit ?? product.Measure.Unit,
-                    lastLines.GetValueOrDefault(product.Id)?.IsLow == true,
-                    ordered.Contains(product.Id)))
+            .. checks.SelectMany(check => check.Lines).Select(line => line.ProductId)
+                .Union(orderedAt.SelectMany(products => products))
         ];
+        Dictionary<Guid, RepProduct> visible = (await products.ReadAsync(repId, productIds, cancellationToken))
+            .ToDictionary(product => product.Id);
+        return locationIds.ToDictionary(id => id, id =>
+        {
+            Dictionary<Guid, StockEntry> lastLines =
+                StockReadings.Combine(checksAt[id].SelectMany(check => check.Lines));
+            HashSet<Guid> ordered = [.. orderedAt[id]];
+            DateTimeOffset? lastCheckedAt =
+                checksAt[id].LastOrDefault(check => check.Channel == CallChannel.InPerson)?.CapturedAtUtc;
 
-        // A call holds a limited number of products. The last stock check comes first, so that nothing falls off
-        // the list only because the location ordered a lot.
-        return new SuggestedStock(
-            lastCheckedAt is { } at ? BusinessCalendar.ToLocal(at) : null,
-            [
-                .. suggested.OrderByDescending(product => product.WasOnLastCheck)
-                    .ThenBy(product => product.Sku, StringComparer.Ordinal)
-                    .Take(CallLimits.MaxProducts)
-                    .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(product => product.Sku, StringComparer.Ordinal)
-            ]);
+            // A call holds a limited number of products. The last stock check comes first, so that nothing falls off
+            // the list only because the location ordered a lot.
+            return new SuggestedStock(
+                lastCheckedAt is { } at ? BusinessCalendar.ToLocal(at) : null,
+                [
+                    .. lastLines.Keys.Union(ordered)
+                        .Select(productId => visible.GetValueOrDefault(productId))
+                        .OfType<RepProduct>()
+                        .Select(product => Suggest(product, lastLines.GetValueOrDefault(product.Id), ordered))
+                        .OrderByDescending(product => product.WasOnLastCheck)
+                        .ThenBy(product => product.Sku, StringComparer.Ordinal)
+                        .Take(CallLimits.MaxProducts)
+                        .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(product => product.Sku, StringComparer.Ordinal)
+                ]);
+        });
+
+        static SuggestedProduct Suggest(RepProduct product, StockEntry? last, HashSet<Guid> ordered) => new(
+            product.Id,
+            product.Sku,
+            product.Name,
+            last is not null,
+            last?.Count,
+            last?.Unit ?? product.Measure.Unit,
+            last?.IsLow == true,
+            ordered.Contains(product.Id));
     }
 
     /// <summary>
