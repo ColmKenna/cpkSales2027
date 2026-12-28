@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Sales.Tablet.Core.Calls;
 
 namespace Sales.Tablet.Core.Day;
 
@@ -9,6 +10,9 @@ namespace Sales.Tablet.Core.Day;
 /// <param name="Covering">The visits that they cover for others, first deadline first.</param>
 /// <param name="Left">The visits that they have to finish at locations that went to others, first deadline first.</param>
 /// <param name="Locations">Every location where they can work, by name.</param>
+/// <param name="Products">Every product that they may see, by name.</param>
+/// <param name="Categories">The categories that have any of those, in the order of the tree.</param>
+/// <param name="LowStockLevels">The low-stock levels that locations have. See <see cref="SnapshotLocation.LowStock" />.</param>
 public sealed record RepSnapshot(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -18,8 +22,13 @@ public sealed record RepSnapshot(
     UpcomingVisitDto[] Upcoming,
     CoveredVisitDto[] Covering,
     LeftVisitDto[] Left,
-    SnapshotLocation[] Locations)
+    SnapshotLocation[] Locations,
+    SnapshotProduct[] Products,
+    RepCategoryDto[] Categories,
+    LowStockLevelDto[][] LowStockLevels)
 {
+    private Dictionary<Guid, SnapshotProduct> ProductsById => field ??= Products.ToDictionary(product => product.Id);
+
     /// <summary>
     ///     Finds the locations whose name, town and customer together contain every word of the search, as the website does.
     /// </summary>
@@ -28,18 +37,98 @@ public sealed record RepSnapshot(
         string[] words = [.. SearchWords.Split(search)];
         return Locations.Where(location => words.All(location.SearchText.Contains));
     }
+
+    public SnapshotLocation? FindLocation(int id) => Array.Find(Locations, location => location.Match.Id == id);
+
+    /// <summary>Returns null when the rep may not see the product any more.</summary>
+    public SnapshotProduct? FindProduct(Guid id) => ProductsById.GetValueOrDefault(id);
+
+    /// <summary>
+    ///     Finds the products whose name and code together contain every word of the search, and that are in the category or
+    ///     beneath it when one is given, as the website does.
+    /// </summary>
+    public IEnumerable<SnapshotProduct> SearchProducts(string? search, int? categoryId)
+    {
+        string[] words = [.. SearchWords.Split(search)];
+        IEnumerable<SnapshotProduct> found = Products.Where(product => words.All(product.SearchText.Contains));
+        if (categoryId is null)
+            return found;
+
+        string[] path = Array.Find(Categories, category => category.Id == categoryId)?.Path ?? [];
+        HashSet<int> beneath =
+        [
+            .. Categories.Where(category => path.Length > 0 && category.Path.AsSpan().StartsWith(path))
+                .Select(category => category.Id)
+        ];
+        return found.Where(product => product.CategoryId is { } id && beneath.Contains(id));
+    }
+
+    /// <summary>The count at or below which a location is low on a product, or null when it has none in that unit.</summary>
+    public LowStockLevelDto? FindLowStockLevel(int locationId, Guid productId, string unit) =>
+        FindLocation(locationId)?.LowStock is { } index
+            ? Array.Find(LowStockLevels[index], level => level.ProductId == productId && level.Unit == unit)
+            : null;
 }
 
 /// <param name="VisitsDue">The visits that it was waiting for, first deadline first.</param>
+/// <param name="Campaigns">The campaigns that a Call there can have an outcome for.</param>
+/// <param name="OneOffs">The single one-off visits that a Call there can be for.</param>
+/// <param name="LastCheckedAt">Null when it has never had a Stock Check.</param>
+/// <param name="Suggested">What a Stock Check starts from, by name.</param>
+/// <param name="LowStock">Which of the snapshot's low-stock levels it has, or null for none.</param>
+/// <param name="RecentCalls">The latest Calls there, whoever recorded them, latest first.</param>
 public sealed record SnapshotLocation(
-    RepLocationMatchDto Match, TownDto Town, RepMainContactDto? MainContact, VisitDueDto[] VisitsDue)
+    RepLocationMatchDto Match,
+    TownDto Town,
+    RepMainContactDto? MainContact,
+    VisitDueDto[] VisitsDue,
+    CallCampaignDto[] Campaigns,
+    CallOneOffDto[] OneOffs,
+    DateTimeOffset? LastCheckedAt,
+    SuggestedProductDto[] Suggested,
+    int? LowStock,
+    SnapshotCall[] RecentCalls)
 {
     /// <summary>The line break keeps a word from matching the end of one name and the start of the next.</summary>
     internal string SearchText => field ??= $"{Match.Name}\n{Match.Town}\n{Match.Customer}".ToUpperInvariant();
 }
 
+/// <param name="Unit">What it is counted in.</param>
+/// <param name="ExpectedBack">Around when it should be back, while it is Temporarily Unavailable and that is known.</param>
+public sealed record SnapshotProduct(
+    Guid Id, string Sku, string Name, string Unit, int? CategoryId, string Availability, DateOnly? ExpectedBack)
+{
+    internal string SearchText => field ??= $"{Name}\n{Sku}".ToUpperInvariant();
+
+    /// <summary>What to say about a product that is not Active, or null.</summary>
+    public string? NoticeText => Availability switch
+    {
+        AvailabilityNames.Unavailable => $"{AvailabilityNames.Text(Availability)}. You can still count it.",
+        AvailabilityNames.TemporarilyUnavailable =>
+            $"{AvailabilityNames.BackInStock(ExpectedBack)}. You can still count it.",
+        _ => AvailabilityNames.Notice(Availability, null, Unit, [])
+    };
+}
+
+/// <summary>A Call that the server had when the rep synced.</summary>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="RepName">Who recorded it, or null when the rep did.</param>
+/// <param name="CompetitorNotes">Their text.</param>
+public sealed record SnapshotCall(
+    int Id,
+    string Channel,
+    DateTimeOffset At,
+    string? RepName,
+    bool IsFollowUp,
+    string? PitchNotes,
+    StockEntryDto[] Stock,
+    string[] CompetitorNotes);
+
 /// <summary>Reads and writes JSON without reflection, which the published app does not have.</summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(RepSnapshot))]
 [JsonSerializable(typeof(TabletSession))]
+[JsonSerializable(typeof(CapturedCall))]
+[JsonSerializable(typeof(CallUpload))]
+[JsonSerializable(typeof(SentCall))]
 internal sealed partial class TabletJson : JsonSerializerContext;

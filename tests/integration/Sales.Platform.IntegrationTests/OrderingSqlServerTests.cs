@@ -23,6 +23,7 @@ using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.SelfService;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
 
@@ -3906,6 +3907,78 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     {
         using OrderingDbContext db = CreateContext();
         Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
+    public async Task Should_DownloadADayAndSaveACallOnce_When_ATabletSendsItSeveralTimesAtOnce()
+    {
+        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateFactory("Development");
+        using HttpClient started = factory.CreateClient();
+        var rep = new StaffMember("rep-a", "Colm", null);
+        int shop;
+        Guid product;
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            var geography = new GeographyStore(db);
+            int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+            int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+            int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+            Assert.Equal(AssignStatus.Assigned, await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System).AssignAsync(
+                new PlaceKey(CoverageLevel.County, county), rep, "manager", []));
+            var customers = new CustomerStore(db);
+            int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+            shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
+            product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("BALM-1", "Balm", 2m)).Item!.Id;
+            var profiles = new LocationProfileStore(db);
+            int large = (await profiles.AddAsync("Large pharmacy"))!.Id;
+            db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = shop, ProfileId = large });
+            db.VisitRequests.Add(new VisitRequest
+            {
+                Visit = new VisitDue
+                {
+                    LocationId = shop, IsOneOff = true, StartsOn = today.AddDays(-2), EndsOn = today.AddDays(2),
+                    State = VisitDueState.Open
+                },
+                Key = Guid.NewGuid(), Reason = "Fit the display", ReasonTypeId = null, SuggestedOn = null, Minutes = null,
+                CreatedById = "manager", CreatedAtUtc = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        SnapshotContent first = await TakeAsync();
+        SnapshotLocation location = Assert.Single(first.Locations);
+        int oneOff = Assert.Single(location.OneOffs).OneOff.Id;
+        Assert.Contains(first.Products, countable => countable.Id == product);
+        var call = new CallSubmission(
+            Guid.NewGuid(), CallChannel.InPerson, "New range", [new StockEntry(product, 2.5m, true)], [])
+        {
+            OneOffVisitId = oneOff, Captured = new OfflineCapture(first.Id, DateTimeOffset.UtcNow)
+        };
+
+        SaveCallResult[] results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => SaveAsync()));
+
+        Assert.All(results, result => Assert.Equal(new SaveCallResult(SaveCallStatus.Saved, results[0].CallId), result));
+        await using OrderingDbContext after = CreateContext();
+        Assert.Equal(first.Id, (await after.Calls.SingleAsync()).SnapshotId);
+        Assert.Equal(results[0].CallId, (await after.VisitDues.SingleAsync(due => due.Id == oneOff)).CallId);
+        SnapshotLocation second = Assert.Single((await TakeAsync()).Locations);
+        Assert.Empty(second.OneOffs);
+        Assert.Equal(product, Assert.Single(second.Suggested).Id);
+        Assert.Equal(results[0].CallId, Assert.Single(second.RecentCalls).Id);
+
+        async Task<SnapshotContent> TakeAsync()
+        {
+            await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<SnapshotStore>().TakeAsync(rep);
+        }
+
+        async Task<SaveCallResult> SaveAsync()
+        {
+            await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<CallStore>().SaveAsync(shop, rep.Id, call);
+        }
     }
 
     private OrderingDbContext CreateContext() =>

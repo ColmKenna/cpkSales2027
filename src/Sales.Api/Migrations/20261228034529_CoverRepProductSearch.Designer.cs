@@ -12,8 +12,8 @@ using Sales.Api.Data;
 namespace Sales.Api.Migrations;
 
 [DbContext(typeof(OrderingDbContext))]
-[Migration("20261228020830_CoverRepProductSearch")]
-partial class _20261228020830_CoverRepProductSearch
+[Migration("20261228034529_CoverRepProductSearch")]
+partial class _20261228034529_CoverRepProductSearch
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -2108,6 +2108,10 @@ partial class _20261228020830_CoverRepProductSearch
                 b.Property<Guid>("Id")
                     .HasColumnType("uniqueidentifier");
 
+                b.PrimitiveCollection<string>("LocationIds")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
                 b.Property<string>("RepId")
                     .IsRequired()
                     .HasMaxLength(200)
@@ -2377,6 +2381,9 @@ partial class _20261228020830_CoverRepProductSearch
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<Guid>("SubmissionId")
                     .HasColumnType("uniqueidentifier");
 
@@ -2387,6 +2394,8 @@ partial class _20261228020830_CoverRepProductSearch
                 b.HasIndex("LocationId");
 
                 b.HasIndex("OneOffVisitId");
+
+                b.HasIndex("SnapshotId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
@@ -4529,6 +4538,11 @@ partial class _20261228020830_CoverRepProductSearch
                     .HasForeignKey("RepId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("FollowUpOf");
 

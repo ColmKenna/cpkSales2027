@@ -65,6 +65,16 @@ internal sealed record RepProduct(
         Availability is not (ProductAvailability.Unavailable or ProductAvailability.TemporarilyUnavailable);
 }
 
+/// <summary>What a rep needs to find a product and count it. Unit is what it is sold by, and ExpectedBack as on <see cref="RepProduct" />.</summary>
+internal sealed record CountableProduct(
+    Guid Id,
+    string Sku,
+    string Name,
+    UnitOfMeasure Unit,
+    int? CategoryId,
+    ProductAvailability Availability,
+    DateOnly? ExpectedBack);
+
 /// <summary>One page of products that match a search. Next is the opaque cursor for the following page, or null on the last page.</summary>
 internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, string? Next)
 {
@@ -295,6 +305,26 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         CancellationToken cancellationToken = default) =>
         await DescribeAsync(
             repId, VisibleTo(repId).Where(item => productIds.Contains(item.Id)), locationId, cancellationToken);
+
+    /// <summary>Lists every product that the rep may see, by name.</summary>
+    public async Task<IReadOnlyList<CountableProduct>> ReadCountableAsync(
+        string repId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<CatalogItem> listed = db.ListedItems();
+        DateOnly today = new BusinessCalendar(timeProvider).Today;
+        return await VisibleTo(repId)
+            .OrderBy(item => item.Name)
+            .ThenBy(item => item.Sku)
+            .Select(item => new CountableProduct(
+                item.Id,
+                item.Sku,
+                item.Name,
+                item.Unit,
+                item.CategoryId,
+                listed.Any(other => other.Id == item.Id) ? item.MarkedAs : ProductAvailability.Unavailable,
+                item.ExpectedBack >= today ? item.ExpectedBack : null))
+            .ToListAsync(cancellationToken);
+    }
 
     /// <summary>
     ///     Lists the categories with at least one product that the rep may see, in the category or beneath it. One
