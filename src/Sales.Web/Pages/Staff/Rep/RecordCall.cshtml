@@ -269,12 +269,12 @@ else
                     @foreach (CallOneOffDto item in Model.OneOffs)
                     {
                         <label>
-                            <input type="radio" name="VisitFor" asp-error-key="VisitFor" aria-describedby="visit-for-error" value="@item.OneOff.Id" checked="@(item.OneOff.Id == Model.OneOffId)" />
+                            <input type="radio" asp-error-key="VisitFor" aria-describedby="visit-for-error" name="VisitFor" value="@item.OneOff.Id" checked="@(item.OneOff.Id == Model.OneOffId)" />
                             <span>One-off visit@(item.OneOff.ReasonText is { } why ? $": {why}" : null) <small>@item.DueText<span class="in-person-only"> Only this visit is completed.</span></small></span>
                         </label>
                     }
                     <label>
-                        <input type="radio" name="VisitFor" asp-error-key="VisitFor" aria-describedby="visit-for-error" value="@RecordCallModel.UsualVisit" checked="@(Model.VisitFor == RecordCallModel.UsualVisit)" />
+                        <input type="radio" asp-error-key="VisitFor" aria-describedby="visit-for-error" name="VisitFor" value="@RecordCallModel.UsualVisit" checked="@(Model.VisitFor == RecordCallModel.UsualVisit)" />
                         <span>The usual visit <small class="in-person-only">@(Model.OneOffs.Length == 1 ? "The one-off visit stays due." : "The one-off visits stay due.")</small></span>
                     </label>
                 </fieldset>
