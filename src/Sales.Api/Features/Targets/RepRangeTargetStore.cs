@@ -219,47 +219,8 @@ internal sealed class RepRangeTargetStore(
                         t.PeriodNumber == period.Number)
                     .ToDictionaryAsync(t => t.RepId, StringComparer.Ordinal, cancellation);
 
-            int savedCount = 0;
-            int clearedCount = 0;
-            foreach (RepTargetEntry entry in entries)
-            {
-                bool isBlank = entry.ValueTarget is null && entry.UnitsTarget is null;
-                if (isBlank)
-                {
-                    if (existing.TryGetValue(entry.RepId, out RepRangeTarget? toRemove))
-                    {
-                        db.RepRangeTargets.Remove(toRemove);
-                        clearedCount++;
-                    }
-                    continue;
-                }
-
-                if (existing.TryGetValue(entry.RepId, out RepRangeTarget? current))
-                {
-                    current.ValueTarget = entry.ValueTarget;
-                    current.UnitsTarget = entry.UnitsTarget;
-                    current.UpdatedAtUtc = now;
-                    current.UpdatedById = managerId;
-                }
-                else
-                {
-                    db.RepRangeTargets.Add(new RepRangeTarget
-                    {
-                        RepId = entry.RepId,
-                        RangeId = rangeId,
-                        PeriodKind = period.Kind,
-                        Year = period.Year,
-                        PeriodNumber = period.Number,
-                        ValueTarget = entry.ValueTarget,
-                        UnitsTarget = entry.UnitsTarget,
-                        UpdatedAtUtc = now,
-                        UpdatedById = managerId
-                    });
-                }
-
-                savedCount++;
-            }
-
+            var changes = entries.Select(entry => (entry.RepId, entry.ValueTarget, entry.UnitsTarget));
+            (int savedCount, int clearedCount) = Apply(existing, changes, period, rangeId, now, managerId);
             await db.SaveChangesAsync(cancellation);
             return new SavedRepRangeTargets(range.Id, range.Name, period.Code, savedCount, clearedCount);
         }, cancellationToken);
@@ -326,42 +287,33 @@ internal sealed class RepRangeTargetStore(
                     t.PeriodNumber == period.Number)
                 .ToDictionaryAsync(t => t.RepId, StringComparer.Ordinal, cancellation);
 
-            foreach (StaffMember member in targets)
+            var changes = targetIds.Select(id =>
             {
-                if (!priorMap.TryGetValue(member.Id, out StoredTarget? source))
-                {
-                    if (existing.TryGetValue(member.Id, out RepRangeTarget? toRemove))
-                        db.RepRangeTargets.Remove(toRemove);
-                    continue;
-                }
-
-                if (existing.TryGetValue(member.Id, out RepRangeTarget? current))
-                {
-                    current.ValueTarget = source.ValueTarget;
-                    current.UnitsTarget = source.UnitsTarget;
-                    current.UpdatedAtUtc = now;
-                    current.UpdatedById = managerId;
-                }
-                else
-                {
-                    db.RepRangeTargets.Add(new RepRangeTarget
-                    {
-                        RepId = member.Id,
-                        RangeId = rangeId,
-                        PeriodKind = period.Kind,
-                        Year = period.Year,
-                        PeriodNumber = period.Number,
-                        ValueTarget = source.ValueTarget,
-                        UnitsTarget = source.UnitsTarget,
-                        UpdatedAtUtc = now,
-                        UpdatedById = managerId
-                    });
-                }
-            }
-
+                StoredTarget? source = priorMap.GetValueOrDefault(id);
+                return (id, source?.ValueTarget, source?.UnitsTarget);
+            });
+            Apply(existing, changes, period, rangeId, now, managerId);
             await db.SaveChangesAsync(cancellation);
             return new CarryForwardRangeResult(
                 CarryForwardRangeStatus.Copied, range.Name, prior.Code, prior.Title, priorMap.Count);
         }, cancellationToken);
     }
+
+    private (int Saved, int Cleared) Apply(
+        IReadOnlyDictionary<string, RepRangeTarget> existing,
+        IEnumerable<(string Key, decimal? Value, decimal? Units)> changes,
+        TargetPeriod period,
+        int rangeId,
+        DateTimeOffset now,
+        string managerId) =>
+        TargetWriter.Apply(db.RepRangeTargets, existing, changes, id => new RepRangeTarget
+        {
+            RepId = id,
+            RangeId = rangeId,
+            PeriodKind = period.Kind,
+            Year = period.Year,
+            PeriodNumber = period.Number,
+            UpdatedAtUtc = now,
+            UpdatedById = managerId
+        }, now, managerId);
 }

@@ -509,46 +509,8 @@ internal sealed class LocationTargetStore(
                         t.PeriodNumber == period.Number)
                     .ToDictionaryAsync(t => t.LocationId, cancellation);
 
-            int savedCount = 0;
-            int clearedCount = 0;
-            foreach (LocationTargetEntry entry in entries)
-            {
-                bool isBlank = entry.ValueTarget is null && entry.UnitsTarget is null;
-                if (isBlank)
-                {
-                    if (existing.TryGetValue(entry.LocationId, out LocationTarget? toRemove))
-                    {
-                        db.LocationTargets.Remove(toRemove);
-                        clearedCount++;
-                    }
-                    continue;
-                }
-
-                if (existing.TryGetValue(entry.LocationId, out LocationTarget? current))
-                {
-                    current.ValueTarget = entry.ValueTarget;
-                    current.UnitsTarget = entry.UnitsTarget;
-                    current.UpdatedAtUtc = now;
-                    current.UpdatedById = managerId;
-                }
-                else
-                {
-                    db.LocationTargets.Add(new LocationTarget
-                    {
-                        LocationId = entry.LocationId,
-                        PeriodKind = period.Kind,
-                        Year = period.Year,
-                        PeriodNumber = period.Number,
-                        ValueTarget = entry.ValueTarget,
-                        UnitsTarget = entry.UnitsTarget,
-                        UpdatedAtUtc = now,
-                        UpdatedById = managerId
-                    });
-                }
-
-                savedCount++;
-            }
-
+            var changes = entries.Select(entry => (entry.LocationId, entry.ValueTarget, entry.UnitsTarget));
+            (int savedCount, int clearedCount) = Apply(existing, changes, period, now, managerId);
             await db.SaveChangesAsync(cancellation);
             return new SavedLocationTargets(root.Id, root.Name, period.Code, savedCount, clearedCount);
         }, cancellationToken);
@@ -612,41 +574,31 @@ internal sealed class LocationTargetStore(
                     t.PeriodNumber == period.Number)
                 .ToDictionaryAsync(t => t.LocationId, cancellation);
 
-            foreach (int locId in scopeIds)
+            var changes = scopeIds.Select(id =>
             {
-                if (!priorMap.TryGetValue(locId, out StoredTarget? source))
-                {
-                    if (existing.TryGetValue(locId, out LocationTarget? toRemove))
-                        db.LocationTargets.Remove(toRemove);
-                    continue;
-                }
-
-                if (existing.TryGetValue(locId, out LocationTarget? current))
-                {
-                    current.ValueTarget = source.ValueTarget;
-                    current.UnitsTarget = source.UnitsTarget;
-                    current.UpdatedAtUtc = now;
-                    current.UpdatedById = managerId;
-                }
-                else
-                {
-                    db.LocationTargets.Add(new LocationTarget
-                    {
-                        LocationId = locId,
-                        PeriodKind = period.Kind,
-                        Year = period.Year,
-                        PeriodNumber = period.Number,
-                        ValueTarget = source.ValueTarget,
-                        UnitsTarget = source.UnitsTarget,
-                        UpdatedAtUtc = now,
-                        UpdatedById = managerId
-                    });
-                }
-            }
-
+                StoredTarget? source = priorMap.GetValueOrDefault(id);
+                return (id, source?.ValueTarget, source?.UnitsTarget);
+            });
+            Apply(existing, changes, period, now, managerId);
             await db.SaveChangesAsync(cancellation);
             return new CarryForwardLocationResult(
                 CarryForwardLocationStatus.Copied, root.Name, prior.Code, prior.Title, priorMap.Count);
         }, cancellationToken);
     }
+
+    private (int Saved, int Cleared) Apply(
+        IReadOnlyDictionary<int, LocationTarget> existing,
+        IEnumerable<(int Key, decimal? Value, decimal? Units)> changes,
+        TargetPeriod period,
+        DateTimeOffset now,
+        string managerId) =>
+        TargetWriter.Apply(db.LocationTargets, existing, changes, id => new LocationTarget
+        {
+            LocationId = id,
+            PeriodKind = period.Kind,
+            Year = period.Year,
+            PeriodNumber = period.Number,
+            UpdatedAtUtc = now,
+            UpdatedById = managerId
+        }, now, managerId);
 }
