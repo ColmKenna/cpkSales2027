@@ -311,14 +311,22 @@ internal sealed class RepCoverageStore(OrderingDbContext db, SpecialistStore spe
                 .ToListAsync(cancellationToken))
             .ToLookup(r => r.ReversedAtUtc, r => new BatchLink(r.BatchId, r.Name));
 
-        ILookup<PlaceKey, AssignmentRow> rowsByPlace = rows.ToLookup(PlaceOf);
-        Dictionary<Reason, (int Count, string? Place)> found = [];
-
-        // The rep's assignments that gained them something when they started, or lost them something when they ended.
-        HashSet<(CoverageChangeKind, AssignmentRow)> effective = [];
+        var history = new ChangeHistory(repId, rows.ToLookup(PlaceOf), reversals);
         foreach (HistoricTown town in towns)
+            history.AddTown(town, [.. moves[town.Id]], [.. assignedLocations[town.Id]]);
+        return history.Summarize(rows);
+    }
+
+    private sealed class ChangeHistory(
+        string repId, ILookup<PlaceKey, AssignmentRow> rowsByPlace, ILookup<DateTimeOffset, BatchLink> reversals)
+    {
+        private readonly Dictionary<Reason, (int Count, string? Place)> _found = [];
+
+        // An assignment can begin or end without changing who owns a location.
+        private readonly HashSet<(CoverageChangeKind, AssignmentRow)> _effective = [];
+
+        public void AddTown(HistoricTown town, (TownArea From, DateTimeOffset At)[] townMoves, int[] assigned)
         {
-            (TownArea From, DateTimeOffset At)[] townMoves = [.. moves[town.Id]];
             TownArea[] areas = [town.Area, .. townMoves.Select(move => move.From)];
             List<AssignmentRow> around =
             [
@@ -330,67 +338,71 @@ internal sealed class RepCoverageStore(OrderingDbContext db, SpecialistStore spe
             ];
 
             // The locations that never had an assignment of their own share one history.
-            int[] assigned = [.. assignedLocations[town.Id]];
-            Collect(around, town.Locations - assigned.Length);
+            Collect(town, townMoves, around, town.Locations - assigned.Length);
             foreach (int location in assigned)
-                Collect([.. around, .. rowsByPlace[new PlaceKey(CoverageLevel.Location, location)]], 1);
+                Collect(town, townMoves, [.. around, .. rowsByPlace[new PlaceKey(CoverageLevel.Location, location)]], 1);
+        }
 
-            void Collect(List<AssignmentRow> reaching, int count)
+        private void Collect(HistoricTown town, (TownArea From, DateTimeOffset At)[] townMoves,
+            List<AssignmentRow> reaching, int count)
+        {
+            if (count == 0)
+                return;
+            foreach (OwnerChange change in LocationHistory.FindOwnerChanges(town.Area, townMoves, reaching))
             {
-                if (count == 0)
-                    return;
-                foreach (OwnerChange change in LocationHistory.FindOwnerChanges(town.Area, townMoves, reaching))
-                {
-                    if (change.Before?.RepId == change.After?.RepId)
-                        continue;
-                    if (change.After?.RepId == repId)
-                        Add(CoverageChangeKind.Gained, change, change.After, change.Before);
-                    else if (change.Before?.RepId == repId)
-                        Add(CoverageChangeKind.Lost, change, change.Before, change.After);
-                }
-
-                void Add(CoverageChangeKind kind, OwnerChange change, AssignmentRow mine, AssignmentRow? other)
-                {
-                    if (change.At == (kind == CoverageChangeKind.Gained ? mine.AssignedAt : mine.EndedAt))
-                        effective.Add((kind, mine));
-                    (Reason reason, string? place) = Explain(kind, change, other, town, reversals);
-                    found[reason] = found.TryGetValue(reason, out (int Count, string? Place) sofar)
-                        ? (sofar.Count + count, reason.Level == CoverageLevel.Location ? null : place)
-                        : (count, place);
-                }
+                if (change.Before?.RepId == change.After?.RepId)
+                    continue;
+                if (change.After?.RepId == repId)
+                    Add(town, count, CoverageChangeKind.Gained, change, change.After, change.Before);
+                else if (change.Before?.RepId == repId)
+                    Add(town, count, CoverageChangeKind.Lost, change, change.Before, change.After);
             }
         }
 
-        List<CoverageChange> changes =
-        [
-            .. found.Select(change => new CoverageChange(
-                change.Key.At, change.Key.Kind, change.Value.Count, change.Key.Other, change.Key.Level,
-                change.Value.Place, change.Key.Batch, change.Key.IsReversal, change.Key.TownMove))
-        ];
-        AssignmentRow[] mine = [.. rows.Where(row => row.RepId == repId)];
-        AddWithoutEffect(CoverageChangeKind.Assigned, mine
-            .Where(row => !effective.Contains((CoverageChangeKind.Gained, row)))
-            .Select(row => (row, row.AssignedAt)));
-        AddWithoutEffect(CoverageChangeKind.Ended, mine
-            .Where(row => row.EndedAt is not null && !effective.Contains((CoverageChangeKind.Lost, row)))
-            .Select(row => (row, row.EndedAt!.Value)));
+        private void Add(HistoricTown town, int count, CoverageChangeKind kind, OwnerChange change,
+            AssignmentRow mine, AssignmentRow? other)
+        {
+            if (change.At == (kind == CoverageChangeKind.Gained ? mine.AssignedAt : mine.EndedAt))
+                _effective.Add((kind, mine));
+            (Reason reason, string? place) = Explain(kind, change, other, town, reversals);
+            _found[reason] = _found.TryGetValue(reason, out (int Count, string? Place) sofar)
+                ? (sofar.Count + count, reason.Level == CoverageLevel.Location ? null : place)
+                : (count, place);
+        }
 
-        return
-        [
-            .. changes
-                .OrderByDescending(change => change.At)
-                .ThenBy(change => change.Kind)
-                .ThenByDescending(change => change.Locations)
-                .ThenBy(change => change.Place, StringComparer.CurrentCultureIgnoreCase)
-        ];
+        public List<CoverageChange> Summarize(List<AssignmentRow> rows)
+        {
+            List<CoverageChange> changes =
+            [
+                .. _found.Select(change => new CoverageChange(
+                    change.Key.At, change.Key.Kind, change.Value.Count, change.Key.Other, change.Key.Level,
+                    change.Value.Place, change.Key.Batch, change.Key.IsReversal, change.Key.TownMove))
+            ];
+            AssignmentRow[] mine = [.. rows.Where(row => row.RepId == repId)];
+            AddWithoutEffect(CoverageChangeKind.Assigned, mine
+                .Where(row => !_effective.Contains((CoverageChangeKind.Gained, row)))
+                .Select(row => (row, row.AssignedAt)));
+            AddWithoutEffect(CoverageChangeKind.Ended, mine
+                .Where(row => row.EndedAt is not null && !_effective.Contains((CoverageChangeKind.Lost, row)))
+                .Select(row => (row, row.EndedAt!.Value)));
 
-        // Locations that were assigned one by one at the same moment are one change, as they are above.
-        void AddWithoutEffect(CoverageChangeKind kind, IEnumerable<(AssignmentRow Row, DateTimeOffset At)> assignments) =>
-            changes.AddRange(assignments
-                .GroupBy(a => (a.At, a.Row.Level, PlaceId: a.Row.Level == CoverageLevel.Location ? 0 : a.Row.PlaceId))
-                .Select(together => new CoverageChange(
-                    together.Key.At, kind, 0, null, together.Key.Level,
-                    together.Count() == 1 ? together.First().Row.Place : null, null, false, null)));
+            return
+            [
+                .. changes
+                    .OrderByDescending(change => change.At)
+                    .ThenBy(change => change.Kind)
+                    .ThenByDescending(change => change.Locations)
+                    .ThenBy(change => change.Place, StringComparer.CurrentCultureIgnoreCase)
+            ];
+
+            // Locations that were assigned one by one at the same moment are one change, as they are above.
+            void AddWithoutEffect(CoverageChangeKind kind, IEnumerable<(AssignmentRow Row, DateTimeOffset At)> assignments) =>
+                changes.AddRange(assignments
+                    .GroupBy(a => (a.At, a.Row.Level, PlaceId: a.Row.Level == CoverageLevel.Location ? 0 : a.Row.PlaceId))
+                    .Select(together => new CoverageChange(
+                        together.Key.At, kind, 0, null, together.Key.Level,
+                        together.Count() == 1 ? together.First().Row.Place : null, null, false, null)));
+        }
     }
 
     /// <summary>Finds out why a location changed owner, and the name of the place that this was about.</summary>
