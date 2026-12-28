@@ -878,6 +878,26 @@ public sealed class PromotionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task EndedPageMergesIrishMidnightAndExplicitEndsWithTheSameCursor()
+    {
+        int first = (await _promotions.AddSpendThresholdAsync("Explicit", 50m, 5m)).Id!.Value;
+        int second = (await _promotions.AddAsync(New("Scheduled"), new NewReach(null, new(2027, 3, 28), [], []))).Id!.Value;
+        _clock.SetUtcNow(BusinessCalendar.StartOf(new DateOnly(2027, 3, 29)));
+        await _promotions.EndAsync(first);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        int third = (await _promotions.AddSpendThresholdAsync("Later", 50m, 5m)).Id!.Value;
+        await _promotions.EndAsync(third);
+
+        Assert.Equal([third, second, first], await IdsAfterAsync(-1));
+        Assert.Equal([second, first], await IdsAfterAsync(third));
+        Assert.Equal([first], await IdsAfterAsync(second));
+        Assert.Empty(await IdsAfterAsync(first));
+
+        async Task<int[]> IdsAfterAsync(int id) =>
+            [.. (await _promotions.ListAsync(PromotionStatus.Ended, id)).Items.Select(item => item.Promotion.Id)];
+    }
+
+    [Fact]
     public async Task Should_ListEndedOnesInPages_When_ThereAreMany()
     {
         const int limit = CursorPagination.DefaultPageLimit;

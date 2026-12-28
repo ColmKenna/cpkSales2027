@@ -1111,6 +1111,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             promotion.Property(p => p.Name).HasMaxLength(PromotionRules.MaxNameLength);
             UseCaseSensitiveCollation(
                 promotion.Property(p => p.NormalizedName).HasMaxLength(PromotionRules.MaxNameLength));
+            promotion.HasIndex(p => new { p.EndedAtUtc, p.Id });
+            promotion.HasIndex(p => new { p.EndsOn, p.Id }).HasFilter("EndedAtUtc IS NULL");
+            promotion.HasIndex(p => new { p.StartsOn, p.EndsOn }).HasFilter("EndedAtUtc IS NULL");
             promotion.HasIndex(p => p.NormalizedName).IsUnique().HasFilter("EndedAtUtc IS NULL");
             promotion.Property(p => p.CreatedAtUtc).HasConversion(UtcDateTime);
             promotion.Property(p => p.EndedAtUtc).HasConversion(UtcDateTime);
