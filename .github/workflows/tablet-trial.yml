@@ -20,6 +20,19 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           (yes || true) | sdkmanager "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64" > /dev/null
+      - name: Start the emulator
+        timeout-minutes: 6
+        run: |
+          mkdir -p shots
+          # The runner sets XDG_CONFIG_HOME, which only one of the two tools follows.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n tablet -k "system-images;android-35;google_apis;x86_64" -d pixel_tablet
+          nohup emulator -avd tablet -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > shots/emulator.log 2>&1 &
+          for i in $(seq 100); do
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
+            kill -0 $! 2>/dev/null || break
+            sleep 3; done
+          tail -c 2500 shots/emulator.log | tr '\n' '|' | sed 's/^/::error::/'; exit 1
       - name: Start the servers
         run: |
           export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
@@ -42,14 +55,6 @@ jobs:
       - run: dotnet build src/Sales.Tablet
       - uses: actions/upload-artifact@v4
         with: { name: tablet-app, path: "src/Sales.Tablet/bin/Debug/net11.0-android/*-Signed.apk" }
-      - name: Start the emulator
-        timeout-minutes: 8
-        run: |
-          mkdir -p shots
-          echo no | avdmanager create avd -n tablet -k "system-images;android-35;google_apis;x86_64" -d pixel_tablet
-          nohup emulator -avd tablet -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > shots/emulator.log 2>&1 &
-          for i in $(seq 100); do [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done
-          adb devices; adb shell getprop ro.build.version.release
       - name: Install the app
         timeout-minutes: 4
         run: |
@@ -79,4 +84,4 @@ jobs:
           tail -c 3000 shots/emulator.log > .github/trial/emulator.txt || true; tail -c 6000 apphost.log > .github/trial/apphost.txt || true
           for f in shots/*.png; do convert "$f" -resize 1280x -quality 80 ".github/trial/$(basename "$f" .png).jpg" || cp "$f" .github/trial/; done
           git config user.name trial; git config user.email trial@example.com
-          git add -f .github/trial; git commit -qm "Trial result (temporary)"; git pull -q --rebase; git push -q
+          git add -f .github/trial; git commit -qm "Trial result (temporary)"; git stash -q || true; git pull -q --rebase; git push 2>&1 | tail -3 | tr '\n' '|' | sed 's/^/::notice::push /'; tr '\n' '|' < .github/trial/out.txt | head -c 3500 | sed 's/^/::notice::out /'
