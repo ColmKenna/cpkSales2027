@@ -2710,7 +2710,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         {
             await using OrderingDbContext own = CreateContext();
             return await new CallCorrectionStore(own, new RepProductStore(own, TimeProvider.System)).CorrectAsync(
-                master, colm.Id, call, new CallCorrection(1, CallChannel.InPerson, "Notes", []) { RangeIds = [christmas] });
+                master, colm.Id, call, new CallCorrection(1, CallChannel.Phone, null, []) { RangeIds = [christmas] });
         }
 
         static CallStore CallsOn(OrderingDbContext context) =>
