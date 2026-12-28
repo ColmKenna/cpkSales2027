@@ -54,6 +54,5 @@ internal static class RangeProposalEndpoints
         };
     }
 
-    private static IResult Refuse(string message) => Results.ValidationProblem(
-        new Dictionary<string, string[]> { [nameof(DecideProposal.Decisions)] = [message] });
+    private static IResult Refuse(string message) => ValidationProblems.SingleField(nameof(DecideProposal.Decisions), message);
 }

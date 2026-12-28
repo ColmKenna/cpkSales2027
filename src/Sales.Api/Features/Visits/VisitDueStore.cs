@@ -10,6 +10,7 @@ namespace Sales.Api.Features.Visits;
 internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvider)
 {
     private const int LocationsPerRead = 500;
+    private const int LocationsPerWrite = 16;
 
     private readonly BusinessCalendar _calendar = new(timeProvider);
 
@@ -33,18 +34,22 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         int updated = 0, last = 0;
         while (true)
         {
-            int[] locations = await db.Locations.Where(l => l.Id > last).OrderBy(l => l.Id).Select(l => l.Id)
+            int[] locations = await db.Locations
+                .Where(l => l.Id > last &&
+                    (db.LocationVisitPlans.Any(plan => plan.LocationId == l.Id) ||
+                     db.LocationProfileLinks.Any(link => link.LocationId == l.Id && link.Profile.VisitEveryWeeks != null) ||
+                     db.VisitDues.Any(due => due.LocationId == l.Id && !due.IsOneOff && due.State == VisitDueState.Open)))
+                .OrderBy(l => l.Id).Select(l => l.Id)
                 .Take(LocationsPerRead)
                 .ToArrayAsync(cancellationToken);
             if (locations.Length == 0)
                 return updated;
 
             // Nearly always nothing has changed, so only locations that need it get a transaction.
-            List<Changes> outdated = await FindChangesAsync(locations[0], locations[^1], cancellationToken);
-            foreach (int locationId in outdated.Select(changes => changes.LocationId))
-                if (await db.InSerializableTransactionAsync(
-                        cancellation => UpdateAsync(locationId, cancellation), cancellationToken))
-                    updated++;
+            List<Changes> outdated = await FindChangesAsync(locations, false, cancellationToken);
+            foreach (int[] batch in outdated.Select(changes => changes.LocationId).Chunk(LocationsPerWrite))
+                updated += await db.InSerializableTransactionAsync(
+                    cancellation => UpdateBatchAsync(batch, cancellation), cancellationToken);
             db.ChangeTracker.Clear();
             last = locations[^1];
         }
@@ -53,21 +58,44 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
     /// <summary>
     ///     Brings one location up to date, in the caller's serializable transaction. Returns whether anything changed.
     /// </summary>
-    public async Task<bool> UpdateAsync(int locationId, CancellationToken cancellationToken)
-    {
-        if (await FindChangesAsync(locationId, locationId, cancellationToken) is not [var changes])
-            return false;
+    public async Task<bool> UpdateAsync(int locationId, CancellationToken cancellationToken) =>
+        await UpdateBatchAsync([locationId], cancellationToken) != 0;
 
-        // Another rep than the owner chose the days of these visits, so the owner's next ones don't get them.
-        HashSet<int> byOthers =
+    private async Task<int> UpdateBatchAsync(int[] locationIds, CancellationToken cancellationToken)
+    {
+        // Recheck the whole batch under the caller's lock, including changes made since the polling read.
+        List<Changes> current = await FindChangesAsync(locationIds, true, cancellationToken);
+        if (current.Count == 0)
+            return 0;
+
+        HashSet<int> byOthers = await ReadOtherRepsVisitsAsync(current, cancellationToken);
+        foreach (Changes changes in current)
+            await ApplyAsync(changes, byOthers, cancellationToken);
+
+        await db.SaveChangesAsync(cancellationToken);
+        return current.Count;
+    }
+
+    private async Task<HashSet<int>> ReadOtherRepsVisitsAsync(List<Changes> current, CancellationToken cancellationToken)
+    {
+        // Only a displaced day needs restoring. A day chosen by another rep must not pass to the owner.
+        int[] ids = [.. current.Where(change => change.Unwanted.Any(due => due.ScheduledOn != null) ||
+            change.Resized.Any(pair => pair.Due.ScheduledOn != null)).Select(change => change.LocationId)];
+        if (ids.Length == 0)
+            return [];
+
+        return
         [
-            .. await db.CoversNow(_calendar.Today).Where(cover => cover.LocationId == locationId)
-                .Select(cover => cover.VisitDueId)
-                .ToListAsync(cancellationToken),
-            .. await db.VisitDues.Where(due => due.LocationId == locationId && due.LeftWithId != null)
-                .Select(due => due.Id)
-                .ToListAsync(cancellationToken)
+            .. await db.CoversNow(_calendar.Today).Where(cover => ids.Contains(cover.LocationId))
+                .Select(cover => cover.VisitDueId).ToListAsync(cancellationToken),
+            .. await db.VisitDues.Where(due => ids.Contains(due.LocationId) && due.LeftWithId != null)
+                .Select(due => due.Id).ToListAsync(cancellationToken)
         ];
+    }
+
+    private async Task ApplyAsync(Changes changes, HashSet<int> byOthers, CancellationToken cancellationToken)
+    {
+        int locationId = changes.LocationId;
         db.VisitDues.RemoveRange(changes.Unwanted);
         List<(DateOnly Day, DateTimeOffset? SetAtUtc, int? SequenceNumber, int? Minutes)> planned =
         [
@@ -123,9 +151,6 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
                     (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes) =
                         (day, setAtUtc, sequenceNumber, minutes);
         }
-
-        await db.SaveChangesAsync(cancellationToken);
-        return true;
     }
 
     /// <param name="Unwanted">Visits that are not overdue and don't belong to the location's periods any more.</param>
@@ -139,11 +164,11 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
 
     /// <summary>Compares locations with what they should have, and leaves out those that are up to date.</summary>
     private async Task<List<Changes>> FindChangesAsync(
-        int firstLocationId, int lastLocationId, CancellationToken cancellationToken)
+        int[] locationIds, bool track, CancellationToken cancellationToken)
     {
         DateOnly today = _calendar.Today;
         var locations = await db.Locations
-            .Where(l => l.Id >= firstLocationId && l.Id <= lastLocationId)
+            .Where(l => locationIds.Contains(l.Id))
             .Select(l => new
             {
                 l.Id,
@@ -161,15 +186,15 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             })
             .ToListAsync(cancellationToken);
         ILookup<int, TemporaryClosure> closures = (await db.TemporaryClosures.AsNoTracking()
-                .Where(c => c.LocationId >= firstLocationId && c.LocationId <= lastLocationId && c.EndsOn >= today)
+                .Where(c => locationIds.Contains(c.LocationId) && c.EndsOn >= today)
                 .ToListAsync(cancellationToken))
             .ToLookup(c => c.LocationId);
 
         // No period is longer than the longest frequency, so this has every one that is not over.
         DateOnly earliest = today.AddDays(-LocationProfileRules.MaxVisitEveryWeeks * 7);
-        ILookup<int, VisitDue> dues = (await db.VisitDues
-                .Where(due => due.LocationId >= firstLocationId && due.LocationId <= lastLocationId &&
-                    !due.IsOneOff && due.StartsOn >= earliest)
+        IQueryable<VisitDue> visits = track ? db.VisitDues : db.VisitDues.AsNoTracking();
+        ILookup<int, VisitDue> dues = (await visits
+                .Where(due => locationIds.Contains(due.LocationId) && !due.IsOneOff && due.StartsOn >= earliest)
                 .ToListAsync(cancellationToken))
             .ToLookup(due => due.LocationId);
 
@@ -191,25 +216,30 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
                         .Where(period => !closures[location.Id].Any(
                             closure => closure.StartsOn <= period.StartsOn && closure.EndsOn >= period.EndsOn))
                 ];
-            Dictionary<DateOnly, VisitDue> saved = dues[location.Id].ToDictionary(due => due.StartsOn);
-            HashSet<DateOnly> starts = [.. wanted.Select(period => period.StartsOn)];
-            var changes = new Changes(
-                location.Id,
-                [
-                    .. saved.Values.Where(due =>
-                        due.State == VisitDueState.Open && due.PeriodEndsOn >= today && !starts.Contains(due.StartsOn))
-                ],
-                [
-                    .. wanted.Where(period => saved.TryGetValue(period.StartsOn, out VisitDue? due) &&
-                            due.State == VisitDueState.Open && due.PeriodEndsOn != period.EndsOn)
-                        .Select(period => (saved[period.StartsOn], period.EndsOn))
-                ],
-                [.. wanted.Where(period => !saved.ContainsKey(period.StartsOn))]);
+            Changes changes = Compare(location.Id, wanted, dues[location.Id], today);
             if (changes is not { Unwanted: [], Resized: [], Missing: [] })
                 all.Add(changes);
         }
 
         return all;
+    }
+
+    private static Changes Compare(int locationId, CyclePeriod[] wanted, IEnumerable<VisitDue> dues, DateOnly today)
+    {
+        Dictionary<DateOnly, VisitDue> saved = dues.ToDictionary(due => due.StartsOn);
+        HashSet<DateOnly> starts = [.. wanted.Select(period => period.StartsOn)];
+        return new Changes(
+            locationId,
+            [
+                .. saved.Values.Where(due =>
+                    due.State == VisitDueState.Open && due.PeriodEndsOn >= today && !starts.Contains(due.StartsOn))
+            ],
+            [
+                .. wanted.Where(period => saved.TryGetValue(period.StartsOn, out VisitDue? due) &&
+                        due.State == VisitDueState.Open && due.PeriodEndsOn != period.EndsOn)
+                    .Select(period => (saved[period.StartsOn], period.EndsOn))
+            ],
+            [.. wanted.Where(period => !saved.ContainsKey(period.StartsOn))]);
     }
 }
 
@@ -220,33 +250,18 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
 internal sealed class VisitDueService(
     IServiceScopeFactory scopeFactory,
     TimeProvider timeProvider,
-    ILogger<VisitDueService> logger) : BackgroundService
+    ILogger<VisitDueService> logger) : PollingService(scopeFactory, timeProvider)
 {
-    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(1);
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override async Task<int> PollAsync(IServiceProvider services, CancellationToken token)
     {
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            await GenerateAsync(stoppingToken);
-            await Task.Delay(MaxWait, timeProvider, stoppingToken);
-        }
+        int updated = await services.GetRequiredService<VisitDueStore>().GenerateAsync(token);
+        await services.GetRequiredService<ScheduleConflictStore>().SettleAsync(token);
+        return updated;
     }
 
-    private async Task GenerateAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
-            int updated = await scope.ServiceProvider.GetRequiredService<VisitDueStore>().GenerateAsync(stoppingToken);
-            await scope.ServiceProvider.GetRequiredService<ScheduleConflictStore>().SettleAsync(stoppingToken);
-            if (updated > 0)
-                logger.LogInformation("Updated the visits due at {Count} locations.", updated);
-        }
-        catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
-        {
-            // An unhandled error would stop the whole application. The next attempt does what is left.
-            logger.LogError(exception, "Visits due could not be generated. Trying again shortly.");
-        }
-    }
+    protected override void LogSuccess(int count) =>
+        logger.LogInformation("Updated the visits due at {Count} locations.", count);
+
+    protected override void LogFailure(Exception exception) =>
+        logger.LogError(exception, "Visits due could not be generated. Trying again shortly.");
 }

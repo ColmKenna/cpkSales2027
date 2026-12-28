@@ -77,35 +77,13 @@ internal sealed class RepPerformanceStore(
 
     private sealed record StoredTarget(decimal? ValueTarget, decimal? UnitsTarget);
 
-    public async Task<RepPerformanceView> ReadAsync(
-        string repId,
-        TargetPeriod? requestedPeriod,
-        CancellationToken cancellationToken = default)
+    private sealed record Actuals(
+        decimal TotalValue, decimal TotalUnits, decimal UnfulfilledValue, int UnfulfilledCount,
+        Dictionary<int, (decimal Value, decimal Units)> LocationActuals,
+        Dictionary<Guid, (decimal Value, decimal Units)> ProductActuals);
+
+    private static Actuals AddUp(List<OrderFact> orders)
     {
-        DateOnly today = calendar.Today;
-        List<int> ownedOpenIds = await db.OwnersNow()
-            .Where(o => o.RepId == repId && !o.Location.Customer.IsProspect &&
-                o.Location.PermanentClosures.All(c => c.ReopenedAtUtc != null))
-            .Select(o => o.Location.Id)
-            .ToListAsync(cancellationToken);
-
-        TargetPeriod period = requestedPeriod ?? await PickDefaultPeriodAsync(repId, ownedOpenIds, today, cancellationToken);
-        DateTimeOffset startUtc = BusinessCalendar.StartOf(period.StartsOn);
-        DateTimeOffset endUtc = BusinessCalendar.StartOf(period.EndsOn.AddDays(1));
-
-        // Project accepted orders attributed to this rep and aggregate all decimals in C# (SQLite limitation).
-        List<OrderFact> orders = await db.LocationOrders.AsNoTracking()
-            .Where(o => o.State == LocationOrderState.Accepted &&
-                o.AttributedRepId == repId &&
-                o.CapturedAtUtc >= startUtc &&
-                o.CapturedAtUtc < endUtc)
-            .Select(o => new OrderFact(
-                o.Id,
-                o.LocationId,
-                o.Despatched,
-                o.Lines.Select(l => new LineFact(l.ProductId, l.IsFree, l.IsReward, l.Quantity, l.UnitPrice ?? 0m)).ToList()))
-            .ToListAsync(cancellationToken);
-
         decimal totalValue = 0m;
         decimal totalUnits = 0m;
         decimal unfulfilledValue = 0m;
@@ -142,6 +120,40 @@ internal sealed class RepPerformanceStore(
             }
         }
 
+        return new Actuals(totalValue, totalUnits, unfulfilledValue, unfulfilledCount, locationActuals, productActuals);
+    }
+
+    public async Task<RepPerformanceView> ReadAsync(
+        string repId,
+        TargetPeriod? requestedPeriod,
+        CancellationToken cancellationToken = default)
+    {
+        DateOnly today = calendar.Today;
+        List<int> ownedOpenIds = await db.OwnersNow()
+            .Where(o => o.RepId == repId && !o.Location.Customer.IsProspect &&
+                o.Location.PermanentClosures.All(c => c.ReopenedAtUtc != null))
+            .Select(o => o.Location.Id)
+            .ToListAsync(cancellationToken);
+
+        TargetPeriod period = requestedPeriod ?? await PickDefaultPeriodAsync(repId, ownedOpenIds, today, cancellationToken);
+        DateTimeOffset startUtc = BusinessCalendar.StartOf(period.StartsOn);
+        DateTimeOffset endUtc = BusinessCalendar.StartOf(period.EndsOn.AddDays(1));
+
+        // Project accepted orders attributed to this rep and aggregate all decimals in C# (SQLite limitation).
+        List<OrderFact> orders = await db.LocationOrders.AsNoTracking()
+            .Where(o => o.State == LocationOrderState.Accepted &&
+                o.AttributedRepId == repId &&
+                o.CapturedAtUtc >= startUtc &&
+                o.CapturedAtUtc < endUtc)
+            .Select(o => new OrderFact(
+                o.Id,
+                o.LocationId,
+                o.Despatched,
+                o.Lines.Select(l => new LineFact(l.ProductId, l.IsFree, l.IsReward, l.Quantity, l.UnitPrice ?? 0m)).ToList()))
+            .ToListAsync(cancellationToken);
+
+        Actuals actuals = AddUp(orders);
+
         var repTarget = await db.RepTargets.AsNoTracking()
             .Where(t => t.RepId == repId &&
                 t.PeriodKind == period.Kind &&
@@ -151,22 +163,22 @@ internal sealed class RepPerformanceStore(
             .SingleOrDefaultAsync(cancellationToken);
 
         IReadOnlyList<RepRangePerformanceRow> rangeRows =
-            await ReadRangeRowsAsync(repId, period, productActuals, cancellationToken);
+            await ReadRangeRowsAsync(repId, period, actuals.ProductActuals, cancellationToken);
 
         IReadOnlyList<RepLocationPerformanceRow> locationRows =
-            await ReadLocationRowsAsync(period, ownedOpenIds, locationActuals, cancellationToken);
+            await ReadLocationRowsAsync(period, ownedOpenIds, actuals.LocationActuals, cancellationToken);
 
         return new RepPerformanceView(
             TargetPeriodInfo.From(period, today),
             period.DescribeTimeLeft(today),
-            totalValue,
+            actuals.TotalValue,
             repTarget?.ValueTarget,
-            Percent(totalValue, repTarget?.ValueTarget),
-            totalUnits,
+            Percent(actuals.TotalValue, repTarget?.ValueTarget),
+            actuals.TotalUnits,
             repTarget?.UnitsTarget,
-            Percent(totalUnits, repTarget?.UnitsTarget),
-            unfulfilledValue,
-            unfulfilledCount,
+            Percent(actuals.TotalUnits, repTarget?.UnitsTarget),
+            actuals.UnfulfilledValue,
+            actuals.UnfulfilledCount,
             rangeRows,
             locationRows);
     }

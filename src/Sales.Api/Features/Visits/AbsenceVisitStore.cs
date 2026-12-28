@@ -111,10 +111,9 @@ internal sealed class AbsenceVisitStore(
                         (visit != null || (due.EndsOn >= startsOn && due.EndsOn <= lastDeadline)))
                 join location in db.Locations on due.LocationId equals location.Id
                 orderby due.ExtendedFrom ?? due.EndsOn, location.Name, due.Id
-                select new
-                {
+                select new Candidate(
                     due.Id,
-                    Location = new LocationSummary(
+                    new LocationSummary(
                         location.Id,
                         location.Name,
                         new TownSummary(
@@ -124,50 +123,57 @@ internal sealed class AbsenceVisitStore(
                             location.Town.County.Region.Name),
                         false),
                     due.StartsOn,
-                    PeriodEndsOn = due.ExtendedFrom ?? due.EndsOn,
-                    OtherExtension = db.AbsenceVisits
+                    due.ExtendedFrom ?? due.EndsOn,
+                    db.AbsenceVisits
                         .Where(other => other.VisitDueId == due.Id && other.AbsenceId != absenceId)
                         .Max(other => other.ExtendedTo),
-                    WasScheduledOn = visit == null ? null : visit.WasScheduledOn,
+                    visit == null ? null : visit.WasScheduledOn,
                     due.ScheduledOn,
-                    Decision = visit == null ? null : visit.Decision,
-                    ExtendedTo = visit == null ? null : visit.ExtendedTo,
-                    CoveringRepId = visit == null ? null : visit.CoveringRepId,
-                    CoveringRepName = visit == null ? null : visit.CoveringRep!.Name,
-                    Campaign = campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId),
-                    OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id)
-                })
+                    visit == null ? null : visit.Decision,
+                    visit == null ? null : visit.ExtendedTo,
+                    visit == null ? null : visit.CoveringRepId,
+                    visit == null ? null : visit.CoveringRep!.Name,
+                    campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId),
+                    oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id)))
             .ToListAsync(cancellationToken);
 
         ILookup<string, (DateOnly, DateOnly)> daysOff =
             await ReadDaysOffAsync([.. rows.Select(row => row.CoveringRepId).OfType<string>().Distinct()], cancellationToken);
-        return rows.ConvertAll(row =>
-        {
-            DateOnly deadline = row.OtherExtension > row.PeriodEndsOn ? row.OtherExtension.Value : row.PeriodEndsOn;
-            DateOnly? day = row.ScheduledOn >= today ? row.ScheduledOn : null;
-            DateOnly? coverEndsOn =
-                row.Decision == AbsenceDecision.Cover ? AbsenceRules.LastCoverDay(deadline, endsOn) : null;
+        return rows.ConvertAll(row => Describe(row, startsOn, endsOn, today, daysOff));
+    }
 
-            // Once a cover has ended, the visit is overdue and the rep's own again, which is not about the absence.
-            bool canCover = !(coverEndsOn >= today) || AbsenceRules.FindCoverProblem(
-                row.StartsOn, deadline, endsOn, today, daysOff[row.CoveringRepId!]) is null;
-            return new AffectedVisit(
-                row.Id,
-                row.Location,
-                row.StartsOn,
-                deadline,
-                row.WasScheduledOn,
-                day,
-                row.Decision,
-                row.ExtendedTo,
-                row.CoveringRepId,
-                row.CoveringRepName,
-                coverEndsOn,
-                AbsenceRules.SuggestExtension(deadline, startsOn, endsOn, today),
-                day is null && (row.Decision is null || row.ExtendedTo <= endsOn || !canCover),
-                row.Campaign,
-                row.OneOff);
-        });
+    private sealed record Candidate(
+        int Id, LocationSummary Location, DateOnly StartsOn, DateOnly PeriodEndsOn, DateOnly? OtherExtension,
+        DateOnly? WasScheduledOn, DateOnly? ScheduledOn, AbsenceDecision? Decision, DateOnly? ExtendedTo,
+        string? CoveringRepId, string? CoveringRepName, CampaignSummary? Campaign, OneOffSummary? OneOff);
+
+    private static AffectedVisit Describe(
+        Candidate row, DateOnly startsOn, DateOnly endsOn, DateOnly today, ILookup<string, (DateOnly, DateOnly)> daysOff)
+    {
+        DateOnly deadline = row.OtherExtension > row.PeriodEndsOn ? row.OtherExtension.Value : row.PeriodEndsOn;
+        DateOnly? day = row.ScheduledOn >= today ? row.ScheduledOn : null;
+        DateOnly? coverEndsOn =
+            row.Decision == AbsenceDecision.Cover ? AbsenceRules.LastCoverDay(deadline, endsOn) : null;
+
+        // Once a cover has ended, the visit is overdue and the rep's own again, which is not about the absence.
+        bool canCover = !(coverEndsOn >= today) || AbsenceRules.FindCoverProblem(
+            row.StartsOn, deadline, endsOn, today, daysOff[row.CoveringRepId!]) is null;
+        return new AffectedVisit(
+            row.Id,
+            row.Location,
+            row.StartsOn,
+            deadline,
+            row.WasScheduledOn,
+            day,
+            row.Decision,
+            row.ExtendedTo,
+            row.CoveringRepId,
+            row.CoveringRepName,
+            coverEndsOn,
+            AbsenceRules.SuggestExtension(deadline, startsOn, endsOn, today),
+            day is null && (row.Decision is null || row.ExtendedTo <= endsOn || !canCover),
+            row.Campaign,
+            row.OneOff);
     }
 
     /// <summary>
@@ -219,40 +225,46 @@ internal sealed class AbsenceVisitStore(
                     return new DecideVisitsResult(DecideVisitsStatus.NotAllowed, Problem: coverProblem);
             }
 
-            Dictionary<int, AbsenceVisit> saved = await db.AbsenceVisits
-                .Where(visit => visit.AbsenceId == absenceId)
-                .ToDictionaryAsync(visit => visit.VisitDueId, cancellation);
-            int[] chosenVisitIds = [.. chosen.Select(visit => visit.Id)];
-
-            // A cover because of an earlier absence is over, and must not come back when the deadline moves.
-            foreach (AbsenceVisit ended in await db.AbsenceVisits
-                         .Where(visit => visit.AbsenceId != absenceId && chosenVisitIds.Contains(visit.VisitDueId) &&
-                             visit.Decision == AbsenceDecision.Cover)
-                         .ToListAsync(cancellation))
-                (ended.Decision, ended.CoveringRepId) = (AbsenceDecision.Keep, null);
-
-            List<int> handedOver = [];
-            foreach (AffectedVisit visit in chosen)
-            {
-                string? newRepId = decision.Kind == AbsenceDecision.Cover ? decision.CoveringRep!.Id : null;
-                if (newRepId != (visit.CoverEndsOn >= _calendar.Today ? visit.CoveringRepId : null))
-                    handedOver.Add(visit.Id);
-                if (!saved.TryGetValue(visit.Id, out AbsenceVisit? row))
-                    db.AbsenceVisits.Add(row = new AbsenceVisit { AbsenceId = absenceId, VisitDueId = visit.Id });
-                row.Decision = decision.Kind;
-                row.ExtendedTo = decision.Kind == AbsenceDecision.Extend
-                    ? decision.ExtendTo ?? visit.SuggestedExtension
-                    : null;
-                row.CoveringRepId = newRepId;
-                (row.DecidedById, row.DecidedAtUtc) = (userId, timeProvider.GetUtcNow());
-            }
-
-            await db.SaveChangesAsync(cancellation);
-            await ClearDaysAsync(handedOver, cancellation);
-            await UpdateDeadlinesAsync(chosenVisitIds, cancellation);
+            await SaveDecisionAsync(absenceId, chosen, decision, userId, cancellation);
             return new DecideVisitsResult(
                 DecideVisitsStatus.Decided, chosen.Length, chosenIds.Count - chosen.Length);
         }, cancellationToken);
+    }
+
+    private async Task SaveDecisionAsync(
+        int absenceId, AffectedVisit[] chosen, VisitDecision decision, string userId, CancellationToken cancellation)
+    {
+        Dictionary<int, AbsenceVisit> saved = await db.AbsenceVisits
+            .Where(visit => visit.AbsenceId == absenceId)
+            .ToDictionaryAsync(visit => visit.VisitDueId, cancellation);
+        int[] chosenVisitIds = [.. chosen.Select(visit => visit.Id)];
+
+        // A cover because of an earlier absence is over, and must not come back when the deadline moves.
+        foreach (AbsenceVisit ended in await db.AbsenceVisits
+                     .Where(visit => visit.AbsenceId != absenceId && chosenVisitIds.Contains(visit.VisitDueId) &&
+                         visit.Decision == AbsenceDecision.Cover)
+                     .ToListAsync(cancellation))
+            (ended.Decision, ended.CoveringRepId) = (AbsenceDecision.Keep, null);
+
+        List<int> handedOver = [];
+        foreach (AffectedVisit visit in chosen)
+        {
+            string? newRepId = decision.Kind == AbsenceDecision.Cover ? decision.CoveringRep!.Id : null;
+            if (newRepId != (visit.CoverEndsOn >= _calendar.Today ? visit.CoveringRepId : null))
+                handedOver.Add(visit.Id);
+            if (!saved.TryGetValue(visit.Id, out AbsenceVisit? row))
+                db.AbsenceVisits.Add(row = new AbsenceVisit { AbsenceId = absenceId, VisitDueId = visit.Id });
+            row.Decision = decision.Kind;
+            row.ExtendedTo = decision.Kind == AbsenceDecision.Extend
+                ? decision.ExtendTo ?? visit.SuggestedExtension
+                : null;
+            row.CoveringRepId = newRepId;
+            (row.DecidedById, row.DecidedAtUtc) = (userId, timeProvider.GetUtcNow());
+        }
+
+        await db.SaveChangesAsync(cancellation);
+        await ClearDaysAsync(handedOver, cancellation);
+        await UpdateDeadlinesAsync(chosenVisitIds, cancellation);
     }
 
     /// <summary>Takes visits off their day, because it was chosen by a rep who doesn't make them any more.</summary>

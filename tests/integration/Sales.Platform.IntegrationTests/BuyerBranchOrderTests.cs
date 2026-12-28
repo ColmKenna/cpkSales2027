@@ -13,6 +13,12 @@ namespace Sales.Platform.IntegrationTests;
 
 public sealed partial class BuyerBranchOrderTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex("name=\"BranchIds\"[^>]* checked")]
+    private static partial Regex CheckedBranchesPattern();
+
+    [GeneratedRegex("<tr[^>]* data-product=\"([^\"]+)\"")]
+    private static partial Regex ProductRowPattern();
+
     [GeneratedRegex(@"<input type=""hidden"" name=""(orderId|seen)"" value=""([^""]*)""")]
     private static partial Regex ReviewField();
 
@@ -32,7 +38,7 @@ public sealed partial class BuyerBranchOrderTests(StaffSite site) : IClassFixtur
 
         Assert.Contains("Order for multiple branches", await ReadAsync(buyer, "/customer"));
         string page = await ReadAsync(buyer, Page(master));
-        Assert.Equal(3, Regex.Count(page, "name=\"BranchIds\"[^>]* checked"));
+        Assert.Equal(3, CheckedBranchesPattern().Count(page));
         Assert.DoesNotContain("No rep yet", page);
         await ChooseAsync(buyer, page, master, branches);
         Assert.Contains("Continue your order for multiple branches", await ReadAsync(buyer, "/customer"));
@@ -190,7 +196,7 @@ public sealed partial class BuyerBranchOrderTests(StaffSite site) : IClassFixtur
 
         // Each product has one row in the grid, what is on the order first.
         static void AssertListed(string html, params Guid[] expected) => Assert.Equal(
-            expected.Select(id => id.ToString()), Regex.Matches(html, "<tr[^>]* data-product=\"([^\"]+)\"").Select(row => row.Groups[1].Value));
+            expected.Select(id => id.ToString()), ProductRowPattern().Matches(html).Select(row => row.Groups[1].Value));
     }
 
     [Fact]

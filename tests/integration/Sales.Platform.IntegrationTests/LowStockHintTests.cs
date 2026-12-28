@@ -11,8 +11,14 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class LowStockHintTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class LowStockHintTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"class=""low-hint""")]
+    private static partial Regex LowHintClassPattern();
+
+    [GeneratedRegex(@"data-count=""([^""]+)""")]
+    private static partial Regex StockCountPattern();
+
     private const string Hint = "Below low-stock level (6)";
 
     [Fact]
@@ -98,10 +104,10 @@ public sealed class LowStockHintTests(StaffSite site) : IClassFixture<StaffSite>
         string form = await ReadAsync(browser, $"/rep/locations/{location}/calls/{call}/edit");
 
         // A product that was not checked has no count to change.
-        Assert.Equal(1, Regex.Count(form, @"class=""low-hint"""));
+        Assert.Equal(1, LowHintClassPattern().Count(form));
         Assert.Contains($">{Hint}</div>", form);
         Assert.Matches(@"id=""Stock_\d__Count""", form);
-        string countId = Regex.Match(form, @"data-count=""([^""]+)""").Groups[1].Value;
+        string countId = StockCountPattern().Match(form).Groups[1].Value;
         Assert.Contains($@"id=""{countId}""", form);
     }
 

@@ -31,10 +31,7 @@ internal static class PermanentClosureEndpoints
     {
         // Leaving it out must not reopen the location.
         if (request.IsClosed is not { } isClosed)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.IsClosed)] = ["Say whether the location is closed."]
-            });
+            return ValidationProblems.SingleField(nameof(request.IsClosed), "Say whether the location is closed.");
 
         return await store.SetAsync(
             customerId, locationId, isClosed, user.FindFirstValue("sub")!, cancellationToken) is { } state

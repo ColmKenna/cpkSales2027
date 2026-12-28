@@ -18,8 +18,47 @@ internal readonly record struct ScopedResourceDeleteBehavior<TEntity, TResult>(
     where TEntity : class
     where TResult : struct, Enum;
 
+internal interface IScopedResourceRow
+{
+    string Name { get; }
+    string? DisplayName { get; }
+    int ClientReferenceCount { get; set; }
+}
+
 internal static class ScopeResourceWorkflowHelper
 {
+    public static async Task<ListResult<T>> ListAsync<T>(
+        IQueryable<T> rows, ListQuery query, IScopeUsageService usage, CancellationToken cancellationToken)
+        where T : class, IScopedResourceRow
+    {
+        if (!string.IsNullOrWhiteSpace(query.Filter))
+        {
+            string pattern = $"{LikeExtensions.EscapeLikePattern(query.Filter.Trim())}%";
+            rows = rows.Where(row => EF.Functions.Like(row.Name, pattern) ||
+                (row.DisplayName != null && EF.Functions.Like(row.DisplayName, pattern)));
+        }
+
+        Pagination pagination = query.Pagination.Normalize();
+        int total = await rows.CountAsync(cancellationToken);
+        List<T> items = await rows.OrderBy(row => row.Name).ThenBy(row => row.DisplayName)
+            .Skip(pagination.Skip).Take(pagination.PageSize).ToListAsync(cancellationToken);
+        if (items.Count > 0)
+        {
+            var names = ScopeSet.FromStrings(items.Select(item => item.Name));
+            ScopeUsageCounts counts = await usage.GetClientReferenceCountsAsync(names, cancellationToken);
+            foreach (T item in items)
+                item.ClientReferenceCount = counts[ScopeName.Create(item.Name)];
+        }
+
+        return new ListResult<T>
+        {
+            Items = items,
+            TotalCount = total,
+            PageNumber = pagination.PageNumber,
+            PageSize = pagination.PageSize
+        };
+    }
+
     public static async Task<AdminMutationResult?> ValidateCreateNameAsync(
         CategoryAuditHelper audit,
         string name,

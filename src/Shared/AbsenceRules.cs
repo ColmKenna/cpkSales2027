@@ -10,23 +10,30 @@ internal static class AbsenceRules
     /// <param name="minutesOff">How much of one day the rep is off, or null for whole days.</param>
     /// <param name="workingDayMinutes">How long the rep works on a day.</param>
     public static string? FindProblem(
+        DateOnly startsOn, DateOnly endsOn, int? minutesOff, DateOnly today, int workingDayMinutes) =>
+        Validate(startsOn, endsOn, minutesOff, today, workingDayMinutes).Message;
+
+    public enum Field { Start, End, Hours }
+
+    public static (Field? Field, string? Message) Validate(
         DateOnly startsOn, DateOnly endsOn, int? minutesOff, DateOnly today, int workingDayMinutes)
     {
         if (endsOn < startsOn)
-            return "The last day off can't be before the first.";
+            return (Field.End, "The last day off can't be before the first.");
         if (endsOn < today)
-            return "The last day off must be today or later.";
+            return (Field.End, "The last day off must be today or later.");
         if (endsOn > today.AddYears(1))
-            return "The last day off must be within a year from today. You can extend the absence later.";
+            return (Field.End, "The last day off must be within a year from today. You can extend the absence later.");
         if (startsOn < today.AddYears(-1))
-            return "The first day off can't be more than a year ago.";
+            return (Field.Start, "The first day off can't be more than a year ago.");
         if (minutesOff is not { } minutes)
-            return null;
+            return default;
 
-        return startsOn != endsOn ? "Hours off are for part of one day. Leave them empty for several whole days."
+        string? error = startsOn != endsOn ? "Hours off are for part of one day. Leave them empty for several whole days."
             : minutes <= 0 || minutes % 15 != 0 ? "Enter the hours off in quarters of an hour, such as 3.75 or 4."
             : minutes >= workingDayMinutes ? "That is the rep's whole Working Day. Leave the hours empty for a day off."
             : null;
+        return error is null ? default : (Field.Hours, error);
     }
 
     /// <summary>

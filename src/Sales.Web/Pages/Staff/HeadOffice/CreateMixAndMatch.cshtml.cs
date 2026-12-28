@@ -12,30 +12,18 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 /// </summary>
 public sealed class CreateMixAndMatchModel(
     HeadOfficePromotionClient api, HeadOfficeCatalogClient catalog, HeadOfficeRangeClient ranges)
-    : PromotionFormModel(api)
+    : ProductListPromotionFormModel(api, catalog)
 {
-    private const int MaxFound = 20;
-
     [BindProperty(SupportsGet = true)] public int? RangeId { get; set; }
     [BindProperty(SupportsGet = true)] public int? CategoryId { get; set; }
-
-    /// <summary>The ids of the products to choose from, with commas between them.</summary>
-    [BindProperty(SupportsGet = true)] public string? Products { get; set; }
-
-    [BindProperty(SupportsGet = true)] public string? Find { get; set; }
 
     [BindProperty] public string? Quantity { get; set; }
 
     /// <summary>What the quantity costs together, as text with a decimal point.</summary>
     [BindProperty] public string? Price { get; set; }
 
-    public string? ErrorMessage { get; private set; }
-
     /// <summary>Names the Range or the category. Null while neither is chosen.</summary>
     public string? SourceText { get; private set; }
-
-    /// <summary>The listed products, in the order in which they were chosen.</summary>
-    public CatalogItemDto[] Chosen { get; private set; } = [];
 
     public RangeDto[] Ranges { get; private set; } = [];
     public CategoryMatchDto[] Categories { get; private set; } = [];
@@ -99,24 +87,14 @@ public sealed class CreateMixAndMatchModel(
             AcceptedOverlaps);
         ApiCallResult<AddedPromotionDto> result =
             await ReadAccessAsync(Api.AddMixAndMatchAsync(mix, cancellationToken));
-        switch (result.StatusCode)
+        if (result.StatusCode == HttpStatusCode.BadRequest)
         {
-            case HttpStatusCode.Conflict:
-                AddDuplicateNameError();
-                return page;
-            case HttpStatusCode.BadRequest:
-                ModelState.AddModelError(nameof(Price),
-                    $"Enter less than {mix.Quantity} of the dearest product cost at its Base Price. Otherwise nobody would save.");
-                return page;
-            case HttpStatusCode.PreconditionFailed:
-                ErrorMessage = NotCountedMessage;
-                return await LoadAsync(cancellationToken);
+            ModelState.AddModelError(nameof(Price),
+                $"Enter less than {mix.Quantity} of the dearest product cost at its Base Price. Otherwise nobody would save.");
+            return page;
         }
 
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        return ShowResult(result.Value);
+        return await FinishSaveAsync(result, page, cancellationToken, NotCountedMessage);
     }
 
     private static readonly string NotCountedMessage =
@@ -124,20 +102,10 @@ public sealed class CreateMixAndMatchModel(
 
     private static bool IsCounted(CatalogItemDto product) => product.Measure.Unit == Units.Each;
 
-    private static Dictionary<string, string> RouteWith(Guid[] productIds) =>
-        productIds.Length == 0 ? [] : new() { [nameof(Products)] = string.Join(',', productIds) };
-
     private protected override async Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken)
     {
-        List<Guid> productIds = [];
-        foreach (string text in (Products ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!Guid.TryParse(text, out Guid id) || productIds.Contains(id))
-                return BadRequest();
-            productIds.Add(id);
-        }
-
-        if (productIds.Count > PromotionRules.MaxMixProducts || Find?.Length > CatalogLimits.MaxNameLength ||
+        List<Guid>? productIds = ReadProductIds(PromotionRules.MaxMixProducts);
+        if (productIds is null ||
             new[] { RangeId is not null, CategoryId is not null, productIds.Count > 0 }.Count(given => given) > 1)
             return BadRequest();
 
@@ -158,7 +126,7 @@ public sealed class CreateMixAndMatchModel(
         if (CategoryId is { } categoryId)
         {
             ApiCallResult<CategoryPageDto> category =
-                await ReadAccessAsync(catalog.GetCategoryAsync(categoryId, null, cancellationToken));
+                await ReadAccessAsync(Catalog.GetCategoryAsync(categoryId, null, cancellationToken));
             if (category.Value is null)
                 return StaffAccessFilter.Failure(category.StatusCode);
             if (category.Value.IsArchived)
@@ -167,23 +135,14 @@ public sealed class CreateMixAndMatchModel(
             return Page();
         }
 
-        List<CatalogItemDto> chosen = [];
-        foreach (Guid id in productIds)
-        {
-            ApiCallResult<ProductDetailsDto> product =
-                await ReadAccessAsync(catalog.GetProductAsync(id, cancellationToken));
-            if (product.Value is null)
-                return StaffAccessFilter.Failure(product.StatusCode);
-            chosen.Add(product.Value.Item);
-        }
-
-        Chosen = [.. chosen];
+        if (await LoadProductsAsync(productIds, cancellationToken) is { } failure)
+            return failure;
 
         // The search also lists the categories to choose from, which the page needs until something is chosen.
         bool isSearching = !IsFull && !string.IsNullOrWhiteSpace(Find);
         if (isSearching || Chosen.Length == 0)
         {
-            ApiCallResult<FoundProductsDto> matches = await ReadAccessAsync(catalog.SearchProductsAsync(
+            ApiCallResult<FoundProductsDto> matches = await ReadAccessAsync(Catalog.SearchProductsAsync(
                 new ProductSearchDto(Find, null, null, null), null, isSearching ? MaxFound : 1, cancellationToken));
             if (matches.Value is null)
                 return StaffAccessFilter.Failure(matches.StatusCode);

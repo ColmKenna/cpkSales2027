@@ -12,7 +12,7 @@
 <div class="form-row">
     <div class="field">
         <label asp-for="Classification.PrimaryBrandId">Primary brand</label>
-        <select asp-for="Classification.PrimaryBrandId" asp-items="@Options(choices.Brands)" autofocus="@isRefused"
+        <select asp-for="Classification.PrimaryBrandId" asp-items="@Options(choices.Brands)" autofocus="@isRefused" asp-error-key="Classification.AlternativeBrandIds"
                 aria-describedby="@(isRefused ? error : null)">
             <option value="">None</option>
         </select>
@@ -37,7 +37,7 @@
         <div class="options">
             @foreach (ProductListItemDto brand in choices.Brands)
             {
-                <label><input type="checkbox" name="Classification.AlternativeBrandIds" value="@brand.Id" checked="@Model.Classification.AlternativeBrandIds.Contains(brand.Id)" /> @Label(brand)</label>
+                <label><input type="checkbox" name="Classification.AlternativeBrandIds" asp-error-key="Classification.AlternativeBrandIds" aria-describedby="@error" value="@brand.Id" checked="@Model.Classification.AlternativeBrandIds.Contains(brand.Id)" /> @Label(brand)</label>
             }
         </div>
         <span id="@error" asp-validation-for="Classification.AlternativeBrandIds"></span>

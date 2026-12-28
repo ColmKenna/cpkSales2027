@@ -72,10 +72,12 @@ internal static class ProspectEndpoints
     {
         string? address = CompetitorNoteRequest.CleanText(request.Address);
         if (address?.Length > ProspectRules.MaxAddressLength)
-            return Refuse(nameof(request.Address), $"Use at most {ProspectRules.MaxAddressLength} characters.");
+            return ValidationProblems.SingleField(
+                nameof(request.Address), $"Use at most {ProspectRules.MaxAddressLength} characters.");
         string? contact = CompetitorNoteRequest.CleanText(request.MainContact);
         if (contact?.Length > CustomerDirectory.MaxNameLength)
-            return Refuse(nameof(request.MainContact), $"Use at most {CustomerDirectory.MaxNameLength} characters.");
+            return ValidationProblems.SingleField(
+                nameof(request.MainContact), $"Use at most {CustomerDirectory.MaxNameLength} characters.");
 
         // Head Office reads who the rep is, also when no manager ever chose them for anything.
         StaffMember rep = context.GetStaffMember();
@@ -89,7 +91,8 @@ internal static class ProspectEndpoints
         return result.Status switch
         {
             CompleteProspectStatus.NotFound => Results.NotFound(),
-            CompleteProspectStatus.TypeNotAvailable => Refuse(nameof(request.LocationTypeId), "Choose another Location Type."),
+            CompleteProspectStatus.TypeNotAvailable => ValidationProblems.SingleField(
+                nameof(request.LocationTypeId), "Choose another Location Type."),
             CompleteProspectStatus.DetailsChanged or CompleteProspectStatus.Closed => Results.Conflict(),
             _ => Results.Ok(result.Progress)
         };
@@ -138,7 +141,7 @@ internal static class ProspectEndpoints
         CreateProspect request, HttpContext context, ProspectStore store, RepStore reps, CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty)
-            return Refuse(nameof(request.SubmissionId), "Give a submission id.");
+            return ValidationProblems.SingleField(nameof(request.SubmissionId), "Give a submission id.");
         if (NameRules.Validate(request.Name, CustomerDirectory.MaxNameLength, out string name) is { } problem)
             return problem;
         if (ReadRating(
@@ -146,18 +149,21 @@ internal static class ProspectEndpoints
                 out Susceptibility susceptibility, out string? why) is { } ratingProblem)
             return ratingProblem;
         if (CompetitorNoteRequest.Read(request.Sells, out CompetitorNoteEntry[] sells) is { } noteProblem)
-            return Refuse(nameof(request.Sells), noteProblem);
+            return ValidationProblems.SingleField(nameof(request.Sells), noteProblem);
         string? notes = CompetitorNoteRequest.CleanText(request.Notes);
         if (notes?.Length > ProspectRules.MaxNotesLength)
-            return Refuse(nameof(request.Notes), $"Use at most {ProspectRules.MaxNotesLength} characters.");
+            return ValidationProblems.SingleField(
+                nameof(request.Notes), $"Use at most {ProspectRules.MaxNotesLength} characters.");
         if (request.Captured is null ? request.LeadSubmissionId is not null : request.LeadId is not null)
-            return Refuse(nameof(request.LeadId), "Give the lead's id on the website, and its submission id on a tablet.");
+            return ValidationProblems.SingleField(
+                nameof(request.LeadId), "Give the lead's id on the website, and its submission id on a tablet.");
         PositionReading? position = null;
         if (request.Position is { } read)
         {
             if (read is not { Latitude: { } latitude, Longitude: { } longitude, AccuracyMetres: { } metres } ||
                 !PositionRules.IsPosition(latitude, longitude) || !PositionRules.IsAccurate(metres))
-                return Refuse(nameof(request.Position), "Give a position that a device read closely enough.");
+                return ValidationProblems.SingleField(
+                    nameof(request.Position), "Give a position that a device read closely enough.");
             position = new PositionReading(new GeoPosition(latitude, longitude), metres);
         }
 
@@ -177,10 +183,11 @@ internal static class ProspectEndpoints
         return result.Status switch
         {
             CreateProspectStatus.LeadNotFound => Results.NotFound(),
-            CreateProspectStatus.NotInSnapshot => Refuse(nameof(request.Captured), "Name a snapshot of yours."),
+            CreateProspectStatus.NotInSnapshot => ValidationProblems.SingleField(
+                nameof(request.Captured), "Name a snapshot of yours."),
             CreateProspectStatus.TownNotFound when request.Captured is not null =>
                 Results.StatusCode(StatusCodes.Status410Gone),
-            CreateProspectStatus.TownNotFound => Refuse(nameof(request.TownId), "Choose a town."),
+            CreateProspectStatus.TownNotFound => ValidationProblems.SingleField(nameof(request.TownId), "Choose a town."),
             CreateProspectStatus.ProductUnavailable => Results.UnprocessableEntity(),
             CreateProspectStatus.Refused => Results.Conflict(),
             _ when request.Captured is not null => Results.Ok(new SavedCapture(
@@ -195,12 +202,10 @@ internal static class ProspectEndpoints
     {
         susceptibility = chosen.GetValueOrDefault();
         why = CompetitorNoteRequest.CleanText(notes);
-        return !Enum.IsDefined(susceptibility) ? Refuse("Susceptibility", "Choose High, Medium or Low.")
+        return !Enum.IsDefined(susceptibility) ? ValidationProblems.SingleField("Susceptibility", "Choose High, Medium or Low.")
             : why?.Length > ProspectRules.MaxSusceptibilityNotesLength
-                ? Refuse(notesField, $"Use at most {ProspectRules.MaxSusceptibilityNotesLength} characters.")
+                ? ValidationProblems.SingleField(
+                    notesField, $"Use at most {ProspectRules.MaxSusceptibilityNotesLength} characters.")
                 : null;
     }
-
-    private static IResult Refuse(string field, string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [problem] });
 }

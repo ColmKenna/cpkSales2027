@@ -4,7 +4,7 @@
     ReviewedRangeDto[] offered = [.. Model.Ranges.Where(range => range is { CanAdd: true, IsWaiting: false } && !Model.AddedRanges.Contains(range.Id))];
 }
 <section class="card" id="range-review">
-    <span asp-validation-for="AddRangeId"></span>
+    <span id="add-range-error" asp-validation-for="AddRangeId"></span>
     <input type="hidden" name="AsksRanges" value="true" />
     <h2>Range Review</h2>
     <p>Propose whole Ranges to add or remove for this chain. Every change is subject to Head Office confirmation, so nothing changes until they decide.</p>
@@ -69,7 +69,7 @@
         <div class="form-row">
             <div class="field">
                 <label asp-for="AddRangeId">Add a Range</label>
-                <select asp-for="AddRangeId">
+                <select asp-for="AddRangeId" asp-error-key="AddRangeId" aria-describedby="add-range-error">
                     <option value="">Choose a Range</option>
                     @foreach (ReviewedRangeDto range in offered)
                     {

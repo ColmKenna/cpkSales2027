@@ -5,7 +5,7 @@
     ViewData["Title"] = "Planned absences";
     AbsencePageDto data = Model.Data;
     string? Iso(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-    string? describedBy = Model.Problem is null ? null : "absence-problem";
+    bool Invalid(string field) => Model.Problem is not null && ViewData.ModelState[field]?.Errors.Count > 0;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -63,7 +63,7 @@
             <div class="form-row">
                 <div class="field">
                     <label for="rep">Rep</label>
-                    <select id="rep" name="RepId" required aria-describedby="@describedBy">
+                    <select id="rep" name="RepId" required aria-invalid="@(Invalid(nameof(Model.RepId)) ? "true" : null)" aria-describedby="@(Invalid(nameof(Model.RepId)) ? "absence-problem" : null)">
                         <option value="">Choose a rep</option>
                         @foreach (AbsenceRepDto rep in data.Reps)
                         {
@@ -75,16 +75,16 @@
             <div class="form-row">
                 <div class="field">
                     <label for="first-day">First day off</label>
-                    <input id="first-day" name="StartsOn" type="date" required value="@Iso(Model.StartsOn)" aria-describedby="@describedBy" />
+                    <input id="first-day" name="StartsOn" type="date" required value="@Iso(Model.StartsOn)" aria-invalid="@(Invalid(nameof(Model.StartsOn)) ? "true" : null)" aria-describedby="@(Invalid(nameof(Model.StartsOn)) ? "absence-problem" : null)" />
                 </div>
                 <div class="field">
                     <label for="last-day">Last day off</label>
-                    <input id="last-day" name="EndsOn" type="date" required value="@Iso(Model.EndsOn)" min="@Iso(data.Today)" aria-describedby="@describedBy" />
+                    <input id="last-day" name="EndsOn" type="date" required value="@Iso(Model.EndsOn)" min="@Iso(data.Today)" aria-invalid="@(Invalid(nameof(Model.EndsOn)) ? "true" : null)" aria-describedby="@(Invalid(nameof(Model.EndsOn)) ? "absence-problem" : null)" />
                 </div>
                 <div class="field">
                     <label for="hours">Hours off, for part of one day</label>
                     <input id="hours" name="Hours" type="text" inputmode="decimal" autocomplete="off" value="@Model.Hours"
-                           aria-describedby="hours-hint @describedBy" />
+                           aria-invalid="@(Invalid(nameof(Model.Hours)) ? "true" : null)" aria-describedby="hours-hint @(Invalid(nameof(Model.Hours)) ? "absence-problem" : null)" />
                     <small id="hours-hint">Leave this empty for whole days.</small>
                 </div>
             </div>

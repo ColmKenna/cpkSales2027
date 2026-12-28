@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.RateLimiting;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Customer;
 
+[EnableRateLimiting("customer-login")]
 public sealed class SignInModel(BuyerClient api) : PageModel
 {
     public bool Failed { get; private set; }

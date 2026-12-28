@@ -89,14 +89,14 @@
                         <form method="post" asp-page-handler="End" asp-route-status="@current" class="actions">
                             <input type="hidden" name="End" value="@promotion.Id" />
                             <span>@(isLive ? "Draft Orders lose it at once. Submitted Orders keep it." : "It will never start.") You can't undo this.</span>
-                            <button class="btn btn-primary" type="submit" aria-label="@(isLive ? $"End {promotion.Terms.Name} now" : $"Cancel {promotion.Terms.Name} now")">@(isLive ? "End it now" : "Cancel it now")</button>
+                            <button class="btn btn-primary" type="submit" aria-label="@(isLive ? $"End it now, {promotion.Terms.Name}" : $"Cancel it now, {promotion.Terms.Name}")">@(isLive ? "End it now" : "Cancel it now")</button>
                             <a class="btn btn-secondary" asp-page="./Promotions" asp-route-status="@current">Keep it</a>
                         </form>
                     }
                     else
                     {
                         <a class="btn btn-secondary" asp-page="./Promotions" asp-route-status="@current" asp-route-end="@promotion.Id"
-                           aria-label="@(isLive ? $"End {promotion.Terms.Name} early" : $"Cancel {promotion.Terms.Name}")">@(isLive ? "End early" : "Cancel")</a>
+                           aria-label="@(isLive ? $"End early, {promotion.Terms.Name}" : $"Cancel {promotion.Terms.Name}")">@(isLive ? "End early" : "Cancel")</a>
                     }
                 </li>
             }

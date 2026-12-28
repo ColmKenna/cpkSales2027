@@ -154,8 +154,6 @@ public sealed class LocationGapStoreTests : IAsyncLifetime
 
     private async Task AssignAsync(PlaceKey place)
     {
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, Colm.Id))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place, Colm, "manager", [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, Colm);
     }
 }

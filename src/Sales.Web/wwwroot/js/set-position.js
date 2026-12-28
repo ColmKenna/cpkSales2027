@@ -6,12 +6,14 @@
 
     function stop(message) {
         progress.textContent = message;
-        button.disabled = false;
+        button.ariaDisabled = "false";
     }
 
     form.addEventListener("submit", event => {
         event.preventDefault();
-        button.disabled = true;
+        if (button.ariaDisabled === "true")
+            return;
+        button.ariaDisabled = "true";
         progress.textContent = "Finding your position…";
         readPosition(
             coords => {

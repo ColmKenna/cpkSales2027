@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228084542_CoverLocationHistoryQueries";
+    public override string LastMigrationId => "20261228220553_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1536,6 +1536,14 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("NormalizedName")
                     .IsUnique()
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                b.HasIndex("EndedAtUtc", "Id");
+
+                b.HasIndex("EndsOn", "Id")
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                b.HasIndex("StartsOn", "EndsOn")
                     .HasFilter("EndedAtUtc IS NULL");
 
                 b.ToTable("Promotions", t =>
@@ -3502,6 +3510,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("LocationId", "StartsOn")
                     .IsUnique()
                     .HasFilter("IsOneOff = 0");
+
+                b.HasIndex("State", "EndsOn", "LocationId");
+
+                b.HasIndex("State", "ScheduledOn", "LocationId");
 
                 b.ToTable("VisitDues");
             });

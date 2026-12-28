@@ -13,6 +13,9 @@ namespace Sales.Platform.IntegrationTests;
 
 public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"href=""([^""]+)"">Transfer from Colm to Aoife</a>")]
+    private static partial Regex TransferLinkPattern();
+
     private const string Transfers = "/api/v1/staff/manager/territories/transfers";
     private const string Page = "/manager/territories/transfer";
 
@@ -20,9 +23,6 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
 
     [GeneratedRegex(@"<input type=""hidden"" name=""(\w+)"" value=""([^""]*)""")]
     private static partial Regex HiddenField();
-
-    [GeneratedRegex(@"<[^>]+>")]
-    private static partial Regex Tags();
 
     [Fact]
     public async Task Should_ExpandCountiesAndMoveTheRegionWithTheLast_When_TransferringAreas()
@@ -67,7 +67,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
 
         string held = await browser.GetStringAsync($"/manager/territories/county/{area.WicklowId}?repId={aoife.Subject}");
         Assert.Contains("Colm already holds Wicklow.", Text(held));
-        string link = WebUtility.HtmlDecode(Regex.Match(held, @"href=""([^""]+)"">Transfer from Colm to Aoife</a>").Groups[1].Value);
+        string link = WebUtility.HtmlDecode(TransferLinkPattern().Match(held).Groups[1].Value);
         string preview = await browser.GetStringAsync(link);
         Assert.Contains("3 Locations move from Colm to Aoife", Text(preview));
 
@@ -188,8 +188,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     private static string Address(StaffSite.Account from, StaffSite.Account to) =>
         $"{Page}?fromRepId={from.Subject}&toRepId={to.Subject}";
 
-    private static string Text(string html) =>
-        Regex.Replace(WebUtility.HtmlDecode(Tags().Replace(html, " ")), @"\s+", " ");
+    private static string Text(string html) => VisibleText(html, decode: true);
 
     /// <summary>The hidden fields of the form that confirms the transfer, which comes last.</summary>
     private static (string, string)[] Hidden(string html) =>
@@ -223,10 +222,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         CoverageStore store = scope.ServiceProvider.GetRequiredService<CoverageStore>();
-        AssignmentImpact impact = (await store.PreviewAsync(place, rep.Subject))!;
-        Assert.Equal(AssignStatus.Assigned, await store.AssignAsync(
-            place, new StaffMember(rep.Subject, rep.Name!, rep.Email), "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await store.AssignFromPreviewAsync(place, new StaffMember(rep.Subject, rep.Name!, rep.Email));
     }
 
     private Task<bool> AddLocationAsync(int townId) => WithDbAsync(async db =>

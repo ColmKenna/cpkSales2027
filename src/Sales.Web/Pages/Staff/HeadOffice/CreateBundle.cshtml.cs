@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -9,10 +8,8 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 ///     enough of them.
 /// </summary>
 public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeCatalogClient catalog)
-    : PromotionFormModel(api)
+    : ProductListPromotionFormModel(api, catalog)
 {
-    private const int MaxFound = 20;
-
     /// <summary>A product as the form asked for it.</summary>
     public sealed class BundleItem
     {
@@ -25,20 +22,10 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
         public string? Unit { get; set; }
     }
 
-    /// <summary>The ids of the products in the bundle, with commas between them.</summary>
-    [BindProperty(SupportsGet = true)] public string? Products { get; set; }
-
-    [BindProperty(SupportsGet = true)] public string? Find { get; set; }
-
     [BindProperty] public List<BundleItem> Items { get; set; } = [];
 
     /// <summary>What one set costs, as text with a decimal point.</summary>
     [BindProperty] public string? Price { get; set; }
-
-    public string? ErrorMessage { get; private set; }
-
-    /// <summary>The products in the bundle, in the order in which they were chosen.</summary>
-    public CatalogItemDto[] Chosen { get; private set; } = [];
 
     public ProductMatchesDto? Found { get; private set; }
 
@@ -118,55 +105,20 @@ public sealed class CreateBundleModel(HeadOfficePromotionClient api, HeadOfficeC
         NewBundleDto bundle, IActionResult page, CancellationToken cancellationToken)
     {
         ApiCallResult<AddedPromotionDto> result = await Api.AddBundleAsync(bundle, cancellationToken);
-        switch (result.StatusCode)
-        {
-            case HttpStatusCode.Conflict:
-                AddDuplicateNameError();
-                return page;
-            case HttpStatusCode.PreconditionFailed:
-                ErrorMessage = UnitChangedMessage;
-                return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        return ShowResult(result.Value);
+        return await FinishSaveAsync(result, page, cancellationToken, UnitChangedMessage);
     }
-
-    private const string UnitChangedMessage =
-        "Someone else changed the unit of a product while you had the page open, so nothing was saved. " +
-        "Check the quantities in the units shown now.";
-
-    private static Dictionary<string, string> RouteWith(Guid[] productIds) =>
-        productIds.Length == 0 ? [] : new() { [nameof(Products)] = string.Join(',', productIds) };
 
     private protected override async Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken)
     {
-        List<Guid> productIds = [];
-        foreach (string text in (Products ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!Guid.TryParse(text, out Guid id) || productIds.Contains(id))
-                return BadRequest();
-            productIds.Add(id);
-        }
-
-        if (productIds.Count > PromotionRules.MaxBundleProducts || Find?.Length > CatalogLimits.MaxNameLength)
+        List<Guid>? productIds = ReadProductIds(PromotionRules.MaxBundleProducts);
+        if (productIds is null)
             return BadRequest();
 
-        List<CatalogItemDto> chosen = [];
-        foreach (Guid id in productIds)
-        {
-            ApiCallResult<ProductDetailsDto> product = await catalog.GetProductAsync(id, cancellationToken);
-            if (product.Value is null)
-                return StaffAccessFilter.Failure(product.StatusCode);
-            chosen.Add(product.Value.Item);
-        }
-
-        Chosen = [.. chosen];
+        if (await LoadProductsAsync(productIds, cancellationToken) is { } failure)
+            return failure;
         if (!IsFull && !string.IsNullOrWhiteSpace(Find))
         {
-            ApiCallResult<FoundProductsDto> matches = await catalog.SearchProductsAsync(
+            ApiCallResult<FoundProductsDto> matches = await Catalog.SearchProductsAsync(
                 new ProductSearchDto(Find, null, null, null), null, MaxFound, cancellationToken);
             if (matches.Value is null)
                 return StaffAccessFilter.Failure(matches.StatusCode);

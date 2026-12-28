@@ -128,10 +128,7 @@ internal static class RepHomeEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Day is not { } day)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.Day)] = ["Give the day of the visits."]
-            });
+            return ValidationProblems.SingleField(nameof(request.Day), "Give the day of the visits.");
         return await store.MoveInSequenceAsync(
             new VisitStop(locationId, request.OneOffId),
             user.FindFirstValue("sub")!,
@@ -180,10 +177,7 @@ internal static class RepHomeEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Day is not { } day)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.Day)] = ["Give the day that the visit is on."]
-            });
+            return ValidationProblems.SingleField(nameof(request.Day), "Give the day that the visit is on.");
         return LocationProfileEndpoints.CheckVisits(everyWeeks: null, request.Minutes) ??
             Describe(await store.SetDurationAsync(
                 locationId, user.FindFirstValue("sub")!, day, request.Minutes, request.OneOffId, cancellationToken));
@@ -196,8 +190,7 @@ internal static class RepHomeEndpoints
                 Results.Ok(new ScheduledVisit(
                     result.Location!, result.DueBy, result.TownId, result.Campaigns ?? [], result.OneOff)),
             ScheduleVisitStatus.NotFound => Results.NotFound(),
-            ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
-                new Dictionary<string, string[]> { [nameof(SetVisitDay.Day)] = [result.Problem!] }),
+            ScheduleVisitStatus.NotAllowed => ValidationProblems.SingleField(nameof(SetVisitDay.Day), result.Problem!),
             _ => Results.Conflict()
         };
 

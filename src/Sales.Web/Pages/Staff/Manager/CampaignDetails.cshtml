@@ -73,7 +73,7 @@
     }
     <h3 id="outcomes-heading">Outcomes</h3>
     <div class="table-scroll" role="region" aria-labelledby="outcomes-heading" tabindex="0">
-        <table class="table">
+        <table class="table" aria-labelledby="outcomes-heading">
             <thead>
                 <tr>
                     <th scope="col">Outcome</th>
@@ -85,7 +85,7 @@
                 @foreach ((CampaignOutcomeDto? outcome, int count) in details.OutcomeCounts)
                 {
                     <tr>
-                        <td class="cell-wrap">@(outcome?.Name ?? "No outcome yet")</td>
+                        <th scope="row" class="cell-wrap">@(outcome?.Name ?? "No outcome yet")</th>
                         <td class="cell-wrap">@outcome?.EffectText</td>
                         <td>@count</td>
                     </tr>

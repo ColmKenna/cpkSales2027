@@ -59,7 +59,7 @@
                 @foreach (ChainBranchDto branch in branches)
                 {
                     BranchQuantityDto? own = line is null ? null : Array.Find(line.Adjustments, a => a.BranchId == branch.Id);
-                    <td><input data-branch="@branch.Id" class="@(own is null ? null : "adjusted")" value="@(own is null ? shared : Units.Format(own.Quantity))" type="text" inputmode="@Units.InputMode(unit)" autocomplete="off" aria-label="@branch.Name, @name" aria-describedby="@(own is null ? null : "adjusted-note")" /></td>
+                    <td><input data-branch="@branch.Id" class="@(own is null ? null : "adjusted")" value="@(own is null ? shared : Units.Format(own.Quantity))" type="text" inputmode="@Units.InputMode(unit)" autocomplete="off" aria-label="@branch.Name, @branch.Town, @name@(Units.LabelSuffix(unit))" aria-describedby="@(own is null ? null : "adjusted-note")" /></td>
                 }
             }
             else
@@ -101,7 +101,7 @@
     <p>Enter a quantity under <strong>All</strong>, then change the branches that need something else. A changed branch keeps its own quantity, shown in bold, when you change <strong>All</strong>. Empty its box to give it the same as the others again, or enter 0 to give it none. The arrow keys and Enter move between the boxes.</p>
     <span id="adjusted-note" hidden>Adjusted for this branch</span>
     <p class="grid-status">
-        <span id="grid-status" role="status">Changes are saved when you leave a box.</span>
+        <span id="grid-status" role="status" tabindex="-1">Changes are saved when you leave a box.</span>
         <button class="btn btn-secondary" type="button" id="grid-retry" hidden>Try again</button>
     </p>
     @if (Model.IsEmpty)
@@ -111,7 +111,7 @@
     else
     {
         <div class="table-scroll" role="region" aria-label="Quantities by product and branch" tabindex="0">
-            <table class="table">
+            <table class="table" aria-label="Quantities by product and branch">
                 <thead>
                     <tr>
                         <th scope="col">Product</th>

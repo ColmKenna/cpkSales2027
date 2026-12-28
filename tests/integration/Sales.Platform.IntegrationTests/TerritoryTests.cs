@@ -11,6 +11,12 @@ namespace Sales.Platform.IntegrationTests;
 
 public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"Aoife \(via Rathdrum\)")]
+    private static partial Regex RathdrumOwnerPattern();
+
+    [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]
+    private static partial Regex NextPageLinkPattern();
+
     private const string Territories = "/api/v1/staff/manager/territories";
     private const string Page = "/manager/territories";
 
@@ -50,7 +56,7 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains("Arklow Colm (via Wicklow)", saved);
 
         string rathdrum = Text(await browser.GetStringAsync($"{Page}?townId={area.RathdrumId}"));
-        Assert.Equal(23, Regex.Count(rathdrum, @"Aoife \(via Rathdrum\)"));
+        Assert.Equal(23, RathdrumOwnerPattern().Count(rathdrum));
         Assert.Contains("Shop 00 (Murphy", rathdrum);
         Assert.Contains("Colm (via Wicklow)", Text(await browser.GetStringAsync($"{Page}?townId={area.ArklowId}")));
     }
@@ -203,7 +209,7 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
         using HttpClient browser = Manager();
 
         string first = await browser.GetStringAsync($"{Page}?townId={area.RathdrumId}");
-        string next = Regex.Match(first, @"href=""([^""]+)"">Next page</a>").Groups[1].Value;
+        string next = NextPageLinkPattern().Match(first).Groups[1].Value;
         string last = await browser.GetStringAsync(WebUtility.HtmlDecode(next));
 
         Assert.DoesNotContain("Shop 50", first);
@@ -239,7 +245,7 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
     }
 
     private static string Text(string html) =>
-        Regex.Replace(WebUtility.HtmlDecode(TagsAndSpace().Replace(html, " ")), @"\s+", " ");
+        Flat(WebUtility.HtmlDecode(TagsAndSpace().Replace(html, " ")));
 
     private static async Task AssignAsync(HttpClient browser, string page, StaffSite.Account rep)
     {

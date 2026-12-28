@@ -141,12 +141,7 @@ public sealed class RepLocationTests(StaffSite site) : IClassFixture<StaffSite>
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         CoverageStore coverage = scope.ServiceProvider.GetRequiredService<CoverageStore>();
-        AssignmentImpact impact = (await coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
-            place,
-            new StaffMember(repId, "Rep", null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await coverage.AssignFromPreviewAsync(place, new StaffMember(repId, "Rep", null));
     }
 
     // Nothing in the site records orders yet, so this one is saved directly.

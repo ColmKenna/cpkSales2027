@@ -59,34 +59,16 @@ internal sealed class RestrictionGroupStore(OrderingDbContext db)
         return await FindAsync(groupId, cancellationToken);
     }
 
-    public async Task<DeleteRestrictionGroupResult> DeleteAsync(
-        int groupId, CancellationToken cancellationToken = default)
-    {
-        RestrictionGroup? group = await db.RestrictionGroups
-            .SingleOrDefaultAsync(g => g.Id == groupId, cancellationToken);
-        if (group is null)
-            return new DeleteRestrictionGroupResult(DeleteRestrictionGroupStatus.NotFound);
-
-        db.Remove(group);
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            return new DeleteRestrictionGroupResult(
-                DeleteRestrictionGroupStatus.Deleted,
-                new RestrictionGroupSummary(group.Id, group.Name, group.IsArchived, 0, 0));
-        }
-        catch (DbUpdateException exception)
-        {
-            db.ChangeTracker.Clear();
-            if (exception is DbUpdateConcurrencyException)
-                return new DeleteRestrictionGroupResult(DeleteRestrictionGroupStatus.NotFound);
-
-            // The foreign keys decide, so a product or permission that is added at the same moment is not missed.
-            if (await FindAsync(groupId, cancellationToken) is { ProductCount: > 0 } or { RepCount: > 0 })
-                return new DeleteRestrictionGroupResult(DeleteRestrictionGroupStatus.InUse);
-            throw;
-        }
-    }
+    public Task<DeleteRestrictionGroupResult> DeleteAsync(
+        int groupId, CancellationToken cancellationToken = default) =>
+        db.DeleteIfUnusedAsync(
+            db.RestrictionGroups.Where(g => g.Id == groupId),
+            async () => await FindAsync(groupId, cancellationToken) is { ProductCount: > 0 } or { RepCount: > 0 },
+            group => new DeleteRestrictionGroupResult(DeleteRestrictionGroupStatus.Deleted,
+                new RestrictionGroupSummary(group.Id, group.Name, group.IsArchived, 0, 0)),
+            new DeleteRestrictionGroupResult(DeleteRestrictionGroupStatus.NotFound),
+            new DeleteRestrictionGroupResult(DeleteRestrictionGroupStatus.InUse),
+            cancellationToken);
 
     private Task<RestrictionGroupSummary?> FindAsync(int groupId, CancellationToken cancellationToken) =>
         Summaries(db.RestrictionGroups.Where(g => g.Id == groupId)).SingleOrDefaultAsync(cancellationToken);
