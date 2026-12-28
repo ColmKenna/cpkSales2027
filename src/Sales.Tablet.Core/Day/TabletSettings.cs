@@ -8,7 +8,7 @@ public sealed record TabletSettings(Uri IdentityServer, Uri SalesApi, string Fol
     /// <summary>The identity server knows the app by this id, and opens it with this address after a sign-in.</summary>
     public const string ClientId = "sales-tablet";
 
-    public const string RedirectScheme = "com.cpksales.tablet";
+    public const string RedirectScheme = "com.cpk.tablet";
     public const string RedirectUri = RedirectScheme + ":/signin";
 }
 

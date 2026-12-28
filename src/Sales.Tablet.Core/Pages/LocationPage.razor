@@ -1,5 +1,5 @@
 @page "/locations/{Id:int}"
-@inject TabletDay Day
+@inherits DayView
 
 @if (Day.Snapshot!.Locations.FirstOrDefault(row => row.Match.Id == Id) is not { } location)
 {

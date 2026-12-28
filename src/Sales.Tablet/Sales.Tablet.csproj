@@ -13,7 +13,7 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <ApplicationTitle>Field Sales</ApplicationTitle>
-        <ApplicationId>com.cpksales.tablet</ApplicationId>
+        <ApplicationId>com.cpk.tablet</ApplicationId>
         <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
         <ApplicationVersion>1</ApplicationVersion>
         <AndroidPackageFormat>apk</AndroidPackageFormat>

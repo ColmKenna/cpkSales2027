@@ -78,7 +78,7 @@ void AddSalesSample()
         .WithEnvironment("Seed__Clients__sales-spa-bff__Secret", spaBffClientSecret)
         // The tablet app, which src/Sales.Tablet has the same two values for.
         .WithEnvironment("Seed__NativeClients__sales-tablet__DisplayName", "Sales Tablet App")
-        .WithEnvironment("Seed__NativeClients__sales-tablet__RedirectUri", "com.cpksales.tablet:/signin")
+        .WithEnvironment("Seed__NativeClients__sales-tablet__RedirectUri", "com.cpk.tablet:/signin")
         .WithEnvironment("Seed__TestUserPassword", testUserPassword)
         // A Sales Manager chooses the reps who cover each territory.
         .WithEnvironment("RoleDirectories__0__Role", "Field Salesperson")

@@ -2,42 +2,72 @@ name: Tablet trial
 on:
   push:
     branches: [claude/project-thread-dj88wg]
+concurrency: { group: tablet-trial, cancel-in-progress: true }
 jobs:
   tablet:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '11.0.x' }
       - uses: actions/setup-java@v4
         with: { distribution: microsoft, java-version: '21' }
-      - run: dotnet workload install maui-android
-      - run: ls $ANDROID_HOME/platforms $ANDROID_HOME/build-tools
-      - run: dotnet build src/Sales.Tablet -t:InstallAndroidDependencies -p:AndroidSdkDirectory=$ANDROID_HOME -p:AcceptAndroidSDKLicenses=true
-      - run: dotnet build src/Sales.Tablet
-      - run: find src/Sales.Tablet/bin -name "*.apk" | xargs ls -la
-      - uses: actions/upload-artifact@v4
-        with: { name: tablet-app, path: "src/Sales.Tablet/bin/Debug/net11.0-android/*-Signed.apk" }
-      - name: Emulator
+      - run: echo "$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools" | tr ':' '\n' >> $GITHUB_PATH
+      - name: Download the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
-          yes | sdkmanager "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64" > /dev/null
-          echo no | avdmanager create avd -n tablet -k "system-images;android-35;google_apis;x86_64" -d pixel_tablet
-          nohup emulator -avd tablet -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > emulator.log 2>&1 &
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          adb install src/Sales.Tablet/bin/Debug/net11.0-android/*-Signed.apk
+          (yes || true) | sdkmanager "emulator" "platform-tools" "system-images;android-35;google_apis;x86_64" > /dev/null
+      - name: Start the servers
+        run: |
+          export SSL_CERT_DIR="$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs"
+          echo "SSL_CERT_DIR=$SSL_CERT_DIR" >> "$GITHUB_ENV"
+          dotnet dev-certs https --trust || true
+          password="T7!a$(openssl rand -hex 16)"; echo "::add-mask::$password"
+          for s in sql-password seed-sysadmin-password razor-client-secret spa-bff-client-secret seed-test-user-password; do
+            dotnet user-secrets set "Parameters:$s" "$password" --project src/AppHost > /dev/null; done
+          echo "E2E_USER_PASSWORD=$password" >> "$GITHUB_ENV"
+          dotnet build src/AppHost -v q
+          nohup dotnet run --project src/AppHost --no-build > apphost.log 2>&1 &
+          for u in https://localhost:7201/.well-known/openid-configuration https://localhost:7203; do
+            curl --silent --fail --output /dev/null --retry 100 --retry-delay 3 --retry-max-time 300 --retry-all-errors $u; done
+          sql=$(docker ps --format '{{.ID}} {{.Image}}' | grep mssql | cut -d' ' -f1)
+          docker exec $sql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$password" -d IdentityDb -Q "
+            IF NOT EXISTS (SELECT 1 FROM AspNetRoles WHERE Name='Field Salesperson') INSERT AspNetRoles(Id,Name,NormalizedName) VALUES('fs','Field Salesperson','FIELD SALESPERSON');
+            INSERT AspNetUserRoles(UserId,RoleId) SELECT u.Id,r.Id FROM AspNetUsers u, AspNetRoles r WHERE u.UserName='testuser@example.com' AND r.Name='Field Salesperson';"
+      - run: dotnet workload install maui-android
+      - run: dotnet build src/Sales.Tablet -t:InstallAndroidDependencies -p:AndroidSdkDirectory=$ANDROID_HOME -p:AcceptAndroidSDKLicenses=true
+      - run: dotnet build src/Sales.Tablet
+      - uses: actions/upload-artifact@v4
+        with: { name: tablet-app, path: "src/Sales.Tablet/bin/Debug/net11.0-android/*-Signed.apk" }
+      - name: Start the emulator
+        timeout-minutes: 8
+        run: |
           mkdir -p shots
-          adb logcat -c
-          adb shell monkey -p com.cpksales.tablet -c android.intent.category.LAUNCHER 1
-          sleep 40
-          adb exec-out screencap -p > shots/start.png
-          adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml shots/ui.xml
-          adb logcat -d > shots/logcat.txt
+          echo no | avdmanager create avd -n tablet -k "system-images;android-35;google_apis;x86_64" -d pixel_tablet
+          nohup emulator -avd tablet -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > shots/emulator.log 2>&1 &
+          for i in $(seq 100); do [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done
+          adb devices; adb shell getprop ro.build.version.release
+      - name: Install the app
+        timeout-minutes: 4
+        run: |
+          adb root; sleep 3; adb wait-for-device
+          echo "_ --disable-fre --no-first-run --no-default-browser-check --ignore-certificate-errors" > cl
+          adb push cl /data/local/tmp/chrome-command-line; adb shell chmod 644 /data/local/tmp/chrome-command-line
+          adb shell am set-debug-app --persistent com.android.chrome || true
+          adb install src/Sales.Tablet/bin/Debug/net11.0-android/*-Signed.apk
+          adb reverse tcp:7201 tcp:7201; adb reverse tcp:7202 tcp:7202
           adb shell pm list packages | grep -i chrome
-          grep -o 'text="[^"]*"' shots/ui.xml | head -30
+      - name: Use it
+        timeout-minutes: 8
+        run: |
+          mkdir -p /tmp/pw && npm --prefix /tmp/pw i playwright-core > /dev/null
+          adb logcat -c
+          NODE_PATH=/tmp/pw/node_modules node .github/tablet-trial.js
+      - if: always()
+        timeout-minutes: 2
+        run: timeout 60 adb logcat -d > shots/logcat.txt; cp apphost.log shots/ || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: shots }

@@ -183,6 +183,15 @@ public sealed class Browser(HttpClient client) : IDisposable
         return response.StatusCode;
     }
 
+    /// <summary>Asks to sign in to an application, and returns the code that its own address is opened with.</summary>
+    public async Task<string> CodeSentToAsync(string path, string redirectUri)
+    {
+        using HttpResponseMessage response = await client.GetAsync(path);
+        string address = response.Headers.Location!.OriginalString;
+        Assert.StartsWith(redirectUri + "?", address);
+        return QueryHelpers.ParseQuery(address[redirectUri.Length..])["code"].ToString();
+    }
+
     /// <summary>Clears the checkbox whose label starts with this text.</summary>
     public void Clear(string labelText)
     {

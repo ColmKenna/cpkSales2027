@@ -63,7 +63,7 @@ public sealed class SignInClient(
             result.User.FindFirst("name")?.Value ?? "Signed in",
             timeProvider.GetUtcNow(),
             result.AccessToken,
-            result.AccessTokenExpiration,
+            timeProvider.GetUtcNow().AddSeconds(result.TokenResponse.ExpiresIn),
             result.RefreshToken));
     }
 
@@ -81,7 +81,7 @@ public sealed class SignInClient(
             return new SignInResult(SignInStatus.Done, session with
             {
                 AccessToken = result.AccessToken,
-                AccessTokenExpiresAt = result.AccessTokenExpiration,
+                AccessTokenExpiresAt = timeProvider.GetUtcNow().AddSeconds(result.ExpiresIn),
                 RefreshToken = result.RefreshToken
             });
 

@@ -35,6 +35,8 @@
     <ItemGroup>
         <ProjectReference Include="..\..\..\src\Sales.Api\Sales.Api.csproj" />
         <ProjectReference Include="..\..\..\src\Sales.Web\Sales.Web.csproj" />
+        <!-- It has the same shared types as Sales.Web, so tests name it with "extern alias". -->
+        <ProjectReference Include="..\..\..\src\Sales.Tablet.Core\Sales.Tablet.Core.csproj" Aliases="Tablet" />
         <ProjectReference Include="..\..\..\src\Sales.Spa.Bff\Sales.Spa.Bff.csproj" />
     </ItemGroup>
 

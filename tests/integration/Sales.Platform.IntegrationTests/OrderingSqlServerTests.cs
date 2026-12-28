@@ -2702,7 +2702,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 ScheduleVisitStatus.Saved,
                 (await schedule.SetDayAsync(shop, colm.Id, null, today, isLateConfirmed: false, oneOffId)).Status);
         Assert.Equal(1, (await schedule.MoveInSequenceAsync(
-            new VisitStop(shop, id), colm.Id, today, new VisitStop(shop)))!.Number);
+            new Api.Features.Visits.VisitStop(shop, id), colm.Id, today, new Api.Features.Visits.VisitStop(shop)))!.Number);
         Assert.Equal([id, null], (await home.ReadTodayAsync(colm.Id)).Visits.Select(visit => visit.Due.OneOff?.Id));
         var workingDays = new RepWorkingDayStore(db, new RepStore(db));
         Assert.Equal(2, (await new PlannerStore(db, new LocationSetupStore(db), workingDays, calendar)

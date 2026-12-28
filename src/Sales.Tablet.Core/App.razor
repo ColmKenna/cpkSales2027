@@ -1,7 +1,6 @@
 @* The whole app: signing in, downloading the day, or the day itself. *@
 @using Sales.Tablet.Core.Pages
-@implements IDisposable
-@inject TabletDay Day
+@inherits DayView
 
 @switch (Day.State)
 {
@@ -24,7 +23,6 @@
 @code {
     protected override async Task OnInitializedAsync()
     {
-        Day.Changed += Refresh;
         if (Day.State == DayState.Starting)
             await Day.StartAsync();
     }
@@ -34,8 +32,4 @@
         Day.CheckWindow();
         return Task.CompletedTask;
     }
-
-    private void Refresh() => _ = InvokeAsync(StateHasChanged);
-
-    public void Dispose() => Day.Changed -= Refresh;
 }
