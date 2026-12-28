@@ -1,0 +1,66 @@
+@page "/prospects/{Id:guid}"
+@inherits DayView
+
+@if (Day.Prospects.Find(Id) is not { } prospect)
+{
+    <h1 tabindex="-1">Prospect not on this tablet</h1>
+    <p>A Prospect stays here for a week after it was sent. <a href="leads">See your Leads and Prospects</a></p>
+}
+else
+{
+    string title = prospect.State != WorkState.InProgress ? "Prospect" : prospect.SavedAt is null ? "New Prospect" : "Edit Prospect";
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="leads">Leads and Prospects</a>
+        <span aria-current="page">@title</span>
+    </nav>
+    <h1 tabindex="-1" @ref="_heading">@title</h1>
+    @if (prospect.State == WorkState.InProgress)
+    {
+        <ProspectForm @key="prospect.Id" Prospect="prospect" Saved="ShowSavedAsync" />
+    }
+    else
+    {
+        <WorkActions @key="prospect.Id" Work="prospect">
+            <Outcome>
+                <p>Open it on the website to complete its details, or to record a Call or an Order there.</p>
+            </Outcome>
+        </WorkActions>
+        <section class="card">
+            <h2>Details</h2>
+            <dl class="summary">
+                <dt>Name</dt>
+                <dd>@prospect.Name</dd>
+                <dt>Town</dt>
+                <dd>@prospect.Town!.Name, @prospect.Town.County, @prospect.Town.Region</dd>
+                @if (prospect.LeadText is { } lead)
+                {
+                    <dt>From your Lead</dt>
+                    <dd>@lead</dd>
+                }
+                <dt>Susceptibility</dt>
+                <dd class="typed">@prospect.Susceptibility@(string.IsNullOrWhiteSpace(prospect.SusceptibilityNotes) ? null : $". {prospect.SusceptibilityNotes.Trim()}")</dd>
+                @if (prospect.Sells.Count > 0)
+                {
+                    <dt>What they sell</dt>
+                    <dd><NoteList Notes="prospect.Sells" /></dd>
+                }
+                <dt>Notes</dt>
+                <dd class="typed">@(string.IsNullOrWhiteSpace(prospect.Notes) ? "None" : prospect.Notes.Trim())</dd>
+                <dt>Position</dt>
+                <dd>@(prospect.Position?.Text ?? "None")</dd>
+                <dt>Recorded</dt>
+                <dd>@WorkText.Format(prospect.SavedAt!.Value)</dd>
+            </dl>
+        </section>
+        <p><a href="leads">See your Leads and Prospects</a></p>
+    }
+}
+
+@code {
+    private ElementReference _heading;
+
+    [Parameter] public Guid Id { get; set; }
+
+    private Task ShowSavedAsync() => _heading.FocusAsync().AsTask();
+}

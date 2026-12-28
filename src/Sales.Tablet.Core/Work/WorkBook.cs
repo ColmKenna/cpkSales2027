@@ -1,10 +1,65 @@
 namespace Sales.Tablet.Core.Work;
 
+/// <summary>What the signed-in rep recorded on this tablet of one kind, whatever that is.</summary>
+public abstract class WorkBook
+{
+    /// <summary>What it has: see <see cref="CapturedWork.Kind" />.</summary>
+    internal abstract string Kind { get; }
+
+    /// <summary>Something that a list shows has changed.</summary>
+    public event Action? Changed;
+
+    /// <summary>Everything in it, latest first.</summary>
+    internal abstract IEnumerable<CapturedWork> Work { get; }
+
+    /// <summary>What the next Sync sends, in the order in which the rep saved it.</summary>
+    internal IEnumerable<CapturedWork> WorkToSend =>
+        Work.Where(item => item.State == WorkState.Ready).OrderBy(item => item.SavedAt);
+
+    /// <summary>How many of them can't be read.</summary>
+    public int Unreadable { get; protected set; }
+
+    /// <summary>Why the last change is not saved, or null.</summary>
+    public string? Problem { get; protected set; }
+
+    /// <summary>Whether something is of the kind that this has.</summary>
+    internal abstract bool Has(CapturedWork work);
+
+    public abstract Task OpenAsync(string repId);
+
+    /// <summary>Hides what the rep recorded. It stays on the tablet.</summary>
+    public abstract void Close();
+
+    /// <summary>Counts what was not sent from this tablet, whoever recorded it.</summary>
+    internal abstract Task<int> CountUnsentHereAsync();
+
+    /// <summary>Lets the next Sync send something that the server refused again, exactly as it is.</summary>
+    public abstract Task RequeueAsync(CapturedWork work);
+
+    /// <summary>Opens something that was not sent for changes. It is not sent until the rep saves it again.</summary>
+    public abstract Task EditAsync(CapturedWork work);
+
+    /// <summary>Deletes something that nobody else can have.</summary>
+    public abstract Task DiscardAsync(CapturedWork work);
+
+    /// <summary>
+    ///     Sends something, and saves what became of it. Before it leaves, the tablet notes that it may have arrived, in case
+    ///     the app stops before there is an answer.
+    /// </summary>
+    internal abstract Task<UploadResult> SendAsync(CapturedWork work, Func<Task<UploadResult>> send);
+
+    /// <summary>Deletes what the server has had for a while.</summary>
+    internal abstract Task ForgetSentAsync();
+
+    protected void RaiseChanged() => Changed?.Invoke();
+}
+
 /// <summary>
-///     The Calls, or the Orders, that the signed-in rep recorded on this tablet. What they type is saved as they type it, so
-///     that closing the app loses nothing.
+///     The Calls, or anything else of one kind, that the signed-in rep recorded on this tablet. What they type is saved as
+///     they type it, so that closing the app loses nothing.
 /// </summary>
-public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider) where T : CapturedWork
+public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider timeProvider) : WorkBook
+    where T : CapturedWork
 {
     /// <summary>For how long something that the server has stays on the tablet.</summary>
     public static readonly TimeSpan KeepSentFor = TimeSpan.FromDays(7);
@@ -16,8 +71,8 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
     // One that the rep began and has said nothing on. It is only kept once they do.
     private T? _started;
 
-    /// <summary>Something that a list shows has changed.</summary>
-    public event Action? Changed;
+    internal override string Kind => kind;
+    internal override IEnumerable<CapturedWork> Work => All;
 
     /// <summary>Latest first.</summary>
     public IEnumerable<T> All => _items.OrderByDescending(item => item.SavedAt ?? item.StartedAt);
@@ -25,18 +80,13 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
     public IEnumerable<T> Unsent => All.Where(item => item.IsUnsent);
 
     /// <summary>What the next Sync sends, in the order in which the rep saved them.</summary>
-    public IEnumerable<T> Ready =>
-        _items.Where(item => item.State == WorkState.Ready).OrderBy(item => item.SavedAt);
-
-    /// <summary>How many of them can't be read.</summary>
-    public int Unreadable { get; private set; }
-
-    /// <summary>Why the last change is not saved, or null.</summary>
-    public string? Problem { get; private set; }
+    public IEnumerable<T> Ready => WorkToSend.Cast<T>();
 
     protected DateTimeOffset Now => timeProvider.GetLocalNow();
 
-    public async Task OpenAsync(string repId)
+    internal override bool Has(CapturedWork work) => work is T;
+
+    public override async Task OpenAsync(string repId)
     {
         (List<T> items, int unreadable) = await files.ReadAsync(repId);
         Close();
@@ -44,11 +94,9 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
         Unreadable = unreadable;
     }
 
-    /// <summary>Counts what was not sent from this tablet, whoever recorded it.</summary>
-    internal Task<int> CountUnsentHereAsync() => files.CountUnsentAsync();
+    internal override Task<int> CountUnsentHereAsync() => files.CountUnsentAsync();
 
-    /// <summary>Hides what the rep recorded. It stays on the tablet.</summary>
-    public void Close()
+    public override void Close()
     {
         _items.Clear();
         (_started, Unreadable, Problem) = (null, 0, null);
@@ -97,47 +145,41 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
         {
             _writing.Release();
             if (isNew || Problem != before)
-                Changed?.Invoke();
+                RaiseChanged();
         }
     }
 
     /// <summary>Saves something finished, so that the next Sync sends it.</summary>
     public Task<bool> FinishAsync(T item) => MakeReadyAsync(item, SavedAtOf(item, Now));
 
-    /// <summary>Lets the next Sync send something that the server refused again, exactly as it is.</summary>
-    public async Task RequeueAsync(T item)
+    public override async Task RequeueAsync(CapturedWork work)
     {
-        if (item.State == WorkState.Refused)
-            await MakeReadyAsync(item, item.SavedAt);
+        if (work.State == WorkState.Refused)
+            await MakeReadyAsync((T)work, work.SavedAt);
     }
 
-    /// <summary>Opens something that was not sent for changes. It is not sent until the rep saves it again.</summary>
-    public async Task EditAsync(T item)
+    public override async Task EditAsync(CapturedWork work)
     {
-        if (!item.CanEdit)
+        if (!work.CanEdit)
             return;
 
-        item.State = WorkState.InProgress;
-        await KeepAsync(item);
-        Changed?.Invoke();
+        work.State = WorkState.InProgress;
+        await KeepAsync((T)work);
+        RaiseChanged();
     }
 
-    /// <summary>Deletes something that the rep is still writing, or that the server refused.</summary>
-    public async Task DiscardAsync(T item)
+    public override async Task DiscardAsync(CapturedWork work)
     {
-        if (!item.CanDelete)
+        if (!work.CanDelete)
             return;
 
-        await RemoveAsync(item);
-        Changed?.Invoke();
+        await RemoveAsync((T)work);
+        RaiseChanged();
     }
 
-    /// <summary>
-    ///     Sends something, and saves what became of it. Before it leaves, the tablet notes that it may have arrived, in case
-    ///     the app stops before there is an answer.
-    /// </summary>
-    internal async Task<UploadResult> SendAsync(T item, Func<Task<UploadResult>> send)
+    internal override async Task<UploadResult> SendAsync(CapturedWork work, Func<Task<UploadResult>> send)
     {
+        var item = (T)work;
         bool mayHaveArrived = item.MayHaveArrived;
         item.MayHaveArrived = true;
         if (!await KeepAsync(item))
@@ -155,12 +197,11 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
 
         // If this can't be saved, the next Sync sends it again, and the server finds that it has it.
         await KeepAsync(item);
-        Changed?.Invoke();
+        RaiseChanged();
         return result;
     }
 
-    /// <summary>Deletes what the server has had for a while.</summary>
-    internal async Task ForgetSentAsync()
+    internal override async Task ForgetSentAsync()
     {
         DateTimeOffset before = Now - KeepSentFor;
         foreach (T item in _items.Where(item => !item.IsUnsent && item.SavedAt < before).ToArray())
@@ -174,7 +215,7 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
         bool isSaved = await KeepAsync(item);
         if (!isSaved)
             (item.State, item.SavedAt, item.Refusal) = before;
-        Changed?.Invoke();
+        RaiseChanged();
         return isSaved;
     }
 
@@ -187,6 +228,8 @@ public abstract class WorkBook<T>(WorkFiles<T> files, TimeProvider timeProvider)
             _items.Remove(item);
             if (_started == item)
                 _started = null;
+            if (_waiting.Count == 0)
+                Problem = null;
             files.Delete(item);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

@@ -1,0 +1,18 @@
+@* What keeps a form from being saved. It shows nothing when nothing does. *@
+@if (Problems.Count > 0)
+{
+    <div class="alert alert-error" role="alert">
+        <strong>The @Kind is not finished yet.</strong>
+        <ul>
+            @foreach (string problem in Problems.Values.Distinct())
+            {
+                <li>@problem</li>
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Kind { get; set; } = "";
+    [Parameter, EditorRequired] public Dictionary<string, string> Problems { get; set; } = null!;
+}

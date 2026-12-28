@@ -1,0 +1,17 @@
+@* The notes of a Call, or about what a Prospect sells, once the rep has written them. *@
+<ul class="counts">
+    @foreach (CapturedNote note in Notes)
+    {
+        <li>
+            <div class="typed">@note.Text?.Trim()</div>
+            @if (note.LinkText is { } link)
+            {
+                <p class="source">@link</p>
+            }
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public List<CapturedNote> Notes { get; set; } = [];
+}

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Prospecting;
@@ -23,10 +24,18 @@ internal sealed record ProspectEntry(
     /// <summary>What the rep's device read in the shop, or null.</summary>
     public PositionReading? Position { get; init; }
 
+    /// <summary>
+    ///     Set when the rep saved it on a tablet and sends it now. It is then judged by how things were when they saved it.
+    /// </summary>
+    public OfflineCapture? Captured { get; init; }
+
+    /// <summary>On a tablet, the <see cref="Lead.SubmissionId" /> of the lead that they visited, or null.</summary>
+    public Guid? LeadSubmissionId { get; init; }
+
     /// <summary>Whether a saved prospect says the same.</summary>
     public bool IsSavedAs(Prospect prospect) =>
-        (LeadId, Name, TownId, Notes, Position) ==
-        (prospect.LeadId, prospect.Name, prospect.TownId, prospect.Notes, prospect.Position) &&
+        (Captured is null ? prospect.LeadId == LeadId : prospect.LeadId is null || prospect.LeadId == LeadId) &&
+        (Name, TownId, Notes, Position) == (prospect.Name, prospect.TownId, prospect.Notes, prospect.Position) &&
         prospect.SusceptibilityRatings.MinBy(rating => rating.Id) is { } first &&
         (first.Susceptibility, first.Notes) == (Susceptibility, SusceptibilityNotes) &&
         prospect.SellingNotes.Count == Sells.Count &&
@@ -174,13 +183,18 @@ internal enum CreateProspectStatus
     /// <summary>A product or a category that it is linked to does not exist, or the rep may not see it now.</summary>
     ProductUnavailable,
 
+    /// <summary>The snapshot that the prospect names is not the rep's.</summary>
+    NotInSnapshot,
+
     /// <summary>
     ///     The lead is scheduled, dead or converted, or the submission id belongs to a prospect that says something else.
     /// </summary>
     Refused
 }
 
-internal readonly record struct CreateProspectResult(CreateProspectStatus Status, ProspectSummary? Prospect = null);
+/// <param name="IsWithoutLead">Whether the rep visited a lead with a tablet that this could not convert.</param>
+internal readonly record struct CreateProspectResult(
+    CreateProspectStatus Status, ProspectSummary? Prospect = null, bool IsWithoutLead = false);
 
 /// <summary>Keeps each rep's own prospects, with or without a lead that they came from.</summary>
 internal sealed class ProspectStore(
@@ -464,34 +478,57 @@ internal sealed class ProspectStore(
     public async Task<CreateProspectResult> CreateAsync(
         string repId, ProspectEntry entry, CancellationToken cancellationToken = default)
     {
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        DateTimeOffset createdAt = now;
+        bool isCaptured = entry.Captured is not null;
+        if (entry.Captured is { } captured)
+        {
+            if (await db.FindCapturedAtAsync(repId, captured, locationId: null, now, cancellationToken) is not { } capturedAt)
+                return new CreateProspectResult(CreateProspectStatus.NotInSnapshot);
+            createdAt = capturedAt;
+            entry = entry with
+            {
+                LeadId = await db.Leads.Where(lead => lead.RepId == repId && lead.SubmissionId == entry.LeadSubmissionId)
+                    .Select(lead => (int?)lead.Id)
+                    .SingleOrDefaultAsync(cancellationToken)
+            };
+        }
+
         if (await FindSubmittedAsync() is { } earlier)
             return earlier;
-        if (entry.LeadId is { } leadId && await leads.FindAsync(repId, leadId, cancellationToken) is null)
+        if (!isCaptured && entry.LeadId is { } leadId && await leads.FindAsync(repId, leadId, cancellationToken) is null)
             return new CreateProspectResult(CreateProspectStatus.LeadNotFound);
-        if (await db.Towns.Where(t => t.Id == entry.TownId && !t.IsArchived).Select(t => t.Name)
+        if (await db.Towns.Where(t => t.Id == entry.TownId && (isCaptured || !t.IsArchived)).Select(t => t.Name)
                 .SingleOrDefaultAsync(cancellationToken) is not { } town)
             return new CreateProspectResult(CreateProspectStatus.TownNotFound);
         Guid[] productIds = [.. entry.Sells.SelectMany(note => note.ProductIds).Distinct()];
-        if (await products.VisibleTo(repId).CountAsync(item => productIds.Contains(item.Id), cancellationToken) !=
-            productIds.Length || !await products.CanSeeCategoriesAsync(repId, entry.Sells, cancellationToken))
+        if (isCaptured
+                ? !await products.ExistAsync(productIds, entry.Sells, cancellationToken)
+                : await products.VisibleTo(repId).CountAsync(item => productIds.Contains(item.Id), cancellationToken) !=
+                productIds.Length || !await products.CanSeeCategoriesAsync(repId, entry.Sells, cancellationToken))
             return new CreateProspectResult(CreateProspectStatus.ProductUnavailable);
 
-        DateTimeOffset now = timeProvider.GetUtcNow();
         await db.InSerializableTransactionAsync(
             async cancellation =>
             {
                 // Converting comes first, because it lets one request at a time have the lead.
-                if (entry.LeadId is { } id
+                if (!isCaptured && entry.LeadId is { } id
                         ? !await leads.ConvertAsync(repId, id, now, cancellation)
                         : await db.Prospects.AnyAsync(
                             p => p.RepId == repId && p.SubmissionId == entry.SubmissionId, cancellation))
                     return false;
 
+                // The rep was in the shop, whatever became of the lead since.
+                int? convertedId = entry.LeadId;
+                if (isCaptured && convertedId is { } visited &&
+                    !await leads.ConvertVisitedAsync(repId, visited, createdAt, cancellation))
+                    convertedId = null;
+
                 var prospect = new Prospect
                 {
                     SubmissionId = entry.SubmissionId,
                     RepId = repId,
-                    LeadId = entry.LeadId,
+                    LeadId = convertedId,
                     Name = entry.Name,
                     TownId = entry.TownId,
                     Notes = entry.Notes,
@@ -510,11 +547,11 @@ internal sealed class ProspectStore(
                     [
                         new SusceptibilityRating
                         {
-                            Susceptibility = entry.Susceptibility, Notes = entry.SusceptibilityNotes, RatedAtUtc = now
+                            Susceptibility = entry.Susceptibility, Notes = entry.SusceptibilityNotes, RatedAtUtc = createdAt
                         }
                     ],
                     Position = entry.Position,
-                    CreatedAtUtc = now
+                    CreatedAtUtc = createdAt
                 };
                 db.DuplicateMatches.AddRange(await FindDuplicatesAsync(prospect, town, now, cancellation));
                 db.Prospects.Add(prospect);
@@ -541,7 +578,8 @@ internal sealed class ProspectStore(
                         found.Id,
                         found.Name,
                         new TownSummary(
-                            found.TownId, found.Town.Name, found.Town.County.Name, found.Town.County.Region.Name)))
+                            found.TownId, found.Town.Name, found.Town.County.Name, found.Town.County.Region.Name)),
+                        entry.LeadSubmissionId is not null && found.LeadId is null)
                     : new CreateProspectResult(CreateProspectStatus.Refused);
         }
     }

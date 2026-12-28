@@ -24,7 +24,28 @@ public interface ITabletDevice
 
     /// <summary>Opens a page in the device's browser.</summary>
     Task OpenAsync(Uri address);
+
+    /// <summary>
+    ///     Asks the device where it is, which needs no connection. It asks the rep for permission the first time. Without a
+    ///     connection it can take a minute.
+    /// </summary>
+    Task<PositionResult> ReadPositionAsync();
 }
+
+public enum PositionStatus
+{
+    Found,
+
+    /// <summary>The rep or the device's settings don't let the app use the position.</summary>
+    NotAllowed,
+
+    /// <summary>The device's location is switched off.</summary>
+    SwitchedOff,
+    NotFound
+}
+
+/// <param name="Reading">Null unless it was found. It can be too rough to use.</param>
+public sealed record PositionResult(PositionStatus Status, ReadPositionDto? Reading = null);
 
 /// <summary>Keeps a text encrypted on the device.</summary>
 public interface ITabletSecrets

@@ -10,7 +10,7 @@
     {
         <p><strong>@CapturedWork.Count(unsent) @(unsent.Length == 1 ? "is" : "are") not sent yet.</strong> Signing out keeps @(unsent.Length == 1 ? "it" : "them") on this tablet. Nobody else who signs in here can open @(unsent.Length == 1 ? "it" : "them"), and only you can send @(unsent.Length == 1 ? "it" : "them").</p>
     }
-    @if (Day.Calls.Problem is not null || Day.Orders.Problem is not null)
+    @if (Day.WorkProblem is not null)
     {
         <p><strong>Your last change is not saved, and signing out loses it.</strong> Free some space on the tablet and change something on that page again.</p>
     }
@@ -31,7 +31,7 @@
 @code {
     /// <summary>Whether signing out now has a consequence that the rep may not think of.</summary>
     internal static bool IsNeeded(TabletDay day, ITabletDevice device) =>
-        day.Unsent.Length > 0 || !device.HasConnection || day.Calls.Problem is not null || day.Orders.Problem is not null;
+        day.Unsent.Length > 0 || !device.HasConnection || day.WorkProblem is not null;
 
     [Parameter, EditorRequired] public EventCallback SignOut { get; set; }
     [Parameter, EditorRequired] public EventCallback Stay { get; set; }

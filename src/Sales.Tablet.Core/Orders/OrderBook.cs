@@ -7,7 +7,7 @@ namespace Sales.Tablet.Core.Orders;
 
 /// <summary>The Orders that the signed-in rep took on this tablet.</summary>
 public sealed class OrderBook(WorkFiles<CapturedOrder> files, TimeProvider timeProvider)
-    : WorkBook<CapturedOrder>(files, timeProvider)
+    : WorkBook<CapturedOrder>("Order", files, timeProvider)
 {
     /// <summary>Begins an Order for a Location of the snapshot.</summary>
     /// <param name="call">The Call at the Location that it is taken on, or null.</param>
@@ -19,7 +19,7 @@ public sealed class OrderBook(WorkFiles<CapturedOrder> files, TimeProvider timeP
             SnapshotId = snapshot.Id,
             LocationId = location.Match.Id,
             Location = location.Match.Name,
-            Place = CapturedWork.PlaceOf(location),
+            Place = LocationWork.PlaceOf(location),
             StartedAt = Now,
             CallId = call?.Id
         });

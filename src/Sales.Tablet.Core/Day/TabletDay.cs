@@ -1,7 +1,9 @@
 using System.Globalization;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Orders;
+using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
+using Sales.Tablet.Core.Prospecting;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Day;
@@ -35,8 +37,15 @@ public sealed class TabletDay(
     WorkUploads uploads,
     CallBook calls,
     OrderBook orders,
+    LeadBook leads,
+    ProspectBook prospects,
+    PositionBook positions,
     TimeProvider timeProvider)
 {
+    // Everything that the rep records here, in the order in which it is sent: the server has to know the Call that an Order
+    // was taken on, and the Lead that a Prospect comes from.
+    private readonly WorkBook[] _books = [calls, orders, leads, prospects, positions];
+
     // The latest ones, because a page asks for them each time that it is drawn.
     private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given, LocationPrices Prices)? _prices;
 
@@ -46,18 +55,18 @@ public sealed class TabletDay(
 
     public event Action? Changed;
 
-    /// <summary>A list of the rep's Calls or Orders has changed.</summary>
+    /// <summary>A list of what the rep recorded has changed.</summary>
     public event Action? WorkChanged
     {
         add
         {
-            calls.Changed += value;
-            orders.Changed += value;
+            foreach (WorkBook book in _books)
+                book.Changed += value;
         }
         remove
         {
-            calls.Changed -= value;
-            orders.Changed -= value;
+            foreach (WorkBook book in _books)
+                book.Changed -= value;
         }
     }
 
@@ -67,11 +76,26 @@ public sealed class TabletDay(
     /// <summary>The Orders that the rep took here. It is empty while the day is closed.</summary>
     public OrderBook Orders => orders;
 
-    /// <summary>Every Call and Order that the rep recorded here, latest first.</summary>
+    /// <summary>The Leads that the rep captured here. It is empty while the day is closed.</summary>
+    public LeadBook Leads => leads;
+
+    /// <summary>The Prospects that the rep saved here. It is empty while the day is closed.</summary>
+    public ProspectBook Prospects => prospects;
+
+    /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
+    public PositionBook Positions => positions;
+
+    /// <summary>Everything that the rep recorded here, latest first.</summary>
     public IEnumerable<CapturedWork> Work =>
-        calls.All.Concat<CapturedWork>(orders.All).OrderByDescending(work => work.SavedAt ?? work.StartedAt);
+        _books.SelectMany(book => book.Work).OrderByDescending(work => work.SavedAt ?? work.StartedAt);
 
     public CapturedWork[] Unsent => [.. Work.Where(work => work.IsUnsent)];
+
+    /// <summary>Why the last change to something is not saved, or null.</summary>
+    public string? WorkProblem => _books.Select(book => book.Problem).FirstOrDefault(problem => problem is not null);
+
+    /// <summary>What is on this tablet and can't be read, such as "1 saved Call". It is empty when there is nothing.</summary>
+    public string Unreadable => CapturedWork.Count(_books.Select(book => (book.Kind, book.Unreadable)), "saved ");
 
     public DayState State { get; private set; } = DayState.Starting;
     public TabletSession? Session { get; private set; }
@@ -90,7 +114,7 @@ public sealed class TabletDay(
     /// <summary>What the app is doing, such as "Syncing…", or null while it waits for the rep.</summary>
     public string? Progress { get; private set; }
 
-    private DateOnly Today => DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
+    public DateOnly Today => DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
 
     /// <summary>Whether the last Sync was before today, so that its visits for today are another day's.</summary>
     public bool IsEarlierDay => Snapshot is { } snapshot && snapshot.Today.Date < Today;
@@ -143,28 +167,15 @@ public sealed class TabletDay(
     }
 
     /// <summary>Opens something that was not sent for changes.</summary>
-    internal Task EditAsync(CapturedWork work) => work switch
-    {
-        CapturedCall call => calls.EditAsync(call),
-        CapturedOrder order => orders.EditAsync(order),
-        _ => throw new NotSupportedException($"A {work.Kind} can't be edited.")
-    };
+    internal Task EditAsync(CapturedWork work) => BookOf(work).EditAsync(work);
 
     /// <summary>Lets the next Sync send something that the server refused again, exactly as it is.</summary>
-    internal Task RequeueAsync(CapturedWork work) => work switch
-    {
-        CapturedCall call => calls.RequeueAsync(call),
-        CapturedOrder order => orders.RequeueAsync(order),
-        _ => throw new NotSupportedException($"A {work.Kind} can't be sent.")
-    };
+    internal Task RequeueAsync(CapturedWork work) => BookOf(work).RequeueAsync(work);
 
-    /// <summary>Deletes something that the rep is still writing, or that the server refused.</summary>
-    internal Task DiscardAsync(CapturedWork work) => work switch
-    {
-        CapturedCall call => calls.DiscardAsync(call),
-        CapturedOrder order => orders.DiscardAsync(order),
-        _ => throw new NotSupportedException($"A {work.Kind} can't be deleted.")
-    };
+    /// <summary>Deletes something that nobody else can have.</summary>
+    internal Task DiscardAsync(CapturedWork work) => BookOf(work).DiscardAsync(work);
+
+    private WorkBook BookOf(CapturedWork work) => _books.Single(book => book.Has(work));
 
     /// <summary>Opens what is saved on the tablet. It needs no connection.</summary>
     public async Task StartAsync()
@@ -274,12 +285,11 @@ public sealed class TabletDay(
     {
         Progress = "Syncing…";
         Changed?.Invoke();
-        await calls.ForgetSentAsync();
-        await orders.ForgetSentAsync();
+        foreach (WorkBook book in _books)
+            await book.ForgetSentAsync();
 
-        // The Calls go first, so that the server knows the Call that an Order was taken on.
-        CapturedWork[] ready = [.. calls.Ready, .. orders.Ready];
-        List<CapturedWork> sent = [], refused = [], failed = [];
+        CapturedWork[] ready = Ready;
+        List<CapturedWork> sent = [], refused = [], failed = [], waiting = [];
         foreach ((int i, CapturedWork work) in ready.Index())
         {
             if (!await RenewAsync())
@@ -289,17 +299,18 @@ public sealed class TabletDay(
             if (work.State != WorkState.Ready)
                 continue;
 
+            // The server would save it without its Lead, and keep that one open.
+            if (WaitsForLead(work))
+            {
+                waiting.Add(work);
+                continue;
+            }
+
             Progress = $"Sending {i + 1} of {ready.Length}…";
             Changed?.Invoke();
             string token = Session!.AccessToken;
-            if (work is CapturedOrder order)
-                order.SentDuring = Snapshot?.Id;
-            UploadResult result = work switch
-            {
-                CapturedCall one => await calls.SendAsync(one, () => uploads.SendAsync(one, token)),
-                CapturedOrder one => await orders.SendAsync(one, () => uploads.SendAsync(one, token)),
-                _ => throw new NotSupportedException($"A {work.Kind} can't be sent.")
-            };
+            work.SentDuring = Snapshot?.Id;
+            UploadResult result = await BookOf(work).SendAsync(work, () => uploads.SendAsync(work, token));
             switch (result.Status)
             {
                 case UploadStatus.Done:
@@ -341,6 +352,13 @@ public sealed class TabletDay(
             Message = Message! with
             {
                 Text = $"{Message.Text} {CapturedWork.Count(failed)} could not be sent. Sync again later.", IsProblem = true
+            };
+        if (waiting.Count > 0)
+            Message = Message! with
+            {
+                Text = $"{Message.Text} {CapturedWork.Count(waiting)} not sent yet, because the Lead has to go first. " +
+                       "See Unsent work.",
+                IsProblem = true
             };
 
         async Task<bool> RenewAsync()
@@ -405,7 +423,7 @@ public sealed class TabletDay(
     /// <param name="sent">What was sent before it went wrong.</param>
     private DayMessage Describe(DownloadStatus status, IReadOnlyCollection<CapturedWork> sent)
     {
-        CapturedWork[] waiting = [.. calls.Ready, .. orders.Ready];
+        CapturedWork[] waiting = Ready;
         DayMessage message = status switch
         {
             DownloadStatus.NoConnection => new DayMessage(Snapshot is null
@@ -422,7 +440,7 @@ public sealed class TabletDay(
     /// <param name="before">What the app said when the rep chose to sign in.</param>
     private DayMessage? DescribeSignIn(SignInStatus status, DayMessage? before)
     {
-        CapturedWork[] waiting = [.. calls.Ready, .. orders.Ready];
+        CapturedWork[] waiting = Ready;
         bool asksToSignIn = before?.AsksToSignIn == true;
         return status switch
         {
@@ -435,13 +453,20 @@ public sealed class TabletDay(
         };
     }
 
+    /// <summary>What the next Sync sends, in the order in which it goes.</summary>
+    private CapturedWork[] Ready => [.. _books.SelectMany(book => book.WorkToSend)];
+
+    /// <summary>Whether something is a Prospect from a Lead that is still only on this tablet.</summary>
+    internal bool WaitsForLead(CapturedWork work) =>
+        work is CapturedProspect { LeadId: { } leadId } && leads.Find(leadId)?.IsUnsent == true;
+
     private static string SentText(IReadOnlyCollection<CapturedWork> sent) =>
         sent.Count == 0 ? "" : $"{CapturedWork.Count(sent)} sent. ";
 
     private async Task OpenAsync(TabletSession session)
     {
-        await calls.OpenAsync(session.RepId);
-        await orders.OpenAsync(session.RepId);
+        foreach (WorkBook book in _books)
+            await book.OpenAsync(session.RepId);
         Snapshot = await files.ReadAsync(session.RepId);
         State = Snapshot is null ? DayState.Download : DayState.Open;
     }
@@ -471,15 +496,18 @@ public sealed class TabletDay(
         (Message, LeftHere) = (message, null);
         Changed?.Invoke();
 
-        string left = CapturedWork.Count(await calls.CountUnsentHereAsync(), await orders.CountUnsentHereAsync());
+        List<(string Kind, int Count)> counts = [];
+        foreach (WorkBook book in _books)
+            counts.Add((book.Kind, await book.CountUnsentHereAsync()));
+        string left = CapturedWork.Count(counts);
         LeftHere = left.Length == 0 ? null : left;
         Changed?.Invoke();
     }
 
     private void Hide()
     {
-        calls.Close();
-        orders.Close();
+        foreach (WorkBook book in _books)
+            book.Close();
         (State, Snapshot, _prices) = (DayState.SignIn, null, null);
     }
 }
