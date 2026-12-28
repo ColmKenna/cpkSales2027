@@ -70,7 +70,7 @@ jobs:
         run: |
           mkdir -p /tmp/pw; pushd /tmp/pw; npm init -y > /dev/null; npm i playwright-core; npx playwright-core install android; ls node_modules; popd
           adb logcat -c
-          NODE_PATH=/tmp/pw/node_modules set -o pipefail; node .github/tablet-trial.js 2>&1 | tee shots/out.txt
+          set -o pipefail; NODE_PATH=/tmp/pw/node_modules node .github/tablet-trial.js 2>&1 | tee shots/out.txt
       - if: always()
         timeout-minutes: 2
         run: timeout 60 adb logcat -d > shots/logcat.txt; cp apphost.log shots/ || true
