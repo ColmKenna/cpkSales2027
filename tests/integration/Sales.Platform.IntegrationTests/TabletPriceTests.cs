@@ -16,10 +16,6 @@ using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Day;
 using Tablet::Sales.Tablet.Core.Prices;
-using TabletDraftOrderLine = Tablet::Sales.DraftOrderLineDto;
-using TabletDraftOrderOffer = Tablet::Sales.DraftOrderOfferDto;
-using TabletOfferWithinReach = Tablet::Sales.OfferWithinReachDto;
-using TabletPriceOverride = Tablet::Sales.PriceOverrideDto;
 
 namespace Sales.Platform.IntegrationTests;
 
@@ -27,6 +23,7 @@ namespace Sales.Platform.IntegrationTests;
 public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private const string PromotionsApi = "/api/v1/staff/head-office/promotions";
+    private const string Reason = "A good customer";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>Writes 5 and 5.00 the same.</summary>
@@ -139,23 +136,11 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
         async Task<PricedOrder> CompareAsync(Line[] lines)
         {
             JsonElement server = await PriceOnServerAsync(rep, location, lines);
-            PricedOrder tablet = prices.Price([
-                .. lines.Select(line => new EnteredLine(line.Product, line.Quantity, "Each")
-                {
-                    IsFree = line.IsFree, Override = line.Price is { } price ? new TabletPriceOverride(price, "") : null
-                })
-            ]);
+            PricedOrder tablet = prices.Price(Array.ConvertAll(lines, Enter));
 
-            // Why the rep gives a lower price is the one thing that the tablet does not ask for here.
-            TabletDraftOrderLine[] expected =
-            [
-                .. Read<TabletDraftOrderLine[]>(server, "lines").Select(line => line.Override is { } given
-                    ? line with { Override = given with { Reason = "" } }
-                    : line)
-            ];
-            AssertSame(expected, tablet.Lines);
-            AssertSame(Read<TabletDraftOrderOffer[]>(server, "offers"), tablet.Offers);
-            AssertSame(Read<TabletOfferWithinReach[]>(server, "withinReach"), tablet.WithinReach);
+            AssertSame(server, "lines", tablet.Lines);
+            AssertSame(server, "offers", tablet.Offers);
+            AssertSame(server, "withinReach", tablet.WithinReach);
             Assert.Equal(server.GetProperty("freeRemaining").GetDecimal(), tablet.FreeRemaining);
             return tablet;
         }
@@ -221,11 +206,17 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
 
     private static DateOnly Today => new BusinessCalendar(TimeProvider.System).Today;
 
-    private static T Read<T>(JsonElement order, string name) => order.GetProperty(name).Deserialize<T>(Json)!;
+    /// <summary>Reads what the tablet prices from JSON, as the types within it have the same names as the website's.</summary>
+    private static EnteredLine Enter(Line line) => JsonSerializer.SerializeToElement(new
+    {
+        ProductId = line.Product, line.Quantity, Unit = "Each", line.IsFree,
+        Override = line.Price is { } price ? new { Price = price, Reason } : null
+    }, Json).Deserialize<EnteredLine>(Json)!;
 
-    private static void AssertSame<T>(T[] expected, T[] actual) => Assert.Equal(
-        expected.Select(row => JsonSerializer.Serialize(row, Comparable)),
-        actual.Select(row => JsonSerializer.Serialize(row, Comparable)));
+    /// <summary>Compares part of the server's order with what the tablet made of the same.</summary>
+    private static void AssertSame<T>(JsonElement server, string name, T[] tablet) => Assert.Equal(
+        server.GetProperty(name).Deserialize<T[]>(Json)!.Select(row => JsonSerializer.Serialize(row, Comparable)),
+        tablet.Select(row => JsonSerializer.Serialize(row, Comparable)));
 
     private sealed class Amounts : JsonConverter<decimal>
     {
@@ -258,7 +249,7 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
             if (line.Price is { } price)
             {
                 using HttpResponseMessage lowered = await api.PutAsJsonAsync(
-                    $"{address}/override", new { Price = price, Reason = "A good customer" });
+                    $"{address}/override", new { Price = price, Reason });
                 lowered.EnsureSuccessStatusCode();
             }
         }
