@@ -1,0 +1,23 @@
+@* Calls and Orders that the rep recorded on this tablet. It shows nothing when there are none. *@
+@if (Items.Length > 0)
+{
+    <section class="card">
+        <h2>@Title</h2>
+        <ul class="found" role="list">
+            @foreach (CapturedWork item in Items)
+            {
+                <li @key="item.Id">
+                    <a href="@item.Page">
+                        <strong>@item.Title</strong>
+                        @item.Location · @(item.SavedAt is { } savedAt ? WorkText.Format(savedAt) : $"Started {WorkText.Format(item.StartedAt)}") · @item.StateText
+                    </a>
+                </li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public CapturedWork[] Items { get; set; } = [];
+}

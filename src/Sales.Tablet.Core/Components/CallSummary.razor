@@ -7,7 +7,7 @@
     @if (Call.SavedAt is { } savedAt)
     {
         <dt>Recorded</dt>
-        <dd>@CallBook.Format(savedAt)</dd>
+        <dd>@WorkText.Format(savedAt)</dd>
     }
     <dt>Channel</dt>
     <dd>@(Call.IsVisit ? "In person" : "Phone")</dd>

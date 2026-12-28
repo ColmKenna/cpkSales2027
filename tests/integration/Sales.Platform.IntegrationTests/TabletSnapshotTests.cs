@@ -28,7 +28,7 @@ public sealed class TabletSnapshotTests(StaffSite site) : IClassFixture<StaffSit
 
         await AddMainContactAsync(overdue, "Mary Walsh");
 
-        RepSnapshot first = await DownloadAsync(rep);
+        RepSnapshot first = await site.DownloadAsync(rep);
 
         Assert.Equal(rep.Subject, first.RepId);
         Assert.Equal(date, first.Today.Date);
@@ -44,7 +44,7 @@ public sealed class TabletSnapshotTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Null(first.Locations[1].MainContact);
 
         // What the rep records offline later names the one that they had.
-        RepSnapshot second = await DownloadAsync(rep);
+        RepSnapshot second = await site.DownloadAsync(rep);
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         var saved = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().RepSnapshots
             .Where(snapshot => snapshot.RepId == rep.Subject)
@@ -59,7 +59,7 @@ public sealed class TabletSnapshotTests(StaffSite site) : IClassFixture<StaffSit
     {
         (StaffSite.Account rep, int first) = await site.AddRepAsync();
         await AddLocationAsync(first, "Old Mill Stores", rep.Subject);
-        RepSnapshot snapshot = await DownloadAsync(rep);
+        RepSnapshot snapshot = await site.DownloadAsync(rep);
         using HttpClient browser = site.Browser(rep);
 
         foreach (string search in new[] { "", "mill", "murphy’s", "RATHDRUM customer", "stores murphy", "nowhere" })
@@ -106,19 +106,10 @@ public sealed class TabletSnapshotTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Empty(home.Content.Headers.ContentEncoding);
     }
 
-    private async Task<RepSnapshot> DownloadAsync(StaffSite.Account rep)
-    {
-        SnapshotDownload download = await RequestAsync(rep);
-        Assert.Equal(DownloadStatus.Done, download.Status);
-        return SnapshotFiles.Parse(download.Content!, rep.Subject)!;
-    }
-
     private async Task<SnapshotDownload> RequestAsync(StaffSite.Account account)
     {
         using HttpClient http = site.Api();
-        var settings = new TabletSettings(
-            new Uri("https://identity.test/"), new Uri("https://localhost/"), new Uri("https://website.test/"), string.Empty);
-        return await new SnapshotClient(http, settings).DownloadAsync(account.Token);
+        return await new SnapshotClient(http, RepTablet.Settings()).DownloadAsync(account.Token);
     }
 
     private async Task<int> AddLocationAsync(int sibling, string name, string? repId)

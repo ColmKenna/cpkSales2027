@@ -14,6 +14,7 @@ internal static class SnapshotEndpoints
         services.AddResponseCompression(options => options.EnableForHttps = true);
         services.AddScoped<SnapshotPricingStore>();
         services.AddScoped<SnapshotStore>();
+        services.AddScoped<CapturedOrderStore>();
         return services;
     }
 

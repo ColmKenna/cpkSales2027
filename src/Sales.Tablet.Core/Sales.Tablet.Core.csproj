@@ -41,6 +41,7 @@
         <Compile Include="..\Sales.Api\Features\Pricing\OfferRules.cs" Link="Rules\OfferRules.cs" />
         <Compile Include="..\Sales.Api\Features\Pricing\PriceStep.cs" Link="Rules\PriceStep.cs" />
         <Compile Include="..\Sales.Api\Features\Pricing\TierPricing.cs" Link="Rules\TierPricing.cs" />
+        <Compile Include="..\Sales.Api\Features\Tablet\PriceFacts.cs" Link="Rules\PriceFacts.cs" />
         <Compile Include="..\Sales.Api\Features\Visits\OfferInput.cs" Link="Rules\OfferInput.cs" />
         <Compile Include="..\Sales.Api\Features\Visits\OrderOffers.cs" Link="Rules\OrderOffers.cs" />
         <Compile Include="..\Sales.Api\Features\Visits\RepProduct.cs" Link="Rules\RepProduct.cs" />

@@ -3,7 +3,7 @@
 @inject TabletDay Day
 
 @{
-    int unsent = Day.Calls.Unsent.Count();
+    int unsent = Day.Unsent.Length;
 }
 
 <a class="skip-link" href="@SkipLink">Skip to main content</a>
@@ -23,7 +23,7 @@
 </header>
 <main id="main-content" class="container main-content" tabindex="-1">
     <DayStatus />
-    @if (Day.Calls.Problem is { } problem)
+    @if ((Day.Calls.Problem ?? Day.Orders.Problem) is { } problem)
     {
         <div class="alert alert-error" role="alert">@problem</div>
     }
@@ -37,9 +37,9 @@
 @code {
     [Inject] private NavigationManager Navigation { get; set; } = null!;
 
-    protected override void OnInitialized() => Day.Calls.Changed += Refresh;
+    protected override void OnInitialized() => Day.WorkChanged += Refresh;
 
-    public void Dispose() => Day.Calls.Changed -= Refresh;
+    public void Dispose() => Day.WorkChanged -= Refresh;
 
     private void Refresh() => _ = InvokeAsync(StateHasChanged);
 

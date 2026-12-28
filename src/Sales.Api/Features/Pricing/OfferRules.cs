@@ -8,6 +8,12 @@ namespace Sales.Api.Features.Pricing;
 internal abstract partial class Promotion
 {
     public int Id { get; init; }
+    public required string Name { get; init; }
+
+    /// <summary>Unique among promotions that have not ended, so that a name can be used again.</summary>
+    public required string NormalizedName { get; init; }
+
+    public required DateTimeOffset CreatedAtUtc { get; init; }
 
     /// <summary>
     ///     Puts promotions in the order in which they were created. The oldest goes first when several save the same. One

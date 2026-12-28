@@ -86,7 +86,13 @@ internal sealed class LocationOrder
     /// </summary>
     public Guid? SubmissionId { get; init; }
 
-    /// <summary>When the rep submitted the order, or null while it is a draft.</summary>
+    /// <summary>
+    ///     The <see cref="Tablet.RepSnapshot" /> that a rep's tablet priced the order from, or null when it was not taken on
+    ///     one.
+    /// </summary>
+    public Guid? SnapshotId { get; init; }
+
+    /// <summary>When the rep submitted the order, or null while it is a draft. One from a tablet is submitted when it arrives.</summary>
     public DateTimeOffset? SubmittedAtUtc { get; set; }
 
     /// <summary>

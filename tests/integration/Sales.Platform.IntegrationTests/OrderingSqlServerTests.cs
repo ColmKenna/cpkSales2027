@@ -3981,6 +3981,76 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }
     }
 
+    [Fact]
+    public async Task Should_SaveEachOrderOnceAndCountWhatIsFree_When_ATabletSendsThemSeveralTimesAtOnce()
+    {
+        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateFactory("Development");
+        using HttpClient started = factory.CreateClient();
+        var rep = new StaffMember("rep-a", "Colm", null);
+        int shop;
+        Guid balm, old;
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            var geography = new GeographyStore(db);
+            int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+            int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+            int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+            var customers = new CustomerStore(db);
+            int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+            shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
+            Assert.Equal(AssignStatus.Assigned, await new CoverageStore(db, geography, new RepStore(db), TimeProvider.System).AssignAsync(
+                new PlaceKey(CoverageLevel.Location, shop), rep, "manager", [new ExpectedMove(null, 1)]));
+            await new RepAllowanceStore(db, new RepStore(db)).SetAsync(rep, new Allowances(0m, 10));
+            var catalog = new CatalogStore(db, TimeProvider.System);
+            balm = (await catalog.TryAddAsync("BALM-1", "Balm", 2m)).Item!.Id;
+            old = (await catalog.TryAddAsync("OLD-1", "Old balm", 2m)).Item!.Id;
+            await db.CatalogItems.Where(item => item.Id == old)
+                .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, ProductAvailability.Discontinuing));
+        }
+
+        SnapshotContent snapshot = await UseAsync(services => services.GetRequiredService<SnapshotStore>().TakeAsync(rep));
+        CapturedOrder[] orders =
+        [
+            .. Enumerable.Range(0, 3).Select(_ => new CapturedOrder(
+                Guid.NewGuid(),
+                new OfflineCapture(snapshot.Id, BusinessCalendar.ToLocal(DateTimeOffset.UtcNow)),
+                null,
+                [
+                    new CapturedLine(balm, 5m, UnitOfMeasure.Each, 2m),
+                    new CapturedLine(old, 4m, UnitOfMeasure.Each, 0m, IsFree: true)
+                ],
+                [],
+                [],
+                false,
+                null))
+        ];
+
+        CapturedOrderResult[] results = await Task.WhenAll(orders.Concat(orders).Select(order =>
+            UseAsync(services => services.GetRequiredService<CapturedOrderStore>().SaveAsync(shop, rep.Id, order))));
+
+        // Each kept its agreed lines, although together they give more than the allowance.
+        Assert.All(results, result => Assert.Equal(CapturedOrderStatus.Saved, result.Status));
+        Assert.Equal(results[..3], results[3..]);
+        await using OrderingDbContext after = CreateContext();
+        Assert.Equal(3, await after.LocationOrders.CountAsync(order =>
+            order.State == LocationOrderState.Pending && order.SnapshotId == snapshot.Id));
+        Assert.Equal(12m, await after.LocationOrderLines.Where(line => line.IsFree).SumAsync(line => line.Quantity));
+        CapturedOrderOutcome outcome = await UseAsync(services =>
+            services.GetRequiredService<CapturedOrderStore>().ReadOutcomeAsync(results[0].OrderId!.Value, rep.Id));
+        Assert.Equal([CaptureChange.OverFreeAllowance], outcome.Changes);
+        SnapshotLocation next = Assert.Single(
+            (await UseAsync(services => services.GetRequiredService<SnapshotStore>().TakeAsync(rep))).Locations);
+        Assert.Equal(3, next.RecentOrders.Count);
+        Assert.Equal(new UsualQuantity(balm, UnitOfMeasure.Each, 5m), Assert.Single(next.Usual));
+
+        async Task<T> UseAsync<T>(Func<IServiceProvider, Task<T>> use)
+        {
+            await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+            return await use(scope.ServiceProvider);
+        }
+    }
+
     private OrderingDbContext CreateContext() =>
         new(new DbContextOptionsBuilder<OrderingDbContext>().UseSqlServer(_connectionString).Options);
 

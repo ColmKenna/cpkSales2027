@@ -1,0 +1,260 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.Features.Tablet;
+
+/// <summary>A line of an order that a rep finished on a tablet.</summary>
+/// <param name="UnitPrice">What one costs the customer. Zero for a line that the rep gives free of charge.</param>
+/// <param name="Override">
+///     The lower price that the rep gave, or null. The line can cost something else, when an offer or a quantity break is
+///     better.
+/// </param>
+internal sealed record CapturedLine(
+    Guid ProductId,
+    decimal Quantity,
+    UnitOfMeasure Unit,
+    decimal UnitPrice,
+    bool IsFree = false,
+    PriceOverride? Override = null);
+
+/// <summary>An order that a rep finished on a tablet, already checked by <see cref="CapturedOrderEndpoints" />.</summary>
+/// <param name="SubmissionId">Chosen by the tablet, so that an order that it sends again is not saved twice.</param>
+/// <param name="Captured">When the rep finished it, and the snapshot that it was priced from.</param>
+/// <param name="CallSubmissionId">What the tablet called the call that the order was taken on, or null.</param>
+/// <param name="Lines">Without the free rewards of offers.</param>
+/// <param name="Offers">The offers that apply.</param>
+internal sealed record CapturedOrder(
+    Guid SubmissionId,
+    OfflineCapture Captured,
+    Guid? CallSubmissionId,
+    IReadOnlyList<CapturedLine> Lines,
+    IReadOnlyList<ReviewedOffer> Offers,
+    IReadOnlyList<ReplacedProduct> Replaced,
+    bool IsFlagged,
+    string? FlagNote);
+
+internal enum CapturedOrderStatus
+{
+    Saved,
+
+    /// <summary>The snapshot that the order names is not the rep's, or the location was not in it.</summary>
+    NotInSnapshot,
+
+    /// <summary>The submission id was used already, for something else.</summary>
+    SavedDifferently,
+
+    /// <summary>
+    ///     The snapshot does not lead to these prices and offers, or it did not let the rep order this. That is a fault in
+    ///     the app, and no change on the server can cause it.
+    /// </summary>
+    DoesNotAddUp
+}
+
+internal readonly record struct CapturedOrderResult(CapturedOrderStatus Status, int? OrderId = null);
+
+/// <summary>What the rep can tell the customer about an order that has just arrived.</summary>
+/// <param name="CutOffAt">When it is accepted, in the reps' local time. Null when it no longer waits for that.</param>
+/// <param name="OffSaleIds">The products that the cut-off will take off, because Head Office took them off sale.</param>
+internal sealed record CapturedOrderOutcome(
+    int Id, DateTimeOffset? CutOffAt, IReadOnlyList<CaptureChange> Changes, IReadOnlyList<Guid> OffSaleIds);
+
+/// <summary>
+///     Saves the orders that a rep finished on a tablet, at the prices and offers that they agreed there. An order is
+///     submitted when it arrives, so it is accepted at the first cut-off after that.
+/// </summary>
+internal sealed class CapturedOrderStore(
+    OrderingDbContext db,
+    CoverageStore coverage,
+    RepProductStore products,
+    DraftOrderStore orders,
+    OrderCutOff cutOff,
+    TimeProvider timeProvider)
+{
+    private const int MaxAttempts = 5;
+
+    /// <summary>
+    ///     Saves an order, whatever happened to the location, the products, the prices and the rep's allowances since the
+    ///     snapshot. Sending the same order again returns the first one.
+    /// </summary>
+    public async Task<CapturedOrderResult> SaveAsync(
+        int locationId, string repId, CapturedOrder submission, CancellationToken cancellationToken = default)
+    {
+        if (await FindSavedAsync(locationId, repId, submission, cancellationToken) is { } saved)
+            return saved;
+
+        RepSnapshot? snapshot = await db.RepSnapshots.AsNoTracking()
+            .SingleOrDefaultAsync(s => s.Id == submission.Captured.SnapshotId && s.RepId == repId, cancellationToken);
+        if (snapshot?.Prices is not { } packed)
+            return new CapturedOrderResult(CapturedOrderStatus.NotInSnapshot);
+
+        // The promotions are those of the day that the tablet's own clock showed, even when it was wrong.
+        var facts = SnapshotFacts.Unpack(packed);
+        DateOnly day = DateOnly.FromDateTime(submission.Captured.At.DateTime);
+        if (facts.PricesAt(locationId, day) is not { } prices)
+            return new CapturedOrderResult(CapturedOrderStatus.NotInSnapshot);
+
+        Dictionary<Guid, RepProduct> sold = submission.Lines.Select(line => line.ProductId).Distinct()
+            .Select(prices.Find)
+            .OfType<RepProduct>()
+            .ToDictionary(product => product.Id);
+        if (!CouldOrder(submission.Lines, sold, SnapshotPrices.FreeOn(
+                day, BusinessCalendar.ToLocal(snapshot.TakenAtUtc), facts.FreeRemaining, facts.FreePerMonth)))
+            return new CapturedOrderResult(CapturedOrderStatus.DoesNotAddUp);
+
+        // One that the rep may no longer see is left out, as it is when they order on the website.
+        Guid[] replacedIds = [.. submission.Replaced.Select(replaced => replaced.ProductId).Distinct()];
+        List<Guid> visible = replacedIds.Length == 0
+            ? []
+            : await products.VisibleTo(repId).Where(item => replacedIds.Contains(item.Id)).Select(item => item.Id)
+                .ToListAsync(cancellationToken);
+        int? callId = submission.CallSubmissionId is { } callKey
+            ? await db.Calls.Where(c => c.RepId == repId && c.SubmissionId == callKey && c.LocationId == locationId)
+                .Select(c => (int?)c.Id)
+                .SingleOrDefaultAsync(cancellationToken)
+            : null;
+
+        for (int attempt = 1; ; attempt++)
+        {
+            db.ChangeTracker.Clear();
+            DateTimeOffset now = timeProvider.GetUtcNow();
+            LocationOrder order = Build(now);
+            if (DraftOrderStore.Fix(
+                    order,
+                    sold,
+                    prices.ReadOfferInput(submission.Lines.Where(line => !line.IsFree).Select(line => new BoughtLine(
+                        line.ProductId, line.Quantity, line.Unit, line.Override?.Price))).FindOffers(),
+                    facts.DiscountPercent,
+                    IsAgreed,
+                    now) != DraftOrderStatus.Done)
+                return new CapturedOrderResult(CapturedOrderStatus.DoesNotAddUp);
+
+            // Another order that takes from the allowance at this moment must count this one.
+            if (order.Lines.Any(line => line.IsFree))
+                (await db.Reps.SingleAsync(rep => rep.Id == repId, cancellationToken)).FreeRevision++;
+            CapturedOrderResult? other = null;
+            try
+            {
+                // Two copies of one submission can arrive together. The index lets one in, and the other finds it.
+                return await db.TryInsertAsync(
+                    order,
+                    async () => (other = await FindSavedAsync(
+                        locationId, repId, submission, cancellationToken)) is not null,
+                    cancellationToken)
+                    ? new CapturedOrderResult(CapturedOrderStatus.Saved, order.Id)
+                    : other!.Value;
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < MaxAttempts)
+            {
+                // Something else took from the allowance in between.
+            }
+        }
+
+        LocationOrder Build(DateTimeOffset now) => new()
+        {
+            SubmissionId = submission.SubmissionId,
+            SnapshotId = snapshot.Id,
+            LocationId = locationId,
+            RepId = repId,
+            CallId = callId,
+            State = LocationOrderState.Draft,
+
+            // The tablet's clock can be wrong, but the rep finished it after the snapshot and before now.
+            CapturedAtUtc = submission.Captured.At < snapshot.TakenAtUtc ? snapshot.TakenAtUtc
+                : submission.Captured.At > now ? now
+                : submission.Captured.At.ToUniversalTime(),
+            IsFlagged = submission.IsFlagged,
+            FlagNote = submission.FlagNote,
+            Lines =
+            [
+                .. submission.Lines.Select(line => new LocationOrderLine
+                {
+                    ProductId = line.ProductId,
+                    IsFree = line.IsFree,
+                    GivenOn = line.IsFree ? day : null,
+                    Quantity = line.Quantity,
+                    Unit = line.Unit,
+                    OverridePrice = line.Override?.Price,
+                    OverrideReason = line.Override?.Reason
+                })
+            ],
+            Replacements =
+            [
+                .. submission.Replaced.Distinct().Where(replaced => visible.Contains(replaced.ProductId))
+                    .Select(replaced => new OrderReplacement
+                    {
+                        ProductId = replaced.ProductId, ReplacementId = replaced.ReplacementId
+                    })
+            ]
+        };
+
+        bool IsAgreed(IReadOnlyList<ReviewedLine> lines, IReadOnlyList<ReviewedOffer> offers) =>
+            lines.ToHashSet().SetEquals(submission.Lines.Select(line =>
+                new ReviewedLine(line.ProductId, line.Quantity, line.UnitPrice))) &&
+            offers.ToHashSet().SetEquals(submission.Offers);
+    }
+
+    /// <summary>Reads what became of a saved order, so that the rep can be told.</summary>
+    public async Task<CapturedOrderOutcome> ReadOutcomeAsync(
+        int orderId, string repId, CancellationToken cancellationToken = default)
+    {
+        var order = await db.LocationOrders.AsNoTracking()
+            .Where(o => o.Id == orderId)
+            .Select(o => new
+            {
+                o.LocationId,
+                o.State,
+                o.SubmittedAtUtc,
+                ProductIds = o.Lines.Select(line => line.ProductId).ToList(),
+                HasFree = o.Lines.Any(line => line.IsFree)
+            })
+            .SingleAsync(cancellationToken);
+        List<CaptureChange> changes = [];
+        if (!await coverage.IsAssignedAsync(order.LocationId, repId, cancellationToken))
+            changes.Add(CaptureChange.LocationReassigned);
+        if (await db.IsClosedForGoodAsync(order.LocationId, cancellationToken))
+            changes.Add(CaptureChange.LocationClosed);
+        if (order.HasFree && await orders.IsOverFreeAllowanceAsync(repId, cancellationToken))
+            changes.Add(CaptureChange.OverFreeAllowance);
+        bool isWaiting = order.State == LocationOrderState.Pending;
+        return new CapturedOrderOutcome(
+            orderId,
+            isWaiting ? BusinessCalendar.ToLocal(cutOff.NextAfter(order.SubmittedAtUtc!.Value)) : null,
+            changes,
+            isWaiting
+                ?
+                [
+                    .. (await products.ReadAsync(repId, [.. order.ProductIds.Distinct()], cancellationToken))
+                        .Where(product => product.IsRemovedAtCutOff)
+                        .Select(product => product.Id)
+                ]
+                : []);
+    }
+
+    /// <summary>Whether the rep could see all of it then, and give what is free.</summary>
+    private static bool CouldOrder(
+        IReadOnlyList<CapturedLine> lines, Dictionary<Guid, RepProduct> sold, decimal freeRemaining) =>
+        lines.All(line => sold.TryGetValue(line.ProductId, out RepProduct? product) &&
+            (!line.IsFree || product.Availability == ProductAvailability.Discontinuing)) &&
+        lines.Where(line => line.IsFree).Sum(line => line.Quantity) <= freeRemaining;
+
+    /// <summary>
+    ///     Finds an order that was sent before. A tablet sends one again only when the reply was lost, and never changes it
+    ///     before that. By then the rep may have changed it on the website.
+    /// </summary>
+    private async Task<CapturedOrderResult?> FindSavedAsync(
+        int locationId, string repId, CapturedOrder submission, CancellationToken cancellationToken)
+    {
+        var order = await db.LocationOrders.AsNoTracking()
+            .Where(o => o.RepId == repId && o.SubmissionId == submission.SubmissionId)
+            .Select(o => new { o.Id, o.LocationId, o.SnapshotId })
+            .SingleOrDefaultAsync(cancellationToken);
+        return order is null ? null
+            : (order.LocationId, order.SnapshotId) == (locationId, submission.Captured.SnapshotId)
+            ? new CapturedOrderResult(CapturedOrderStatus.Saved, order.Id)
+            : new CapturedOrderResult(CapturedOrderStatus.SavedDifferently);
+    }
+}

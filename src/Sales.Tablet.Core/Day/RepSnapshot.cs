@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Prices;
+using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Day;
 
@@ -15,6 +17,7 @@ namespace Sales.Tablet.Core.Day;
 /// <param name="Categories">The categories that have any of those, in the order of the tree.</param>
 /// <param name="LowStockLevels">The low-stock levels that locations have. See <see cref="SnapshotLocation.LowStock" />.</param>
 /// <param name="Pricing">What prices and offers follow from, besides the products and locations.</param>
+/// <param name="Replacements">The products that replace those that are not Active.</param>
 public sealed record RepSnapshot(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -28,9 +31,13 @@ public sealed record RepSnapshot(
     SnapshotProduct[] Products,
     RepCategoryDto[] Categories,
     LowStockLevelDto[][] LowStockLevels,
-    SnapshotPricing Pricing)
+    SnapshotPricing Pricing,
+    SnapshotReplacement[] Replacements)
 {
     private Dictionary<Guid, SnapshotProduct> ProductsById => field ??= Products.ToDictionary(product => product.Id);
+
+    private ILookup<Guid, Guid> ReplacementsOf =>
+        field ??= Replacements.ToLookup(link => link.ProductId, link => link.ReplacementId);
 
     /// <summary>
     ///     Finds the locations whose name, town and customer together contain every word of the search, as the website does.
@@ -45,6 +52,12 @@ public sealed record RepSnapshot(
 
     /// <summary>Returns null when the rep may not see the product any more.</summary>
     public SnapshotProduct? FindProduct(Guid id) => ProductsById.GetValueOrDefault(id);
+
+    /// <summary>Lists what replaces a product directly, by name. Empty while it is Active.</summary>
+    public IEnumerable<SnapshotProduct> FindReplacements(Guid id) => ReplacementsOf[id].Select(FindProduct)
+        .OfType<SnapshotProduct>()
+        .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(product => product.Sku, StringComparer.Ordinal);
 
     /// <summary>
     ///     Finds the products whose name and code together contain every word of the search, and that are in the category or
@@ -82,6 +95,8 @@ public sealed record RepSnapshot(
 /// <param name="RecentCalls">The latest Calls there, whoever recorded them, latest first.</param>
 /// <param name="CustomerId">Whom it belongs to, which decides its promotions.</param>
 /// <param name="PriceTierIds">The Price Tiers of that customer.</param>
+/// <param name="RecentOrders">The latest submitted Orders for it, whoever took them, latest first.</param>
+/// <param name="Usual">What it usually orders of products that it ordered more than once.</param>
 public sealed record SnapshotLocation(
     RepLocationMatchDto Match,
     TownDto Town,
@@ -94,8 +109,17 @@ public sealed record SnapshotLocation(
     int? LowStock,
     SnapshotCall[] RecentCalls,
     int CustomerId,
-    int[] PriceTierIds)
+    int[] PriceTierIds,
+    SnapshotOrder[] RecentOrders,
+    UsualQuantity[] Usual)
 {
+    /// <summary>What it usually orders of a product, or null when this is not a lot more. The rule is the website's.</summary>
+    public decimal? FindExceeded(Guid productId, string unit, decimal quantity) =>
+        Array.Find(Usual, usual => usual.ProductId == productId && usual.Unit == unit)?.Quantity is { } usual &&
+        quantity > 2m * usual
+            ? usual
+            : null;
+
     /// <summary>The line break keeps a word from matching the end of one name and the start of the next.</summary>
     internal string SearchText => field ??= $"{Match.Name}\n{Match.Town}\n{Match.Customer}".ToUpperInvariant();
 }
@@ -149,11 +173,27 @@ public sealed record SnapshotCall(
     StockEntryDto[] Stock,
     string[] CompetitorNotes);
 
+/// <summary>An Order that the server had when the rep synced.</summary>
+/// <param name="State">Pending, Accepted, Held, Rejected or Cancelled.</param>
+/// <param name="TakenBy">Who took it, or null when the rep did.</param>
+/// <param name="Total">Without tax, after its offers.</param>
+public sealed record SnapshotOrder(
+    int Id, string State, DateTimeOffset At, string? TakenBy, decimal Total, SnapshotOrderLine[] Lines);
+
+/// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
+public sealed record SnapshotOrderLine(Guid ProductId, decimal Quantity, string Unit, decimal UnitPrice, bool IsFree);
+
+public sealed record UsualQuantity(Guid ProductId, string Unit, decimal Quantity);
+
+public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
+
 /// <summary>Reads and writes JSON without reflection, which the published app does not have.</summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(RepSnapshot))]
 [JsonSerializable(typeof(TabletSession))]
 [JsonSerializable(typeof(CapturedCall))]
 [JsonSerializable(typeof(CallUpload))]
-[JsonSerializable(typeof(SentCall))]
+[JsonSerializable(typeof(CapturedOrder))]
+[JsonSerializable(typeof(OrderUpload))]
+[JsonSerializable(typeof(SentWork))]
 internal sealed partial class TabletJson : JsonSerializerContext;

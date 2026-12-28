@@ -52,6 +52,21 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     /// <summary>The Calls that the API has, each once, by submission id.</summary>
     public Dictionary<Guid, int> CallsSaved { get; } = [];
 
+    /// <summary>What the API answers an Order with, given how many it was sent so far. Null when it saves it.</summary>
+    public Func<int, HttpStatusCode?> OrderStatus { get; set; } = _ => null;
+
+    /// <summary>Runs when the API has saved an Order and is about to say so.</summary>
+    public Action AfterOrder { get; set; } = () => { };
+
+    /// <summary>The products that the API says the cut-off will take off.</summary>
+    public Guid[] OffSale { get; set; } = [];
+
+    /// <summary>Every request with an Order, whatever the answer was.</summary>
+    public List<(string Path, JsonElement Order)> OrdersSent { get; } = [];
+
+    /// <summary>The Orders that the API has, each once, by submission id.</summary>
+    public Dictionary<Guid, int> OrdersSaved { get; } = [];
+
     /// <summary>Who signs in next, or null when they close the page.</summary>
     public string? Rep { get; set; } = "colm";
 
@@ -89,7 +104,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         return context;
     }
 
-    /// <param name="folder">Where the app keeps them: snapshots or calls.</param>
+    /// <param name="folder">Where the app keeps them: snapshots, calls or orders.</param>
     public void Damage(string folder)
     {
         foreach (string file in Files(folder))
@@ -165,6 +180,8 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                 return ApiStatus == HttpStatusCode.OK
                     ? Answer(Day(request.Headers.Authorization.Parameter!.Split('-')[1]))
                     : new HttpResponseMessage(ApiStatus);
+            case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
+                return await SaveOrderAsync(request, cancellationToken);
             case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
                 return await SaveCallAsync(request, cancellationToken);
             default:
@@ -183,6 +200,25 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         CallsSaved.TryAdd(submission, 700 + CallsSaved.Count);
         AfterCall();
         return Answer(new { id = CallsSaved[submission], channel = "Phone", changes = Changes });
+    }
+
+    private async Task<HttpResponseMessage> SaveOrderAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        JsonElement order = JsonElement.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+        OrdersSent.Add((request.RequestUri!.AbsolutePath, order));
+        if (OrderStatus(OrdersSent.Count) is { } status)
+            return new HttpResponseMessage(status);
+
+        Guid submission = order.GetProperty("submissionId").GetGuid();
+        OrdersSaved.TryAdd(submission, 900 + OrdersSaved.Count);
+        AfterOrder();
+        return Answer(new
+        {
+            id = OrdersSaved[submission],
+            cutOffAt = new DateTimeOffset(2026, 12, 28, 17, 0, 0, TimeSpan.Zero),
+            changes = Changes,
+            offSaleIds = OffSale
+        });
     }
 
     private string IdentityToken()
@@ -269,13 +305,14 @@ internal static class Days
             [Gauze, Cream, Plasters],
             [new RepCategoryDto(1, ["Health"]), new RepCategoryDto(2, ["Health", "First Aid"]), new RepCategoryDto(3, ["Skin"])],
             [[new LowStockLevelDto(Cream.Id, 5, "Each")]],
-            new SnapshotPricing(10m, 10, 3m, [], []));
+            new SnapshotPricing(10m, 10, 3m, [], []),
+            []);
     }
 
     public static SnapshotLocation Location(
         int id, string name, string customer, TownDto town, params VisitDueDto[] visitsDue) =>
         new(new RepLocationMatchDto(id, name, customer, town.Name, false, false, null, false), town, null, visitsDue,
-            [], [], null, [], null, [], customer == "Byrne Ltd" ? 20 : 10, []);
+            [], [], null, [], null, [], customer == "Byrne Ltd" ? 20 : 10, [], [], []);
 
     /// <summary>Changes one location of a day.</summary>
     public static RepSnapshot With(this RepSnapshot day, int id, Func<SnapshotLocation, SnapshotLocation> change) =>

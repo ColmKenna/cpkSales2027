@@ -1,19 +1,42 @@
+using System.Text.Json.Serialization;
+
 namespace Sales.Tablet.Core.Prices;
 
-/// <summary>A product as the rep types it on a quote.</summary>
-public sealed class QuotedLine(RepProductDto product, bool isFree, string quantity)
+/// <summary>A product as the rep types it on a quote or an Order. An Order that is in progress is saved with these.</summary>
+public sealed class QuotedLine
 {
-    public Guid ProductId => product.Id;
-    public string Name => product.Name;
-    public string Sku => product.Sku;
-    public string Unit { get; private set; } = product.Measure.Unit;
-    public bool IsFree => isFree;
+    public required Guid ProductId { get; init; }
+    public required string Name { get; init; }
+    public required string Sku { get; init; }
+    public required string Unit { get; set; }
+    public bool IsFree { get; init; }
 
     /// <summary>What is in the quantity box.</summary>
-    public string? Quantity { get; set; } = quantity;
+    public string? Quantity { get; set; }
 
     /// <summary>The lower price that the rep gives, or null.</summary>
     public decimal? LowerPrice { get; set; }
+
+    /// <summary>Why they give it. A quote has none.</summary>
+    public string? Reason { get; set; }
+
+    /// <summary>
+    ///     How much of it was on the Order while it could still be ordered, or null when it never was. That much can stay
+    ///     when the product becomes Unavailable.
+    /// </summary>
+    public decimal? Kept { get; set; }
+
+    [JsonIgnore] public decimal? Amount => Units.Read(Quantity);
+
+    internal static QuotedLine Of(RepProductDto product, bool isFree, decimal quantity) => new()
+    {
+        ProductId = product.Id,
+        Name = product.Name,
+        Sku = product.Sku,
+        Unit = product.Measure.Unit,
+        IsFree = isFree,
+        Quantity = Units.Format(quantity)
+    };
 
     /// <summary>Says why the quantity can't be used now, or returns null when it can.</summary>
     /// <param name="current">The product as it is sold now. A Sync can change that.</param>
@@ -22,37 +45,49 @@ public sealed class QuotedLine(RepProductDto product, bool isFree, string quanti
     {
         if (current is null)
             return "No longer available to you. Remove it.";
-
-        decimal? entered = Units.Read(Quantity);
-        return !current.IsOrderable ? $"Can't be ordered: {current.UnavailableReason}."
-            : isFree && !current.IsDiscontinuing
-            ? "Only a product that is being discontinued can be given free of charge. Remove it."
-            : current.Measure.FindProblem(entered) ??
-              (entered > most ? $"Enter {Units.Describe(most.Value, Unit)} or less. That is what you have left to give this month." : null);
+        if (!current.IsOrderable && Kept is null)
+            return $"Can't be ordered: {current.UnavailableReason}.";
+        if (IsFree && !current.IsDiscontinuing)
+            return "Only a product that is being discontinued can be given free of charge. Remove it.";
+        if (current.Measure.FindProblem(Amount) is { } problem)
+            return problem;
+        if (!current.IsOrderable && Amount > Kept)
+            return $"Enter {Units.Describe(Kept!.Value, Unit)} or less. You can't order more of it now.";
+        return Amount > most
+            ? $"Enter {Units.Describe(most.Value, Unit)} or less. That is what you have left to give this month."
+            : null;
     }
 
     /// <summary>Takes the unit that the product is sold by now. A lower price for another unit says nothing about this one.</summary>
     internal void Follow(RepProductDto current)
     {
         if (current.Measure.Unit != Unit)
-            (Unit, LowerPrice) = (current.Measure.Unit, null);
+            (Unit, LowerPrice, Reason, Kept) = (current.Measure.Unit, null, null, null);
     }
 
-    internal EnteredLine Read() => new(ProductId, Units.Read(Quantity)!.Value, Unit)
+    internal EnteredLine Read() => new(ProductId, Amount!.Value, Unit)
     {
-        IsFree = isFree, Override = LowerPrice is { } price ? new PriceOverrideDto(price, string.Empty) : null
+        IsFree = IsFree,
+        Override = LowerPrice is { } price ? new PriceOverrideDto(price, Reason ?? string.Empty) : null
     };
 }
 
 /// <summary>
-///     Products and quantities that a rep tries out for a location, to tell the customer what they would cost. It is no
-///     Order, and it is not kept.
+///     Products and quantities that a rep enters for a location, with what they cost. They try them out to tell the
+///     customer, or build an Order with them.
 /// </summary>
-public sealed class Quote
+/// <param name="lines">Those of an Order, which follow each change. Null for a quote, which is not kept.</param>
+public sealed class Quote(List<QuotedLine>? lines = null)
 {
-    private readonly List<QuotedLine> _lines = [];
+    private readonly List<QuotedLine> _lines = lines ?? [];
 
     public IReadOnlyList<QuotedLine> Lines => _lines;
+
+    /// <summary>Whether it is what an Order has, and not only a quote.</summary>
+    public bool IsOrder { get; } = lines is not null;
+
+    /// <summary>Whether this can be an Order: it has products, and nothing about them has to change.</summary>
+    public bool IsComplete => _lines.Count > 0 && Problems.Count == 0 && !Order.IsBlocked;
 
     /// <summary>What the lines without a problem cost.</summary>
     public PricedOrder Order { get; private set; } = new([], [], [], 0m);
@@ -77,7 +112,7 @@ public sealed class Quote
         if (Find(product.Id, isFree) is { } line)
         {
             // What is in the box can be no number, and then the quantity that is asked for takes its place.
-            decimal total = (Units.Read(line.Quantity) ?? 0m) + (quantity ?? 0m);
+            decimal total = (line.Amount ?? 0m) + (quantity ?? 0m);
             if (quantity is not null)
                 line.Quantity = Units.Format(total);
             return line;
@@ -85,7 +120,7 @@ public sealed class Quote
 
         if (IsFull)
             return null;
-        _lines.Add(line = new QuotedLine(product, isFree, Units.Format(quantity ?? product.Measure.Minimum)));
+        _lines.Add(line = QuotedLine.Of(product, isFree, quantity ?? product.Measure.Minimum));
         return line;
     }
 
@@ -104,8 +139,13 @@ public sealed class Quote
                 line.Follow(current);
             if (line.FindProblem(current, line.IsFree ? Math.Max(0m, left) : null) is { } problem)
                 problems.Add(line, problem);
-            else if (line.IsFree)
-                left -= Units.Read(line.Quantity)!.Value;
+            else
+            {
+                if (line.IsFree)
+                    left -= line.Amount!.Value;
+                if (IsOrder && current!.IsOrderable)
+                    line.Kept = line.Amount;
+            }
         }
 
         PricedOrder before = Order;
