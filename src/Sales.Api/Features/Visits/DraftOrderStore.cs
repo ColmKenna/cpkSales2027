@@ -371,7 +371,10 @@ internal sealed class DraftOrderStore(
         Guid[] productIds = [.. lines.Select(line => line.ProductId).Union(lowStock.Select(line => line.ProductId))];
         Dictionary<Guid, RepProduct> visible = (await products.ReadAtAsync(locationId, repId, productIds, cancellationToken))
             .ToDictionary(product => product.Id);
-        bool canEdit = canDraft || state == LocationOrderState.Pending;
+        // A buyer can read a rep's or colleague's order, but must never receive offers
+        // calculated with that person's catalogue permissions.
+        bool canEdit = canDraft || (state == LocationOrderState.Pending &&
+            (repId is not null ? order!.RepId == repId : order!.CustomerContactId == taker.Buyer!.ContactId));
         OfferInput? input = order is null ? null : await ReadOfferInputAsync(order, visible, cancellationToken);
         IReadOnlyList<OrderOffer> earned = input is not null && state == LocationOrderState.Draft ? input.FindOffers() : [];
         IReadOnlyList<DraftOfferWithinReach> withinReach = input is not null && canEdit

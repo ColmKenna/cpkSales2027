@@ -64,6 +64,25 @@ public sealed class PromotionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task BuyerCannotSeeOffersWithinReachOnARepsPendingOrder()
+    {
+        await AddBundleAsync();
+        int order = await StartAsync(1m);
+        await SetAsync(order, _spf50, 1m);
+        await SubmitAsync(order);
+        Assert.Single((await ReadAsync(order)).WithinReach);
+
+        OrderTaker buyer = OrderTaker.From(new CustomerAccess
+        {
+            ContactId = 42, LocationId = _shop, Email = "buyer@example.org", RequestedBy = Colm
+        });
+        DraftOrder? placed = await _store.ReadPlacedAsync(_shop, buyer, order);
+        Assert.NotNull(placed);
+        Assert.Empty(placed.WithinReach);
+        Assert.Equal(2, placed.Lines.Count);
+    }
+
+    [Fact]
     public async Task Should_AddTheRewardAndFixItAtSubmission_When_AFreeOfferIsEarned()
     {
         int offer = await AddAsync();
