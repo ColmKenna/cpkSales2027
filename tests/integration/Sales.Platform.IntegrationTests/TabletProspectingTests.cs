@@ -12,7 +12,6 @@ using Tablet::Sales.Tablet.Core.Positions;
 using Tablet::Sales.Tablet.Core.Prospecting;
 using Tablet::Sales.Tablet.Core.Work;
 using OpenLead = Tablet::Sales.Tablet.Core.Prospecting.OpenLead;
-using TabletReading = Tablet::Sales.ReadPositionDto;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
 using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 
@@ -21,7 +20,8 @@ namespace Sales.Platform.IntegrationTests;
 /// <summary>Leads, Prospects and positions that a rep records on a tablet, and that the tablet's own code sends.</summary>
 public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<StaffSite>, IDisposable
 {
-    private static readonly TabletReading InTheShop = new(52.9339, -6.2244, 12.5);
+    // rename-template.ps1 can't rename the namespace that the tablet's reading is in, so this never names its type.
+    private static readonly PositionResult InTheShop = new(PositionStatus.Found, new(52.9339, -6.2244, 12.5));
     private readonly string _folder = Directory.CreateTempSubdirectory("tablet").FullName;
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
@@ -38,7 +38,7 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         CapturedProspect prospect = prospects.Start(day, lead.ToOpen());
         Assert.Equal(town, prospect.Town!.Id);
         (prospect.Name, prospect.Susceptibility, prospect.SusceptibilityNotes, prospect.Position) =
-            ("Main Street Pharmacy", "High", "Unhappy with deliveries", InTheShop);
+            ("Main Street Pharmacy", "High", "Unhappy with deliveries", InTheShop.Reading);
         prospect.Sells.Add(new CapturedNote { Text = "Rival plasters" });
         Assert.Empty(prospect.FindProblems());
         Assert.True(await prospects.FinishAsync(prospect));
@@ -128,8 +128,8 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         RepSnapshot day = await site.DownloadAsync(rep);
         Assert.Null(day.FindLocation(location)!.Position);
-        CapturedPosition first = await TakeAsync(day, location, InTheShop);
-        CapturedPosition second = await TakeAsync(day, location, InTheShop with { Latitude = 52.934 });
+        CapturedPosition first = await TakeAsync(day, location);
+        CapturedPosition second = await TakeAsync(day, location, latitude: 52.934);
         await site.SendAcceptedAsync(second, rep);
 
         SentWork late = await site.SendAcceptedAsync(first, rep);
@@ -149,7 +149,7 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
     public async Task Should_AcceptAPositionAndSaySo_When_TheLocationWentToAnotherRepAndClosed()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
-        CapturedPosition position = await TakeAsync(await site.DownloadAsync(rep), location, InTheShop);
+        CapturedPosition position = await TakeAsync(await site.DownloadAsync(rep), location);
         await site.AssignAsync(location, site.CreateAccount(["Field Salesperson"]).Subject);
         await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
         {
@@ -173,11 +173,11 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         RepSnapshot day = await site.DownloadAsync(rep);
         RepSnapshot otherDay = await site.DownloadAsync(other);
 
-        CapturedPosition notInIt = await TakeAsync(otherDay, elsewhere, InTheShop);
+        CapturedPosition notInIt = await TakeAsync(otherDay, elsewhere);
         notInIt.SnapshotId = day.Id;
         Assert.Equal(400, (await site.SendAsync(notInIt, rep)).RefusedWith);
         Assert.Equal(400, (await site.SendAsync(await SaveLeadAsync(day, "Shop"), other)).RefusedWith);
-        CapturedPosition someoneElses = await TakeAsync(day, location, InTheShop);
+        CapturedPosition someoneElses = await TakeAsync(day, location);
         Assert.Equal(400, (await site.SendAsync(someoneElses, other)).RefusedWith);
     }
 
@@ -195,8 +195,8 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
 
         SnapshotLocation downloaded = (await site.DownloadAsync(rep)).FindLocation(location)!;
 
-        Assert.Null(downloaded.FindFar(InTheShop));
-        Assert.Equal("Rathdrum", downloaded.FindFar(InTheShop with { Latitude = 53 })!.Town);
+        Assert.Null(downloaded.FindFar(InTheShop.Reading!));
+        Assert.Equal("Rathdrum", downloaded.FindFar(InTheShop.Reading! with { Latitude = 53 })!.Town);
     }
 
     private async Task<(StaffSite.Account Rep, int Town, string Name)> AddTownAsync()
@@ -232,13 +232,13 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         return prospect;
     }
 
-    private async Task<CapturedPosition> TakeAsync(RepSnapshot day, int location, TabletReading reading)
+    private async Task<CapturedPosition> TakeAsync(RepSnapshot day, int location, double latitude = 52.9339)
     {
         // Each has its own book, because one book keeps only the last that was not sent.
         PositionBook book = new(
             new WorkFiles<CapturedPosition>(RepTablet.Settings(_folder), "positions", TabletJson.Default.CapturedPosition),
             TimeProvider.System);
-        Assert.True(await book.TakeAsync(day, day.FindLocation(location)!, reading));
+        Assert.True(await book.TakeAsync(day, day.FindLocation(location)!, InTheShop.Reading! with { Latitude = latitude }));
         return Assert.Single(book.All);
     }
 
