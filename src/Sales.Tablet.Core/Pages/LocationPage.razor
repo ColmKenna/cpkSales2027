@@ -68,6 +68,7 @@ else
                 <a class="btn btn-primary" href="@($"calls/{unfinished.Id}")">Continue Call</a>
             }
             <button type="button" class="btn @(unfinished is null ? "btn-primary" : "btn-secondary")" @onclick="() => Record(location)">Record @(unfinished is null ? "a" : "another") Call</button>
+            <a class="btn btn-secondary" href="@($"locations/{Id}/prices")">Prices and offers</a>
         </p>
     }
     <CallList Title="On this tablet" Calls="recorded" />
@@ -104,7 +105,7 @@ else
             </details>
         }
     </section>
-    <p>Taking Orders on the tablet is still to come. Use the website for those.</p>
+    <p>Taking Orders on the tablet is still to come. Use the website for those. Prices and offers shows what an Order would cost.</p>
 }
 
 @code {

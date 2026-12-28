@@ -1,4 +1,4 @@
-namespace Sales.Web.Services;
+namespace Sales;
 
 /// <summary>A quantity from which a line has another price, or the same price for another reason.</summary>
 /// <param name="From">The smallest quantity that has it.</param>

@@ -29,6 +29,7 @@ internal sealed class RepSnapshot
 /// <param name="Products">Every product that the rep may see, by name.</param>
 /// <param name="Categories">See <see cref="RepProductStore.ReadCategoriesAsync" />.</param>
 /// <param name="LowStockLevels">The levels of locations with the same profiles, once for all of those.</param>
+/// <param name="Pricing">What prices and offers follow from, besides the products and locations.</param>
 internal sealed record SnapshotContent(
     Guid Id,
     DateTimeOffset TakenAt,
@@ -41,7 +42,8 @@ internal sealed record SnapshotContent(
     IReadOnlyList<SnapshotLocation> Locations,
     IReadOnlyList<CountableProduct> Products,
     IReadOnlyList<CategoryMatch> Categories,
-    IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels);
+    IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
+    SnapshotPricing Pricing);
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>
 /// <param name="Campaigns">See <see cref="CallStore.ReadCampaignsAsync" />.</param>
@@ -50,6 +52,8 @@ internal sealed record SnapshotContent(
 /// <param name="Suggested">What a stock check starts from, by product name.</param>
 /// <param name="LowStock">Which of the snapshot's low-stock levels it has, or null for none.</param>
 /// <param name="RecentCalls">The latest calls there, whoever recorded them, latest first.</param>
+/// <param name="CustomerId">Whom it belongs to, which decides its promotions.</param>
+/// <param name="PriceTierIds">The tiers of that customer.</param>
 internal sealed record SnapshotLocation(
     RepLocationMatch Match,
     TownSummary Town,
@@ -60,7 +64,9 @@ internal sealed record SnapshotLocation(
     DateTimeOffset? LastCheckedAt,
     IReadOnlyList<SuggestedProduct> Suggested,
     int? LowStock,
-    IReadOnlyList<SnapshotCall> RecentCalls);
+    IReadOnlyList<SnapshotCall> RecentCalls,
+    int CustomerId,
+    IReadOnlyList<int> PriceTierIds);
 
 /// <param name="At">In the reps' local time.</param>
 /// <param name="RepName">Who recorded it, or null when the reader did.</param>
