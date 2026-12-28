@@ -58,8 +58,8 @@ internal static class ContactEndpoints
         {
             AddContactStatus.LocationNotFound => Results.NotFound(),
             AddContactStatus.DuplicateName => Results.Conflict(),
-            AddContactStatus.TypeNotAvailable => Results.ValidationProblem(
-                new Dictionary<string, string[]> { [nameof(request.TypeId)] = ["Choose another Contact Type."] }),
+            AddContactStatus.TypeNotAvailable => ValidationProblems.SingleField(
+                nameof(request.TypeId), "Choose another Contact Type."),
             _ => Results.Created((string?)null, result.Contact)
         };
     }

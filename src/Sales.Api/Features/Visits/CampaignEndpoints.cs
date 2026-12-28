@@ -55,14 +55,14 @@ internal static class CampaignEndpoints
         if (request.Seen is not { } seen)
             return Results.BadRequest();
         if (request.EndsOn is not { } endsOn)
-            return Refuse(nameof(request.EndsOn), "Enter the new due date.");
+            return ValidationProblems.SingleField(nameof(request.EndsOn), "Enter the new due date.");
 
         ExtendCampaignResult result = await store.ExtendAsync(id, seen, endsOn, cancellationToken);
         return result.Status switch
         {
             ExtendCampaignStatus.Extended => Results.Ok(new ExtendedVisits(result.Count)),
             ExtendCampaignStatus.NotFound => Results.NotFound(),
-            ExtendCampaignStatus.NotAllowed => Refuse(nameof(request.EndsOn), result.Problem!),
+            ExtendCampaignStatus.NotAllowed => ValidationProblems.SingleField(nameof(request.EndsOn), result.Problem!),
             _ => Results.Conflict()
         };
     }
@@ -118,11 +118,12 @@ internal static class CampaignEndpoints
             visits.DistinctBy(visit => visit.LocationId).Count() < visits.Length)
             return Results.BadRequest();
         if (CampaignRules.FindWindowProblem(request.StartsOn, request.EndsOn, calendar.Today) is { } windowProblem)
-            return Refuse(nameof(request.EndsOn), windowProblem);
+            return ValidationProblems.SingleField(nameof(request.EndsOn), windowProblem);
         if (reason?.Length > CampaignRules.MaxReasonLength)
-            return Refuse(nameof(request.Reason), $"Use at most {CampaignRules.MaxReasonLength} characters.");
+            return ValidationProblems.SingleField(
+                nameof(request.Reason), $"Use at most {CampaignRules.MaxReasonLength} characters.");
         if (CampaignRules.FindOutcomesProblem([.. outcomes.Select(o => (o.Name, o.CompletesVisit))]) is { } outcomeProblem)
-            return Refuse(nameof(request.Outcomes), outcomeProblem);
+            return ValidationProblems.SingleField(nameof(request.Outcomes), outcomeProblem);
 
         if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
@@ -130,7 +131,7 @@ internal static class CampaignEndpoints
         // An owner who is no longer a rep keeps their locations until somebody gets those, and the visits with them.
         Dictionary<string, StaffMember> current = reps.ToDictionary(rep => rep.Id, StringComparer.Ordinal);
         if (visits.Any(visit => visit.RepId is null || (visit.AssignsLocation && !current.ContainsKey(visit.RepId))))
-            return Refuse(nameof(request.Visits), "Choose a current rep for each Location.");
+            return ValidationProblems.SingleField(nameof(request.Visits), "Choose a current rep for each Location.");
 
         CreateCampaignResult result = await store.CreateAsync(
             new CampaignEntry(
@@ -155,14 +156,11 @@ internal static class CampaignEndpoints
         {
             CreateCampaignStatus.Created => Results.Ok(new SavedCampaign(result.Id!.Value)),
             CreateCampaignStatus.UnknownReasonType =>
-                Refuse(nameof(request.ReasonTypeId), "Choose a type from the list."),
+                ValidationProblems.SingleField(nameof(request.ReasonTypeId), "Choose a type from the list."),
             _ => Results.Conflict()
         };
     }
 
     private static HashSet<string> IdsOf(IReadOnlyList<StaffMember> reps) =>
         reps.Select(rep => rep.Id).ToHashSet(StringComparer.Ordinal);
-
-    private static IResult Refuse(string field, string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [problem] });
 }

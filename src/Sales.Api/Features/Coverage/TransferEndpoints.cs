@@ -64,10 +64,7 @@ internal static class TransferEndpoints
         if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (Find(reps, request.ToRepId) is not { } to)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.ToRepId)] = ["Choose a current rep."]
-            });
+            return ValidationProblems.SingleField(nameof(request.ToRepId), "Choose a current rep.");
 
         TransferStatus status = await store.TransferAsync(
             fromRepId, to, places, agreed, context.User.FindFirstValue("sub")!, cancellationToken);
