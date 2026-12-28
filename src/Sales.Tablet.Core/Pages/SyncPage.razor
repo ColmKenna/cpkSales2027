@@ -24,9 +24,9 @@
 {
     <WorkList Title="Ready to send" Items="[.. work[WorkState.Ready]]" />
     <p class="actions"><button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="Day.SyncAsync">Sync now</button></p>
-    @if (work[WorkState.Ready].Any(Day.WaitsForLead))
+    @if (work[WorkState.Ready].OfType<CapturedProspect>().Any(prospect => prospect.LeadId is { } lead && Day.Leads.Find(lead)?.State is WorkState.InProgress or WorkState.Refused))
     {
-        <p>A Prospect goes after the Lead that it comes from, so save that Lead first if it is in progress.</p>
+        <p>A Prospect waits until the Lead that it comes from is sent. Finish that Lead, or mark it ready to send, first.</p>
     }
 }
 @if (work[WorkState.InProgress].Any())

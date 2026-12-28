@@ -197,6 +197,7 @@ public sealed class OfflineProspectingTests : IAsyncLifetime
         await SaveProspectAsync("Corner shop, Rathdrum");
         await ClickAsync("Sync");
         await GoAsync("sync");
+        Assert.Contains("A Prospect waits until the Lead that it comes from is sent.", _screen.Markup);
         await ClickAsync("Delete");
         Assert.Contains("The Prospect that you saved from this Lead stays.", _screen.Markup);
         await ClickAsync("Delete the Lead");
