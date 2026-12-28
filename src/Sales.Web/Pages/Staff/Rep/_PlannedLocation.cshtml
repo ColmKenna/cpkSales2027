@@ -38,7 +38,7 @@
     <div class="notice">@closure.Describe(today)</div>
 }
 <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
-   aria-label="Open @location.Location.Name">Open Location</a>
+   aria-label="Open Location, @location.Location.Name">Open Location</a>
 @if (location.CanSchedule)
 {
     <partial name="_VisitDay" model="new VisitDayForm(Model.Page, location, location.DayToMove)" />

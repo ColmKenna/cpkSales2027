@@ -160,7 +160,7 @@
                                         <partial name="_Campaign" model="campaign" />
                                     }
                                     <a asp-page="./LocationHub" asp-route-locationId="@location.Location.Id"
-                                       aria-label="Open @location.Location.Name">Open Location</a>
+                                       aria-label="Open Location, @location.Location.Name">Open Location</a>
                                     @if (canMove)
                                     {
                                         <partial name="_VisitDay" model="new VisitDayForm(Model, location, day)" />
