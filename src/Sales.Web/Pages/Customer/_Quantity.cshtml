@@ -1,0 +1,13 @@
+@model (BuyerProduct Product, BuyerOrderLine? Line)
+@{
+    BuyerProduct product = Model.Product;
+    MeasureDto measure = product.Measure;
+    BuyerOrderLine? kept = Model.Line is { NeedsNewQuantity: false } line ? line : null;
+}
+<input type="hidden" name="productId" value="@product.Id" />
+<input type="hidden" name="unit" value="@measure.Unit" />
+<label>Quantity@(Units.LabelSuffix(measure.Unit))
+    <input type="number" name="quantity" value="@(kept is null ? null : Units.Format(kept.Quantity))" required
+           min="@Units.Format(measure.Minimum)" step="@Units.Format(measure.Step)" max="@CallLimits.MaxOrderQuantity"
+           inputmode="@Units.InputMode(measure.Unit)" aria-label="Quantity@(Units.LabelSuffix(measure.Unit)) of @product.Name" /></label>
+<button class="btn btn-secondary" type="submit" aria-label="@(Model.Line is null ? "Add" : "Update") @product.Name">@(Model.Line is null ? "Add" : "Update")</button>

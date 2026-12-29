@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Features.Catalog;
 using static Sales.Platform.IntegrationTests.StaffForms;

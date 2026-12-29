@@ -11,7 +11,6 @@ using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
 using IdentityServerProject.Email;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -181,6 +180,15 @@ public sealed class Browser(HttpClient client) : IDisposable
     {
         using HttpResponseMessage response = await client.GetAsync(path);
         return response.StatusCode;
+    }
+
+    /// <summary>Asks to sign in to an application, and returns the code that its own address is opened with.</summary>
+    public async Task<string> CodeSentToAsync(string path, string redirectUri)
+    {
+        using HttpResponseMessage response = await client.GetAsync(path);
+        string address = response.Headers.Location!.OriginalString;
+        Assert.StartsWith(redirectUri + "?", address);
+        return QueryHelpers.ParseQuery(address[redirectUri.Length..])["code"].ToString();
     }
 
     /// <summary>Clears the checkbox whose label starts with this text.</summary>

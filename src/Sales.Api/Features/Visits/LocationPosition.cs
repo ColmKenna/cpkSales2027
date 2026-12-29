@@ -5,12 +5,19 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>
 ///     A position that a rep took with their device at a location, "Confirmed on site", or that Head Office entered from
-///     a map for a location without one. The latest one that nobody took back is where the location is. The earlier ones
-///     stay, so that a rep can go back to them.
+///     a map for a location without one. The latest one that nobody took back is where the location is, by when it was taken,
+///     and one from a map only counts while there is no other. The earlier ones stay, so that a rep can go back to them.
 /// </summary>
 internal sealed class LocationPosition
 {
     public int Id { get; init; }
+
+    /// <summary>
+    ///     Chosen by the tablet that sends the position later, and unique for the rep, so that it is saved once. Null for
+    ///     any other.
+    /// </summary>
+    public Guid? SubmissionId { get; init; }
+
     public required int LocationId { get; init; }
     public Location Location { get; init; } = null!;
     public required double Latitude { get; init; }

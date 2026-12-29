@@ -1,0 +1,108 @@
+@* The website's form for a Prospect. Every change is saved at once, so nothing is lost when the app closes. *@
+@inherits DayView
+@inject NavigationManager Navigation
+
+<div class="call-form">
+    <ProblemList Kind="Prospect" Problems="_problems" />
+    <section class="card">
+        @if (Prospect.LeadText is { } lead)
+        {
+            <p><strong>From your Lead:</strong> @lead</p>
+        }
+        <div class="form-row">
+            <div class="field">
+                <label for="name">Name</label>
+                <input id="name" autocomplete="off" maxlength="@CustomerDirectory.MaxNameLength" aria-describedby="name-hint name-error" aria-invalid="@Invalid(nameof(Prospect.Name))"
+                       @bind:event="oninput" @bind:get="Prospect.Name" @bind:set="value => SetAsync(() => Prospect.Name = value)" />
+                <small id="name-hint">@(Prospect.LeadId is null ? "The name over the door." : "It starts as what your Lead said. Change it to the name over the door.")</small>
+                <FieldProblem Id="name-error" Text="@Problem(nameof(Prospect.Name))" />
+            </div>
+        </div>
+        <TownPicker Town="Prospect.Town" LeadDescription="@Prospect.LeadDescription" Problem="@Problem(nameof(Prospect.Town))"
+                    Choose="town => SetAsync(() => Prospect.Town = town)" />
+    </section>
+    <section class="card">
+        <fieldset class="choices" aria-describedby="susceptibility-error">
+            <legend>Susceptibility: how open are they to buying from us?</legend>
+            @foreach (string level in CapturedProspect.Levels)
+            {
+                <label><input type="radio" name="Susceptibility" id="susceptibility-@level.ToLowerInvariant()" value="@level" checked="@(Prospect.Susceptibility == level)" @onchange="() => SetAsync(() => Prospect.Susceptibility = level)" /> @level</label>
+            }
+            <FieldProblem Id="susceptibility-error" Text="@Problem(nameof(Prospect.Susceptibility))" />
+        </fieldset>
+        <div class="field">
+            <label for="why">Why (optional)</label>
+            <textarea id="why" rows="2" maxlength="@ProspectRules.MaxSusceptibilityNotesLength" aria-describedby="why-error" aria-invalid="@Invalid(nameof(Prospect.SusceptibilityNotes))"
+                      @bind:event="oninput" @bind:get="Prospect.SusceptibilityNotes" @bind:set="value => SetAsync(() => Prospect.SusceptibilityNotes = value)"></textarea>
+            <FieldProblem Id="why-error" Text="@Problem(nameof(Prospect.SusceptibilityNotes))" />
+        </div>
+    </section>
+    <CompetitorNotes Notes="Prospect.Sells" Wording="NoteWording.OnProspect" Problems="_problems" Changed="KeepAsync" />
+    <section class="card">
+        <div class="field">
+            <label for="notes">Notes (optional)</label>
+            <textarea id="notes" rows="5" maxlength="@ProspectRules.MaxNotesLength" aria-describedby="notes-error" aria-invalid="@Invalid(nameof(Prospect.Notes))"
+                      @bind:event="oninput" @bind:get="Prospect.Notes" @bind:set="value => SetAsync(() => Prospect.Notes = value)"></textarea>
+            <FieldProblem Id="notes-error" Text="@Problem(nameof(Prospect.Notes))" />
+        </div>
+    </section>
+    <section class="card" id="prospect-position">
+        <h2>Position (optional)</h2>
+        <PositionReader Text="@(Prospect.Position is null ? "Use my position" : "Read my position again")"
+                        Hint="@(Prospect.Position is { } position ? $"Position added: {position.Text}." : "Tap this while you are in the shop.")"
+                        Read="reading => SetAsync(() => Prospect.Position = reading)">
+            @if (Prospect.Position is not null)
+            {
+                <button type="button" class="btn btn-secondary" @onclick="() => SetAsync(() => Prospect.Position = null)">Remove position</button>
+            }
+        </PositionReader>
+    </section>
+    <p>
+        What you enter is kept on this tablet as you go. You can add the address, contact details and location type on the website after a Sync.
+        @if (Prospect.LeadId is not null)
+        {
+            @:The Lead becomes Converted when the Prospect is sent.
+        }
+    </p>
+    @if (_isDiscarding)
+    {
+        <DeleteQuestion Work="Prospect" Deleted="@(() => Navigation.NavigateTo("leads", replace: true))" Keep="() => _isDiscarding = false" />
+    }
+    <div class="actions">
+        <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save Prospect</button>
+        <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
+    </div>
+</div>
+
+@code {
+    private Dictionary<string, string> _problems = [];
+    private bool _isDiscarding;
+
+    [Parameter, EditorRequired] public CapturedProspect Prospect { get; set; } = null!;
+
+    /// <summary>Raised when the rep saved it.</summary>
+    [Parameter, EditorRequired] public EventCallback Saved { get; set; }
+
+    private string? Problem(string field) => _problems.GetValueOrDefault(field);
+
+    private string? Invalid(string field) => _problems.ContainsKey(field) ? "true" : null;
+
+    private Task SetAsync(Action change)
+    {
+        change();
+        return KeepAsync();
+    }
+
+    private Task KeepAsync()
+    {
+        _problems = FormProblems.Left(_problems, Prospect.FindProblems);
+        return Day.Prospects.KeepAsync(Prospect);
+    }
+
+    private async Task FinishAsync()
+    {
+        _problems = Prospect.FindProblems();
+        if (_problems.Count == 0 && await Day.Prospects.FinishAsync(Prospect))
+            await Saved.InvokeAsync();
+    }
+}

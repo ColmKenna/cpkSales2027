@@ -8,8 +8,14 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"<input type=""hidden"" name=""(Seen[^""]+)"" value=""([^""]+)""")]
+    private static partial Regex SeenFieldInputPattern();
+
+    [GeneratedRegex(@"<p( hidden=""hidden"")? data-from=""([\d.]+)"">Price without tax: (.+?)</p>")]
+    private static partial Regex PriceParagraphPattern();
+
     [Fact]
     public async Task Should_ListBreaksAndWarn_When_HeadOfficeAddsThem()
     {
@@ -119,7 +125,7 @@ public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite
         string add = await ReadAsync(browser, $"{order}?search=Broken&productId={balm}");
         (string, string)[] shown =
         [
-            .. Regex.Matches(add, @"<input type=""hidden"" name=""(Seen[^""]+)"" value=""([^""]+)""")
+            .. SeenFieldInputPattern().Matches(add)
                 .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
         ];
         Assert.Equal(["SeenPrice", "SeenBreaks[0].FromQuantity", "SeenBreaks[0].Price"], shown.Select(field => field.Item1));
@@ -134,7 +140,7 @@ public sealed class QuantityBreakTests(StaffSite site) : IClassFixture<StaffSite
     /// <summary>Reads where each price in the quantity popover starts, what it says, and whether it is the one shown.</summary>
     private static (string From, string Text, bool IsShown)[] ReadPrices(string html) =>
     [
-        .. Regex.Matches(html, @"<p( hidden=""hidden"")? data-from=""([\d.]+)"">Price without tax: (.+?)</p>")
+        .. PriceParagraphPattern().Matches(html)
             .Select(price => (price.Groups[2].Value, price.Groups[3].Value, !price.Groups[1].Success))
     ];
 

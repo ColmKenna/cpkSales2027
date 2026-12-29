@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +11,18 @@ namespace Sales.Platform.IntegrationTests;
 
 public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"name=""Stock\[\d\]\.ProductId""")]
+    private static partial Regex StockProductFieldPattern();
+
+    [GeneratedRegex(@"checked=""checked""[^>]*name=""Stock\[\d\]\.IsLow""")]
+    private static partial Regex CheckedLowStockPattern();
+
+    [GeneratedRegex(@"name=""Order\[\d\]\.ProductId""")]
+    private static partial Regex OrderProductFieldPattern();
+
+    [GeneratedRegex("<dialog.*</dialog>", RegexOptions.Singleline)]
+    private static partial Regex DialogHtmlPattern();
+
     [GeneratedRegex(@"name=""SubmissionId"" value=""([^""]+)""")]
     private static partial Regex SubmissionId();
 
@@ -97,14 +108,14 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             call.Add(($"Stock[{i}].Count", i == 1 ? "0" : ""));
         }
 
-        Assert.Equal(3, Regex.Count(html, @"name=""Stock\[\d\]\.ProductId"""));
-        Assert.Equal(2, Regex.Count(html, @"checked=""checked""[^>]*name=""Stock\[\d\]\.IsLow"""));
+        Assert.Equal(3, StockProductFieldPattern().Count(html));
+        Assert.Equal(2, CheckedLowStockPattern().Count(html));
         Assert.Contains("Enter a count or tick Low.", await PostPageAsync(browser, page, html, [.. call]));
         call[^1] = ("Stock[2].Count", "-1");
         Assert.Contains("Enter 0 or more", await PostPageAsync(browser, page, html, [.. call]));
 
         string removed = await PostPageAsync(browser, $"{page}?handler=Remove&productId={products[0]}", html, [.. call]);
-        Assert.Equal(2, Regex.Count(removed, @"name=""Stock\[\d\]\.ProductId"""));
+        Assert.Equal(2, StockProductFieldPattern().Count(removed));
         Assert.Contains(@"value=""-1""", removed);
 
         call[^1] = ("Stock[2].Count", "7");
@@ -164,7 +175,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains("Last Stock Check: 6", next);
         Assert.Contains("Last Stock Check: Low, not counted", next);
         Assert.DoesNotContain("Lozenge green", next);
-        Assert.Equal(2, Regex.Count(next, @"name=""Stock\[\d\]\.ProductId"""));
+        Assert.Equal(2, StockProductFieldPattern().Count(next));
 
         // A phone call saves only the suggestions that the rep said something about.
         (string, string)[] phone =
@@ -222,7 +233,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
             await PostPageAsync(browser, Action("Order"), html, [.. call, .. order])));
         html = await PostPageAsync(browser, Action("SetOrder"), html, [.. call, .. order, ("OrderQuantity", "15")]);
         Assert.Contains(">On order (15)</button>", html);
-        Assert.Single(Regex.Matches(html, @"name=""Order\[\d\]\.ProductId"""));
+        Assert.Single(OrderProductFieldPattern().Matches(html));
         Assert.DoesNotContain("<h2>Draft Order</h2>", await PostPageAsync(
             browser, Action("RemoveOrder"), html, [.. call, .. order]));
 
@@ -250,7 +261,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains($"Order {draft.Id}: <strong>Draft</strong>", hub);
 
         string Action(string handler) => $"{page}?handler={handler}&productId={products[0]}";
-        static string Dialog(string html) => Regex.Match(html, "<dialog.*</dialog>", RegexOptions.Singleline).Value;
+        static string Dialog(string html) => DialogHtmlPattern().Match(html).Value;
     }
 
     [Fact]

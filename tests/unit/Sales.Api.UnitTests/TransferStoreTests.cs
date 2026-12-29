@@ -220,9 +220,7 @@ public sealed class TransferStoreTests : IAsyncLifetime
 
     private async Task AssignAsync(PlaceKey place, StaffMember rep)
     {
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, rep.Id))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place, rep, "manager", [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, rep);
     }
 
     private async Task<string?> OwnerAsync(PlaceKey place) =>

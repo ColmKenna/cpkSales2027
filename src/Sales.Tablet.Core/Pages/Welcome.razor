@@ -1,0 +1,54 @@
+@* What a rep sees until their day is on the tablet. *@
+@inherits DayView
+@inject ITabletDevice Device
+
+<header class="site-header">
+    <div class="container header-row"><span class="brand">Field Sales</span></div>
+</header>
+<main class="container main-content">
+    @if (Day.State == DayState.SignIn)
+    {
+        <h1>Sign in</h1>
+        <DayStatus />
+        @if (Day.LeftHere is { } left)
+        {
+            <div class="notice" id="left-here"><span><strong>Still on this tablet and not sent: @left.</strong> Whoever recorded this has to sign in here to send it.</span></div>
+        }
+        <section class="card">
+            <p>Signing in downloads your day to this tablet. You can then open it without a connection for 24 hours.</p>
+            <button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="Day.SignInAsync">Sign in</button>
+        </section>
+    }
+    else
+    {
+        <h1>Download your day</h1>
+        <DayStatus />
+        @if (_isSigningOut)
+        {
+            <SignOutQuestion SignOut="LeaveAsync" Stay="() => _isSigningOut = false" />
+        }
+        <section class="card">
+            <p>You are signed in as @Day.Session?.RepName. Your day is not on this tablet yet.</p>
+            <div class="actions">
+                <button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="Day.SyncAsync">Download</button>
+                <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="SignOutAsync">Sign out</button>
+            </div>
+        </section>
+    }
+</main>
+
+@code {
+    private bool _isSigningOut;
+
+    private Task SignOutAsync()
+    {
+        _isSigningOut = SignOutQuestion.IsNeeded(Day, Device);
+        return _isSigningOut ? Task.CompletedTask : LeaveAsync();
+    }
+
+    private Task LeaveAsync()
+    {
+        _isSigningOut = false;
+        return Day.SignOutAsync();
+    }
+}

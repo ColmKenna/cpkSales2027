@@ -1,0 +1,59 @@
+@model IndexModel
+@{
+    var catalogue = Model.Catalogue!;
+    int location = Model.Selected!.Id;
+    bool searching = !string.IsNullOrWhiteSpace(Model.Search);
+}
+<p><a class="btn @(Model.Order!.OwnLines.Length > 0 ? "btn-primary" : "btn-secondary")" asp-page="./Order" asp-route-locationId="@location">Your order (@Model.Order!.CountText)</a></p>
+<h2>@(catalogue.Landing ? "Usual products" : searching ? "Search results" : Model.All ? "All products" : "Your catalogue")</h2>
+<form method="get">
+    <input type="hidden" name="locationId" value="@location" />
+    <input type="hidden" name="browse" value="true" />
+    <label asp-for="Search">Product name or code</label>
+    <input asp-for="Search" type="search" maxlength="120" />
+    <label asp-for="CategoryId">Category</label>
+    <select asp-for="CategoryId">
+        <option value="">All categories</option>
+        @foreach (var category in catalogue.Categories)
+        {
+            <option value="@category.Id">@string.Join(" › ", category.Path)</option>
+        }
+    </select>
+    <p>
+        <label><input type="radio" name="all" value="false" checked="@(!Model.All)" /> Your catalogue</label>
+        <label><input type="radio" name="all" value="true" checked="@Model.All" /> All products</label>
+    </p>
+    <button class="btn btn-primary" type="submit">Search or browse</button>
+    @if (!catalogue.Landing)
+    {
+        <a asp-page="./Index" asp-route-locationId="@location">Usual products</a>
+    }
+</form>
+@if (catalogue.Items.Length == 0)
+{
+    <p>@(catalogue.Landing ? "Products you order at least twice in six months will appear here." : "No matching products. Try another category or search.")</p>
+}
+@foreach (var group in catalogue.Items.GroupBy(i => searching && !i.Curated))
+{
+    @if (searching)
+    {
+        <h3>@(group.Key ? "Other products" : "Your catalogue")</h3>
+    }
+    <ul class="products" role="list">
+        @foreach (var match in group)
+        {
+            <li id="product-@match.Product.Id"><partial name="_BuyerProduct" model="(Model, match.Product)" /></li>
+        }
+    </ul>
+}
+<nav class="actions" aria-label="Product pages">
+    @foreach (int number in new[] { Model.Number - 1, Model.Number + 1 })
+    {
+        @if (number > 0 && (number < Model.Number || catalogue.More))
+        {
+            <a asp-page="./Index" asp-route-locationId="@location" asp-route-number="@number"
+               asp-route-categoryId="@Model.CategoryId" asp-route-search="@Model.Search"
+               asp-route-browse="@Model.Browse" asp-route-all="@Model.All">@(number < Model.Number ? "Previous" : "Next")</a>
+        }
+    }
+</nav>

@@ -53,7 +53,7 @@
     else
     {
         <div class="table-scroll" role="region" aria-labelledby="places-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="places-heading">
                 <thead>
                     <tr>
                         <th scope="col">@Model.Listed.One</th>
@@ -65,7 +65,7 @@
                     @foreach (CoveredPlaceDto item in items)
                     {
                         <tr>
-                            <td class="cell-wrap">
+                            <th scope="row" class="cell-wrap">
                                 @if (item.IsLocation)
                                 {
                                     <a asp-page="./LocationCoverage" asp-route-id="@item.Id">@item.Name</a> <text>(@item.Customer)</text>
@@ -75,7 +75,7 @@
                                     <a asp-page="./Territories"
                                        asp-all-route-data="@TerritoriesModel.RouteTo(path.Append(item))">@item.Name</a>
                                 }
-                            </td>
+                            </th>
                             <td class="cell-wrap">@item.OwnerText</td>
                             <td class="cell-action">
                                 <a asp-page="./AssignTerritory" asp-route-level="@item.Level.ToLowerInvariant()"

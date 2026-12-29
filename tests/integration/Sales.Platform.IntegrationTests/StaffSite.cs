@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authentication;
@@ -19,6 +18,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Sales.Api;
 using Sales.Api.Auth;
+using Sales.Api.Features.Directory;
 using Sales.Web;
 using Sales.Web.Services;
 
@@ -34,14 +34,34 @@ public sealed class StaffSite : IAsyncLifetime
     private readonly WebApplicationFactory<SalesApiEntryPoint> _api;
     private readonly WebApplicationFactory<SalesWebEntryPoint> _web;
 
+    internal sealed class Mailbox : IOrderingMail
+    {
+        internal ConcurrentQueue<(string? Recipient, string Path)> Messages { get; } = new();
+
+        /// <summary>Whether the mail server refuses what is sent.</summary>
+        internal bool IsDown { get; set; }
+
+        public Task SendAsync(string? recipient, string path, CancellationToken token)
+        {
+            if (IsDown)
+                throw new IOException("The mail server is down.");
+            Messages.Enqueue((recipient, path));
+            return Task.CompletedTask;
+        }
+    }
+
+    internal Mailbox Mail { get; } = new();
+
     public StaffSite()
     {
         _api = new WebApplicationFactory<SalesApiEntryPoint>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development").UseSqliteOrderingDatabase();
             builder.UseSetting("OrderCutOff:Time", TestCutOff.FarAwayTime());
+            builder.UseSetting("SyncReminder:LateFrom", "15:30");
             builder.ConfigureTestServices(services =>
             {
+                services.AddSingleton<IOrderingMail>(Mail);
                 services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
                 {
                     options.Configuration = new OpenIdConnectConfiguration { Issuer = Issuer };
@@ -86,6 +106,8 @@ public sealed class StaffSite : IAsyncLifetime
                 AddTestApiClient<HeadOfficeStockAllocationClient>();
                 AddTestApiClient<ManagerClient>();
                 AddTestApiClient<RepClient>();
+                AddTestApiClient<CustomerAccessClient>();
+                AddTestApiClient<BuyerClient>(intercept: false);
                 AddTestApiClient<SalesPublicApiClient>(intercept: false);
             });
         });

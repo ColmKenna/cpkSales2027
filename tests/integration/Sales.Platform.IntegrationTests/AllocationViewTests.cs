@@ -76,6 +76,12 @@ public sealed class AllocationViewTests(StaffSite site) : IClassFixture<StaffSit
                         html.IndexOf($"id=\"alloc-order-{multiOld}\"", StringComparison.Ordinal));
             Assert.Contains("/js/allocation.js", html);
 
+            string invalid = await PostPageAsync(headOffice, $"{allocPath}?handler=Recalculate", html,
+                ($"Allocations[{sole1}]", "41"));
+            Assert.Contains("Cannot allocate more than", invalid);
+            Assert.Contains("aria-invalid=\"true\"", invalid);
+            Assert.Contains($"for Order {sole1}</span>", invalid);
+
             // Manual recalculate: lower sole1 to 20 -> 2 orders complete, 3 still short.
             string recalc = await PostPageAsync(
                 headOffice, $"{allocPath}?handler=Recalculate", html,

@@ -1,9 +1,11 @@
+using IdentityServerProject.Services.Scopes;
+
 namespace IdentityServerProject.Services.IdentityResources;
 
 /// <summary>
 ///     A single row projected for display on the Admin &gt; Identity Resources list page.
 /// </summary>
-public sealed class IdentityResourceListItem
+public sealed class IdentityResourceListItem : IScopedResourceRow
 {
     public required string Name { get; init; }
 

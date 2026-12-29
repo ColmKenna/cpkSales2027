@@ -7,8 +7,14 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class UnassignedLocationTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class UnassignedLocationTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex(@"Brian Burke \(via Inline town\)")]
+    private static partial Regex InlineTownOwnerPattern();
+
+    [GeneratedRegex(@"Aoife Nolan \(assigned directly\)")]
+    private static partial Regex DirectOwnerPattern();
+
     private const string Page = "/manager/territories/unassigned";
     private const string AreaPage = "/manager/my-area";
     private const string ManagerApi = "/api/v1/staff/manager";
@@ -76,9 +82,9 @@ public sealed class UnassignedLocationTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains("Assigned Inline town to Brian Burke: 2 Locations.", saved);
         Assert.Contains("Every Location in your area has a rep.", saved);
 
-        string covered = Regex.Replace(await ReadAsync(browser, $"/manager/territories?townId={place.Town}"), @"\s+", " ");
-        Assert.Equal(2, Regex.Count(covered, @"Brian Burke \(via Inline town\)"));
-        Assert.Single(Regex.Matches(covered, @"Aoife Nolan \(assigned directly\)"));
+        string covered = Flat(await ReadAsync(browser, $"/manager/territories?townId={place.Town}"));
+        Assert.Equal(2, InlineTownOwnerPattern().Count(covered));
+        Assert.Single(DirectOwnerPattern().Matches(covered));
     }
 
     [Fact]

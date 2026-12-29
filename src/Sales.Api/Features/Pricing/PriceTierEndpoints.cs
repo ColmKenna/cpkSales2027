@@ -1,5 +1,3 @@
-using Sales.Api.Features.Catalog;
-
 namespace Sales.Api.Features.Pricing;
 
 /// <summary>Price Tier service registration and the endpoints Head Office uses to maintain the tiers.</summary>
@@ -155,22 +153,18 @@ internal static class PriceTierEndpoints
     {
         ChangePriceTierStatus.Saved => Results.Ok(saved),
         ChangePriceTierStatus.NotFound => Results.NotFound(),
-        ChangePriceTierStatus.WrongKind => Results.ValidationProblem(new Dictionary<string, string[]>
-        {
-            ["PercentOff"] = ["A price-list tier has fixed prices only."]
-        }),
+        ChangePriceTierStatus.WrongKind => ValidationProblems.SingleField(
+            "PercentOff", "A price-list tier has fixed prices only."),
         ChangePriceTierStatus.UnitChanged => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
         _ => Results.Conflict()
     };
 
-    private static IResult WrongPercentOff() => Results.ValidationProblem(new Dictionary<string, string[]>
-    {
-        ["PercentOff"] = ["Enter a % above 0 and below 100, with at most two decimal places."]
-    });
+    private static IResult WrongPercentOff() => ValidationProblems.SingleField(
+        "PercentOff", "Enter a % above 0 and below 100, with at most two decimal places.");
 
     private static IResult WrongTiers(string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { ["TierIds"] = [problem] });
+        ValidationProblems.SingleField("TierIds", problem);
 
     private static IResult WrongProducts(string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { ["Products"] = [problem] });
+        ValidationProblems.SingleField("Products", problem);
 }

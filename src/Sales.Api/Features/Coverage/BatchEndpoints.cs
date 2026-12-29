@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using Sales.Api.Auth;
-using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
@@ -93,18 +92,12 @@ internal static class BatchEndpoints
         if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (TransferEndpoints.Find(reps, request.ToRepId) is not { } to)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.ToRepId)] = ["Choose a current rep."]
-            });
+            return ValidationProblems.SingleField(nameof(request.ToRepId), "Choose a current rep.");
 
         // Someone who is no longer a rep can't make a visit any more.
         HashSet<int> leaveVisitsAt = [.. request.LeaveVisitsAt ?? []];
         if (leaveVisitsAt.Count > 0 && TransferEndpoints.Find(reps, fromRepId) is null)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.LeaveVisitsAt)] = ["Visits can only stay with a current rep."]
-            });
+            return ValidationProblems.SingleField(nameof(request.LeaveVisitsAt), "Visits can only stay with a current rep.");
 
         return await store.ReassignAsync(
             name, fromRepId, to, locationIds, context.User.FindFirstValue("sub")!, leaveVisitsAt, cancellationToken) is { } id

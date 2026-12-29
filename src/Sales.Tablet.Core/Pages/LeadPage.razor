@@ -1,0 +1,48 @@
+@page "/leads/{Id:guid}"
+@inherits DayView
+
+@if (Day.Leads.Find(Id) is not { } lead)
+{
+    <h1 tabindex="-1">Lead not on this tablet</h1>
+    <p>A Lead stays here for a week after it was sent. <a href="leads">See your Leads</a></p>
+}
+else
+{
+    string title = lead.State != WorkState.InProgress ? "Lead" : lead.SavedAt is null ? "Add a Lead" : "Edit Lead";
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="leads">Leads and Prospects</a>
+        <span aria-current="page">@title</span>
+    </nav>
+    <h1 tabindex="-1" @ref="_heading">@title</h1>
+    @if (lead.State == WorkState.InProgress)
+    {
+        <LeadForm @key="lead.Id" Lead="lead" Saved="ShowSavedAsync" />
+    }
+    else
+    {
+        <WorkActions @key="lead.Id" Work="lead" />
+        <section class="card">
+            <h2>Details</h2>
+            <dl class="summary">
+                <dt>What and where</dt>
+                <dd>@lead.Description</dd>
+                <dt>Source</dt>
+                <dd>@lead.Source</dd>
+                <dt>Actionable from</dt>
+                <dd>@(lead.ActionableFrom is { } from ? VisitDueDto.Format(from) : "At once")</dd>
+                <dt>Recorded</dt>
+                <dd>@WorkText.Format(lead.SavedAt!.Value)</dd>
+            </dl>
+        </section>
+        <p><a href="leads">See your Leads</a></p>
+    }
+}
+
+@code {
+    private ElementReference _heading;
+
+    [Parameter] public Guid Id { get; set; }
+
+    private Task ShowSavedAsync() => _heading.FocusAsync().AsTask();
+}

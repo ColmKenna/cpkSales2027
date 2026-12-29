@@ -68,11 +68,7 @@ public abstract class ReplacementPageModel(HeadOfficeCatalogClient catalog) : St
             _ => null
         };
         if (LinkProblem is not null)
-        {
-            // This form sends nothing that the page's other forms ask for.
-            ModelState.Clear();
             return await ShowPageAsync(cancellationToken);
-        }
 
         if (result.Value is null)
             return StaffAccessFilter.Failure(result.StatusCode);

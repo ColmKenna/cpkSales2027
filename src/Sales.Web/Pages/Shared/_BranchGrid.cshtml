@@ -1,0 +1,166 @@
+@model BranchGridView
+@{
+    BranchOrder order = Model.Order;
+    ChainBranchDto[] branches = order.ChosenBranches;
+    int columns = branches.Length + 3;
+}
+
+@functions {
+    private void WriteHeading(int columns, string name, string? note)
+    {
+        <tr class="grid-section">
+            <th scope="rowgroup" colspan="@columns"><span>@name@(note is null ? null : $" · {note}")</span></th>
+        </tr>
+    }
+
+    private async Task WriteRowAsync(ChainBranchDto[] branches, RepProductDto? product, MultiBranchLineDto? line, string? id = null)
+    {
+        string name = product?.Name ?? line!.Name;
+        Guid productId = product?.Id ?? line!.ProductId;
+
+        // The quantities of a line with a problem are only shown. They count until the rep removes or changes them.
+        bool isEditable = product is { IsOrderable: true } && line?.Problem is null;
+        string unit = line?.Unit ?? product!.Measure.Unit;
+        <tr id="@id" data-product="@productId" data-unit="@unit" data-one="@Units.Suffix(1m, unit)" data-many="@Units.Suffix(2m, unit)"
+            data-minimum="@(isEditable ? Units.Format(product!.Measure.Minimum) : null)" data-step="@(isEditable ? Units.Format(product!.Measure.Step) : null)"
+            data-on-order="@(line is not null)">
+            <th scope="row">
+                <strong>@name</strong> @product?.Sku
+                @if (product is not null)
+                {
+                    @if (!product.Measure.IsEach)
+                    {
+                        <div class="source">Sold @product.Measure.RuleText</div>
+                    }
+                    @* Each kind of page has its own, because a customer may not know all that a rep does. *@
+                    <partial name="_BranchProductDetails" model="product" />
+                }
+                @if (line?.Problem is { } problem)
+                {
+                    <div class="field-validation-error">@problem</div>
+                }
+                <div class="field-validation-error" id="problem-@productId" data-problem hidden></div>
+                <div class="actions">
+                    @if (line is { NeedsNewQuantity: true } && product is { IsOrderable: true })
+                    {
+                        <a class="btn btn-secondary" href="@Model.ChangeUrl(productId)" aria-label="Change quantities: @name">Change</a>
+                    }
+                    @if (isEditable || line is not null)
+                    {
+                        <button class="btn btn-secondary" type="button" data-remove hidden="@(line is null)" aria-label="Remove for every branch: @name">Remove</button>
+                    }
+                </div>
+            </th>
+            @if (isEditable)
+            {
+                @* None for every branch is left empty, so that only the branches that get some stand out. *@
+                string shared = line is { Quantity: > 0m } ? Units.Format(line.Quantity) : "";
+                <td class="grid-all"><input data-all value="@shared" type="text" inputmode="@Units.InputMode(unit)" autocomplete="off" aria-label="All branches, @name@(Units.LabelSuffix(unit))" /></td>
+                @foreach (ChainBranchDto branch in branches)
+                {
+                    BranchQuantityDto? own = line is null ? null : Array.Find(line.Adjustments, a => a.BranchId == branch.Id);
+                    <td><input data-branch="@branch.Id" class="@(own is null ? null : "adjusted")" value="@(own is null ? shared : Units.Format(own.Quantity))" type="text" inputmode="@Units.InputMode(unit)" autocomplete="off" aria-label="@branch.Name, @branch.Town, @name@(Units.LabelSuffix(unit))" aria-describedby="@(own is null ? null : "adjusted-note")" /></td>
+                }
+            }
+            else
+            {
+                <td class="grid-all">@(line is null ? null : Units.Format(line.Quantity))</td>
+                @foreach (ChainBranchDto branch in branches)
+                {
+                    decimal quantity = line?.QuantityFor(branch.Id) ?? 0m;
+                    <td data-branch="@branch.Id" data-quantity="@Units.Format(quantity)">@(line is null ? null : Units.Format(quantity))</td>
+                }
+            }
+            <td class="grid-total" data-row-total>@(line is null ? "" : QuantitySummary.AddUp(branches.Select(branch => (line.QuantityFor(branch.Id), unit))))</td>
+        </tr>
+    }
+
+    // The first product that "Show more products" adds is found by its place in the list.
+    private async Task WriteRowsAsync(ChainBranchDto[] branches, BranchGridSection part)
+    {
+        for (int i = 0; i < part.Products.Length; i++)
+        {
+            if (Model.Order.Find(part.Products[i].Id) is null)
+            {
+                await WriteRowAsync(branches, part.Products[i], null, $"{part.IdPrefix}-{i}");
+            }
+        }
+        if (part.MoreUrl is { } more)
+        {
+            <tr>
+                <td colspan="@(branches.Length + 3)" class="grid-more">
+                    <a class="btn btn-secondary" href="@more#@part.IdPrefix-@part.Products.Length" aria-label="Show more products in @part.Name">Show more products</a>
+                </td>
+            </tr>
+        }
+    }
+}
+
+<div class="branch-grid" id="branch-grid" data-save="@Model.SaveUrl" data-maximum="@CallLimits.MaxOrderQuantity">
+    @Html.AntiForgeryToken()
+    <p>Enter a quantity under <strong>All</strong>, then change the branches that need something else. A changed branch keeps its own quantity, shown in bold, when you change <strong>All</strong>. Empty its box to give it the same as the others again, or enter 0 to give it none. The arrow keys and Enter move between the boxes.</p>
+    <span id="adjusted-note" hidden>Adjusted for this branch</span>
+    <p class="grid-status">
+        <span id="grid-status" role="status" tabindex="-1">Changes are saved when you leave a box.</span>
+        <button class="btn btn-secondary" type="button" id="grid-retry" hidden>Try again</button>
+    </p>
+    @if (Model.IsEmpty)
+    {
+        <p>@Model.EmptyText</p>
+    }
+    else
+    {
+        <div class="table-scroll" role="region" aria-label="Quantities by product and branch" tabindex="0">
+            <table class="table" aria-label="Quantities by product and branch">
+                <thead>
+                    <tr>
+                        <th scope="col">Product</th>
+                        <th scope="col" class="grid-all">All</th>
+                        @foreach (ChainBranchDto branch in branches)
+                        {
+                            <th scope="col">
+                                @branch.Name <small>@branch.Town</small>
+                                @if (branch.DescribeClosure(order.Today) is { } closed)
+                                {
+                                    <small class="grid-closed">@closed</small>
+                                }
+                            </th>
+                        }
+                        <th scope="col" class="grid-total">Total</th>
+                    </tr>
+                </thead>
+                @if (order.Lines.Length > 0)
+                {
+                    <tbody>
+                        @{ WriteHeading(columns, "On this order", null); }
+                        @foreach (MultiBranchLineDto line in order.Lines)
+                        {
+                            await WriteRowAsync(branches, line.Product, line);
+                        }
+                    </tbody>
+                }
+                @foreach (BranchGridSection part in Model.Sections)
+                {
+                    <tbody>
+                        @{
+                            WriteHeading(columns, part.Name, part.Note);
+                            await WriteRowsAsync(branches, part);
+                        }
+                    </tbody>
+                }
+                <tfoot>
+                    <tr>
+                        <th scope="row">Total for each branch</th>
+                        <td class="grid-all"></td>
+                        @foreach (ChainBranchDto branch in branches)
+                        {
+                            <td data-column-total="@branch.Id">@QuantitySummary.AddUp(order.Lines.Select(line => (line.QuantityFor(branch.Id), line.Unit)))</td>
+                        }
+                        <td class="grid-total" id="grid-total">@QuantitySummary.AddUp(order.Lines.SelectMany(line => branches.Select(branch => (line.QuantityFor(branch.Id), line.Unit))))</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    }
+</div>
+<script src="~/js/branch-grid.js" asp-append-version="true" defer></script>

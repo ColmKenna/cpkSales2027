@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
-using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 

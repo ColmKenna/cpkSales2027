@@ -15,11 +15,11 @@ public class ClientsIndexPageModelTests
 
     private static ListResult<ClientListItem> MakeResult(int pageNumber = 1, int pageSize = 10) => new()
     {
-        Items = new[]
-        {
+        Items =
+        [
             new ClientListItem
                 { ClientId = "c1", ClientName = "Client One", ClientType = "Authorization Code", Enabled = true }
-        },
+        ],
         TotalCount = 1,
         PageNumber = pageNumber,
         PageSize = pageSize

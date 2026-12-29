@@ -245,11 +245,6 @@ public sealed class ChainStoreTests : IAsyncLifetime
     {
         _clock.Advance(TimeSpan.FromMinutes(1));
         var place = new PlaceKey(CoverageLevel.Location, location);
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
-            place,
-            new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, new StaffMember(repId, repId == Colm ? "Colm" : "Aoife", null));
     }
 }

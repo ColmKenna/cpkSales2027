@@ -26,11 +26,18 @@ internal static class RepTargetEndpoints
         services.AddScoped<RepTargetStore>();
         services.AddScoped<RepRangeTargetStore>();
         services.AddScoped<LocationTargetStore>();
+        services.AddScoped<RepPerformanceStore>();
+        services.AddScoped<TeamPerformanceStore>();
+        services.AddScoped<LargeBaselineStore>();
         return services;
     }
 
+    public static void MapRepPerformanceEndpoints(this RouteGroupBuilder rep) =>
+        rep.MapGet("/performance", GetRepPerformanceAsync);
+
     public static void MapTargetEndpoints(this RouteGroupBuilder manager)
     {
+        manager.MapGet("/performance", GetTeamAsync);
         RouteGroupBuilder reps = manager.MapGroup("/targets/reps");
         reps.MapGet("/", GetRepsAsync);
         reps.MapPut("/", SaveRepsAsync);
@@ -46,6 +53,27 @@ internal static class RepTargetEndpoints
         locations.MapGet("/{locationId:int}", GetLocationAsync);
         locations.MapPut("/{locationId:int}", SaveLocationAsync);
         locations.MapPost("/{locationId:int}/carry-forward", CarryForwardLocationAsync);
+    }
+
+    private static async Task<IResult> GetTeamAsync(
+        string? period,
+        HttpContext context,
+        StaffRoleClient client,
+        RepTargetStore store,
+        TeamPerformanceStore performance,
+        CancellationToken cancellationToken,
+        bool everywhere = false,
+        bool captured = false)
+    {
+        if (!TryParseOptionalPeriod(period, out TargetPeriod? parsed, out IResult? error))
+            return error!;
+
+        if (await StaffAuthorization.ReadRepsAsync(context, client) is not { } reps)
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        RepTargetSheet sheet = await store.ReadSheetAsync(
+            context.GetStaffMember().Id, reps, parsed, everywhere, cancellationToken);
+        return Results.Ok(await performance.ReadAsync(sheet, cancellationToken, captured));
     }
 
     private static async Task<IResult> GetRepsAsync(
@@ -75,7 +103,8 @@ internal static class RepTargetEndpoints
         CancellationToken cancellationToken)
     {
         if (!TargetPeriod.TryParse(request.Period, out TargetPeriod period))
-            return Problem(nameof(SaveRepTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
+            return ValidationProblems.SingleField(
+                nameof(SaveRepTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
 
         if (!TryValidateEntries(request.Targets, out List<RepTargetEntry> entries, out IResult? error))
             return error!;
@@ -96,7 +125,8 @@ internal static class RepTargetEndpoints
         CancellationToken cancellationToken)
     {
         if (!TargetPeriod.TryParse(request.Period, out TargetPeriod period))
-            return Problem(nameof(CarryForwardRepTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
+            return ValidationProblems.SingleField(
+                nameof(CarryForwardRepTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
 
         if (await StaffAuthorization.ReadRepsAsync(context, client) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
@@ -141,7 +171,8 @@ internal static class RepTargetEndpoints
         CancellationToken cancellationToken)
     {
         if (!TargetPeriod.TryParse(request.Period, out TargetPeriod period))
-            return Problem(nameof(SaveRepTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
+            return ValidationProblems.SingleField(
+                nameof(SaveRepTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
 
         if (!TryValidateEntries(request.Targets, out List<RepTargetEntry> entries, out IResult? error))
             return error!;
@@ -169,7 +200,8 @@ internal static class RepTargetEndpoints
         CancellationToken cancellationToken)
     {
         if (!TargetPeriod.TryParse(request.Period, out TargetPeriod period))
-            return Problem(nameof(CarryForwardRepTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
+            return ValidationProblems.SingleField(
+                nameof(CarryForwardRepTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
 
         if (await StaffAuthorization.ReadRepsAsync(context, client) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
@@ -227,10 +259,12 @@ internal static class RepTargetEndpoints
         CancellationToken cancellationToken)
     {
         if (!TargetPeriod.TryParse(request.Period, out TargetPeriod period))
-            return Problem(nameof(SaveLocationTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
+            return ValidationProblems.SingleField(
+                nameof(SaveLocationTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
 
         if (request.Targets is null)
-            return Problem(nameof(SaveLocationTargetsRequest.Targets), "Send at least the list of locations to update.");
+            return ValidationProblems.SingleField(
+                nameof(SaveLocationTargetsRequest.Targets), "Send at least the list of locations to update.");
 
         var errors = new Dictionary<string, string[]>();
         var seen = new HashSet<int>();
@@ -265,7 +299,8 @@ internal static class RepTargetEndpoints
             SaveLocationTargetsStatus.LocationClosed =>
                 Results.Conflict(new { detail = "This Location is closed for good, so its targets cannot be edited." }),
             SaveLocationTargetsStatus.InvalidMemberLocation =>
-                Problem(nameof(SaveLocationTargetsRequest.Targets), "Only this Location and its open branches may be updated here."),
+                ValidationProblems.SingleField(
+                    nameof(SaveLocationTargetsRequest.Targets), "Only this Location and its open branches may be updated here."),
             _ => Results.NotFound()
         };
     }
@@ -278,7 +313,8 @@ internal static class RepTargetEndpoints
         CancellationToken cancellationToken)
     {
         if (!TargetPeriod.TryParse(request.Period, out TargetPeriod period))
-            return Problem(nameof(CarryForwardLocationTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
+            return ValidationProblems.SingleField(
+                nameof(CarryForwardLocationTargetsRequest.Period), "Enter a valid period such as 2026-Q4 or 2026-10.");
 
         CarryForwardLocationResult result = await store.CarryForwardAsync(
             context.GetStaffMember().Id, locationId, period, cancellationToken);
@@ -306,6 +342,18 @@ internal static class RepTargetEndpoints
                 [$"Enter a quantity above zero and up to {TargetRules.MaxUnitsTarget:0}, with at most {Quantities.MaxDecimals} decimal places, or leave blank."];
     }
 
+    private static async Task<IResult> GetRepPerformanceAsync(
+        HttpContext context,
+        RepPerformanceStore store,
+        CancellationToken cancellationToken,
+        string? period = null)
+    {
+        if (!TryParseOptionalPeriod(period, out TargetPeriod? parsed, out IResult? error))
+            return error!;
+
+        return Results.Ok(await store.ReadAsync(context.GetStaffMember().Id, parsed, cancellationToken));
+    }
+
     private static bool TryParseOptionalPeriod(string? period, out TargetPeriod? parsed, out IResult? error)
     {
         parsed = null;
@@ -315,7 +363,7 @@ internal static class RepTargetEndpoints
 
         if (!TargetPeriod.TryParse(period, out TargetPeriod value))
         {
-            error = Problem(nameof(period), "Enter a valid period such as 2026-Q4 or 2026-10.");
+            error = ValidationProblems.SingleField(nameof(period), "Enter a valid period such as 2026-Q4 or 2026-10.");
             return false;
         }
 
@@ -330,7 +378,8 @@ internal static class RepTargetEndpoints
         error = null;
         if (targets is null)
         {
-            error = Problem(nameof(SaveRepTargetsRequest.Targets), "Send at least the list of reps to update.");
+            error = ValidationProblems.SingleField(
+                nameof(SaveRepTargetsRequest.Targets), "Send at least the list of reps to update.");
             return false;
         }
 
@@ -364,7 +413,4 @@ internal static class RepTargetEndpoints
 
         return true;
     }
-
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }

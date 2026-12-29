@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,8 +8,11 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class CompetitorNoteTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class CompetitorNoteTests(StaffSite site) : IClassFixture<StaffSite>
 {
+    [GeneratedRegex("<dialog.*</dialog>", RegexOptions.Singleline)]
+    private static partial Regex DialogHtmlPattern();
+
     [Fact]
     public async Task Should_SaveTheNotes_When_TheyAreLinkedToProductsACategoryOrNothing()
     {
@@ -86,7 +88,7 @@ public sealed class CompetitorNoteTests(StaffSite site) : IClassFixture<StaffSit
 
         Task<string> SendAsync(string handler, params (string, string)[] extra) =>
             PostPageAsync(browser, $"{page}?handler={handler}", form, [.. call, .. extra]);
-        static string Dialog(string html) => Regex.Match(html, "<dialog.*</dialog>", RegexOptions.Singleline).Value;
+        static string Dialog(string html) => DialogHtmlPattern().Match(html).Value;
     }
 
     [Fact]

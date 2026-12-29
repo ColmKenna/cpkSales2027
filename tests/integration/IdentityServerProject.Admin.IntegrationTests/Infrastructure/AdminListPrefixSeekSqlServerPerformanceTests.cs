@@ -1,4 +1,3 @@
-using System.Data;
 using System.Diagnostics;
 using System.Xml.Linq;
 using Duende.IdentityServer.EntityFramework.DbContexts;
@@ -6,8 +5,8 @@ using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Options;
 using IdentityServerProject.Data;
 using IdentityServerProject.Data.Adapters;
-using IdentityServerProject.Services.ApiScopes;
 using IdentityServerProject.Services.Apis;
+using IdentityServerProject.Services.ApiScopes;
 using IdentityServerProject.Services.AuditLogs;
 using IdentityServerProject.Services.Clients;
 using IdentityServerProject.Services.IdentityResources;

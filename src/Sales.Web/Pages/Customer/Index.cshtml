@@ -1,0 +1,67 @@
+@page "/customer"
+@model IndexModel
+@{
+    ViewData["Title"] = $"Welcome, {Model.Account!.Name}";
+}
+@if (Model.Account.Locations.Length > 1 && Model.Selected != null)
+{
+    <p><a asp-page="./Index">Change location</a></p>
+}
+@if (Model.Account.Locations.Length > 0)
+{
+    <p><a asp-page="./History" asp-route-locationId="@(Model.Account.Locations.Length > 1 ? Model.Selected?.Id : null)">Order history</a></p>
+}
+@if (Model.Waiting.Length > 0)
+{
+    <section class="card" aria-labelledby="waiting-heading">
+        <h2 id="waiting-heading">Orders you placed</h2>
+        <ul class="products" role="list">
+            @foreach (WaitingOrder order in Model.Waiting)
+            {
+                <li>
+                    <div>
+                        <a asp-page="./PlacedOrder" asp-route-orderId="@order.Id">Order number @order.Id</a>
+                        @if (Model.Selected is null)
+                        {
+                            <div class="source">@order.Location, @order.Town</div>
+                        }
+                    </div>
+                    <span>@order.StateText</span>
+                </li>
+            }
+        </ul>
+    </section>
+}
+@if (Model.Selected is { } place)
+{
+    <section class="card">
+        <p><partial name="_Place" model="place" /></p>
+        <partial name="_Messages" model="Model" />
+        <partial name="_Catalogue" model="Model" />
+    </section>
+}
+else
+{
+    <section class="card">
+        <h2>My locations</h2>
+        @if (Model.Account.Locations.Length == 0)
+        {
+            <p>No locations are available. Please contact our team.</p>
+        }
+        @foreach (var group in Model.Account.Chains)
+        {
+            <p>@group.Name · @group.BranchCount branches</p>
+            <a class="btn btn-primary" asp-page="./Branches" asp-route-chainId="@group.Id">@(group.IsOrderStarted ? "Continue your order for multiple branches" : "Order for multiple branches")</a>
+        }
+        @foreach (var location in Model.Account.Locations)
+        {
+            <p><a asp-page="./Index" asp-route-locationId="@location.Id"><partial name="_Place" model="location" /></a></p>
+        }
+    </section>
+}
+<section class="card">
+    <p>Keep your account number <strong>@Model.Account.ContactId</strong> for the next time you sign in.</p>
+    <form method="post" asp-page-handler="SignOut">
+        <button type="submit" class="btn btn-secondary">Sign out</button>
+    </form>
+</section>

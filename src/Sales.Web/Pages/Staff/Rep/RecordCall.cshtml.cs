@@ -532,15 +532,11 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
 
     private void Validate()
     {
-        if (Channel is not (InPerson or Phone))
-            ModelState.AddModelError(nameof(Channel), "Choose In person or Phone.");
+        CallValidation.CheckDetails(ModelState, Channel, PitchNotes);
         if (AsksVisitFor && Channel == InPerson && OneOffId is null && VisitFor != UsualVisit)
             ModelState.AddModelError(nameof(VisitFor), "Choose what this Call is for.");
 
-        if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
-            ModelState.AddModelError(
-                nameof(PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
-        else if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 && !ChosenOutcomes.Any() && !HasRangeChanges &&
+        if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 && !ChosenOutcomes.Any() && !HasRangeChanges &&
                  (Channel == InPerson ? Stock.All(line => line.IsBlank) : !Recorded.Any()))
             ModelState.AddModelError(
                 nameof(PitchNotes),
@@ -562,14 +558,9 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         ValidateNotes();
     }
 
-    private string? FindCountProblem(StockLine line)
-    {
-        if (string.IsNullOrWhiteSpace(line.Count))
-            return Channel == Phone && line is { IsBlank: true, IsSuggested: false } ? "Enter a count or tick Low." : null;
-        if (ReadCount(line) is not null)
-            return null;
-        return Units.DescribeCountProblem(line.Count, line.CountUnit);
-    }
+    private string? FindCountProblem(StockLine line) =>
+        CallValidation.CountProblem(line.Count, line.CountUnit,
+            Channel == Phone && line is { IsBlank: true, IsSuggested: false } ? "Enter a count or tick Low." : null);
 
     internal static decimal? ReadCount(StockLine line) => Units.ReadCount(line.Count, line.CountUnit);
 
@@ -622,66 +613,8 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             return StaffAccessFilter.Failure(hub.StatusCode);
         Hub = hub.Value;
 
-        if (Hub.IsAssigned)
-        {
-            Task<ApiCallResult<CallCampaignDto[]>> campaignsTask = api.GetCallCampaignsAsync(
-                LocationId, ChosenOutcomes, cancellationToken);
-            Task<ApiCallResult<CallOneOffDto[]>> oneOffsTask = api.GetCallOneOffsAsync(
-                LocationId, OneOffId, cancellationToken);
-            Task<ApiCallResult<ReviewedRangeDto[]>>? rangesTask = ShowsRangeReview
-                ? api.GetReviewedRangesAsync(LocationId, cancellationToken)
-                : null;
-            Task<ApiCallResult<FollowUpStartDto>>? startTask = FollowUpOf is { } followUpOf
-                ? api.GetFollowUpStartAsync(LocationId, followUpOf, cancellationToken)
-                : null;
-            Task<ApiCallResult<SuggestedStockDto>>? suggestedTask = FollowUpOf is null && !IsReview
-                ? api.GetSuggestedStockAsync(LocationId, cancellationToken)
-                : null;
-
-            List<Task> wave2 = [campaignsTask, oneOffsTask];
-            if (rangesTask is not null)
-                wave2.Add(rangesTask);
-            if (startTask is not null)
-                wave2.Add(startTask);
-            if (suggestedTask is not null)
-                wave2.Add(suggestedTask);
-            await Task.WhenAll(wave2);
-
-            ApiCallResult<CallCampaignDto[]> campaigns = RecordAccess(await campaignsTask);
-            if (campaigns.Value is null)
-                return StaffAccessFilter.Failure(campaigns.StatusCode);
-            Campaigns = campaigns.Value;
-
-            ApiCallResult<CallOneOffDto[]> oneOffs = RecordAccess(await oneOffsTask);
-            if (oneOffs.Value is null)
-                return StaffAccessFilter.Failure(oneOffs.StatusCode);
-            OneOffs = oneOffs.Value;
-
-            if (rangesTask is not null)
-            {
-                ApiCallResult<ReviewedRangeDto[]> ranges = RecordAccess(await rangesTask);
-                if (ranges.Value is null)
-                    return StaffAccessFilter.Failure(ranges.StatusCode);
-                Ranges = ranges.Value;
-            }
-
-            if (startTask is not null)
-            {
-                ApiCallResult<FollowUpStartDto> start = RecordAccess(await startTask);
-                if (start.Value is null)
-                    return StaffAccessFilter.Failure(start.StatusCode);
-                Original = start.Value.Original;
-                SuggestOnNewForm(start.Value.NotChecked);
-            }
-            else if (suggestedTask is not null)
-            {
-                ApiCallResult<SuggestedStockDto> suggested = RecordAccess(await suggestedTask);
-                if (suggested.Value is null)
-                    return StaffAccessFilter.Failure(suggested.StatusCode);
-                LastCheckedAt = suggested.Value.LastCheckedAt;
-                SuggestOnNewForm(suggested.Value.Items);
-            }
-        }
+        if (Hub.IsAssigned && await LoadAssignedAsync(cancellationToken) is { } failure)
+            return failure;
 
         if (isGet)
         {
@@ -759,6 +692,69 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         ForgetSentValues();
 
         return Page();
+    }
+
+    private async Task<IActionResult?> LoadAssignedAsync(CancellationToken cancellationToken)
+    {
+        Task<ApiCallResult<CallCampaignDto[]>> campaignsTask = api.GetCallCampaignsAsync(
+            LocationId, ChosenOutcomes, cancellationToken);
+        Task<ApiCallResult<CallOneOffDto[]>> oneOffsTask = api.GetCallOneOffsAsync(
+            LocationId, OneOffId, cancellationToken);
+        Task<ApiCallResult<ReviewedRangeDto[]>>? rangesTask = ShowsRangeReview
+            ? api.GetReviewedRangesAsync(LocationId, cancellationToken)
+            : null;
+        Task<ApiCallResult<FollowUpStartDto>>? startTask = FollowUpOf is { } followUpOf
+            ? api.GetFollowUpStartAsync(LocationId, followUpOf, cancellationToken)
+            : null;
+        Task<ApiCallResult<SuggestedStockDto>>? suggestedTask = FollowUpOf is null && !IsReview
+            ? api.GetSuggestedStockAsync(LocationId, cancellationToken)
+            : null;
+
+        List<Task> reads = [campaignsTask, oneOffsTask];
+        if (rangesTask is not null)
+            reads.Add(rangesTask);
+        if (startTask is not null)
+            reads.Add(startTask);
+        if (suggestedTask is not null)
+            reads.Add(suggestedTask);
+        await Task.WhenAll(reads);
+
+        ApiCallResult<CallCampaignDto[]> campaigns = RecordAccess(await campaignsTask);
+        if (campaigns.Value is null)
+            return StaffAccessFilter.Failure(campaigns.StatusCode);
+        Campaigns = campaigns.Value;
+
+        ApiCallResult<CallOneOffDto[]> oneOffs = RecordAccess(await oneOffsTask);
+        if (oneOffs.Value is null)
+            return StaffAccessFilter.Failure(oneOffs.StatusCode);
+        OneOffs = oneOffs.Value;
+
+        if (rangesTask is not null)
+        {
+            ApiCallResult<ReviewedRangeDto[]> ranges = RecordAccess(await rangesTask);
+            if (ranges.Value is null)
+                return StaffAccessFilter.Failure(ranges.StatusCode);
+            Ranges = ranges.Value;
+        }
+
+        if (startTask is not null)
+        {
+            ApiCallResult<FollowUpStartDto> start = RecordAccess(await startTask);
+            if (start.Value is null)
+                return StaffAccessFilter.Failure(start.StatusCode);
+            Original = start.Value.Original;
+            SuggestOnNewForm(start.Value.NotChecked);
+        }
+        else if (suggestedTask is not null)
+        {
+            ApiCallResult<SuggestedStockDto> suggested = RecordAccess(await suggestedTask);
+            if (suggested.Value is null)
+                return StaffAccessFilter.Failure(suggested.StatusCode);
+            LastCheckedAt = suggested.Value.LastCheckedAt;
+            SuggestOnNewForm(suggested.Value.Items);
+        }
+
+        return null;
     }
 
     private void SuggestOnNewForm(SuggestedProductDto[] products)

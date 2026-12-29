@@ -1,5 +1,3 @@
-using Sales.Web.Services;
-
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>What the planner says about a stop beneath its name.</summary>
@@ -14,5 +12,5 @@ public sealed record VisitDayForm(PlannerModel Page, PlannedLocationDto Location
 /// <param name="LateFor">The campaigns whose deadline has passed by then.</param>
 /// <param name="OneOff">What a manager asked for, when the visit is a single one-off. Otherwise null.</param>
 public sealed record LateVisit(
-    VisitStop Stop, string Location, DateOnly? From, DateOnly Day, DateOnly DueBy, IReadOnlyList<CampaignDto> LateFor,
+    VisitStopDto Stop, string Location, DateOnly? From, DateOnly Day, DateOnly DueBy, IReadOnlyList<CampaignDto> LateFor,
     OneOffDto? OneOff);

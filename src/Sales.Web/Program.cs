@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using Duende.AccessTokenManagement.OpenIdConnect;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
@@ -8,6 +9,23 @@ builder.AddServiceDefaults();
 builder.AddStaticAssetCompression();
 builder.AddOidcClientAuthentication("sales-web", "Sales.Web.Auth");
 
+// A failed invitation acceptance can issue two API requests. Limit submissions before
+// they reach the shared API quota, without charging customers for loading the form.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("customer-login", http => HttpMethods.IsPost(http.Request.Method)
+        ? RateLimitPartition.GetSlidingWindowLimiter(
+            http.Connection.RemoteIpAddress?.ToString() ?? "local",
+            _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 24,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 6
+            })
+        : RateLimitPartition.GetNoLimiter("read"));
+});
+
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<ApiInfoCache>();
 
@@ -15,6 +33,9 @@ builder.Services.AddHttpClient<SalesPublicApiClient>(client =>
 {
     client.BaseAddress = new Uri("https+http://sales-api");
 });
+
+builder.Services.AddHttpClient<BuyerClient>(client => client.BaseAddress = new Uri("https://sales-api"))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 
 void AddAuthorizedApiClient<TClient>() where TClient : class =>
     builder.Services.AddHttpClient<TClient>(client =>
@@ -37,6 +58,7 @@ AddAuthorizedApiClient<HeadOfficeOrdersClient>();
 AddAuthorizedApiClient<HeadOfficeStockAllocationClient>();
 AddAuthorizedApiClient<ManagerClient>();
 AddAuthorizedApiClient<RepClient>();
+AddAuthorizedApiClient<CustomerAccessClient>();
 
 builder.Services.AddScoped<StaffAccessFilter>();
 builder.Services.AddRazorPages(options =>
@@ -60,6 +82,7 @@ app.UseHttpsRedirection();
 app.UseCompressedStaticAssets();
 
 app.UseRouting();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

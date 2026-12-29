@@ -1,0 +1,654 @@
+using System.Globalization;
+using Sales.Tablet.Core.Branches;
+using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.Orders;
+using Sales.Tablet.Core.Positions;
+using Sales.Tablet.Core.Prices;
+using Sales.Tablet.Core.Prospecting;
+using Sales.Tablet.Core.Visits;
+using Sales.Tablet.Core.Work;
+
+namespace Sales.Tablet.Core.Day;
+
+public enum DayState
+{
+    /// <summary>Reading what is on the tablet.</summary>
+    Starting,
+
+    /// <summary>The rep has to sign in before they see anything.</summary>
+    SignIn,
+
+    /// <summary>The rep is signed in, and their day has not been downloaded yet.</summary>
+    Download,
+    Open
+}
+
+/// <summary>What the app says after something the rep did.</summary>
+/// <param name="AsksToSignIn">Whether signing in again solves it.</param>
+public sealed record DayMessage(string Text, bool IsProblem = true, bool AsksToSignIn = false);
+
+/// <summary>
+///     Decides what the rep who holds the tablet sees. Their day opens from what is saved here, with or without a
+///     connection, for <see cref="TabletSession.Window" /> after they signed in.
+/// </summary>
+public sealed class TabletDay(
+    SessionStore sessions,
+    SignInClient signIn,
+    SnapshotClient downloads,
+    SnapshotFiles files,
+    WorkUploads uploads,
+    CallBook calls,
+    OrderBook orders,
+    LeadBook leads,
+    ProspectBook prospects,
+    PositionBook positions,
+    MoveBook moves,
+    BranchOrderBook branchOrders,
+    InvitationBook invitations,
+    RequestLists requests,
+    TimeProvider timeProvider)
+{
+    // Everything that the rep records here, in the order in which it is sent: the server has to know the Call that an Order
+    // was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that completes it.
+    private readonly WorkBook[] _books =
+        [moves, calls, orders, branchOrders, leads, prospects, positions, invitations];
+
+    // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
+    private readonly SemaphoreSlim _connection = new(1, 1);
+    private bool _isExchangeWaiting;
+
+    // The latest ones, because a page asks for them each time that it is drawn.
+    private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given,
+        (Guid ProductId, decimal Quantity)[] Taken, LocationPrices Prices)? _prices;
+
+    private static readonly DayMessage WindowPassed = new(
+        "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again.",
+        IsProblem: false);
+
+    public event Action? Changed;
+
+    /// <summary>A list of what the rep recorded has changed.</summary>
+    public event Action? WorkChanged
+    {
+        add
+        {
+            foreach (WorkBook book in _books)
+                book.Changed += value;
+        }
+        remove
+        {
+            foreach (WorkBook book in _books)
+                book.Changed -= value;
+        }
+    }
+
+    /// <summary>The rep saved something for the first time.</summary>
+    internal event Action<CapturedWork>? Captured
+    {
+        add
+        {
+            foreach (WorkBook book in _books)
+                book.Captured += value;
+        }
+        remove
+        {
+            foreach (WorkBook book in _books)
+                book.Captured -= value;
+        }
+    }
+
+    /// <summary>The Calls that the rep recorded here. It is empty while the day is closed.</summary>
+    public CallBook Calls => calls;
+
+    /// <summary>The Orders that the rep took here. It is empty while the day is closed.</summary>
+    public OrderBook Orders => orders;
+
+    /// <summary>The Leads that the rep captured here. It is empty while the day is closed.</summary>
+    public LeadBook Leads => leads;
+
+    /// <summary>The Prospects that the rep saved here. It is empty while the day is closed.</summary>
+    public ProspectBook Prospects => prospects;
+
+    /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
+    public PositionBook Positions => positions;
+
+    /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
+    public MoveBook Moves => moves;
+
+    /// <summary>The multi-branch orders that the rep built here. It is empty while the day is closed.</summary>
+    public BranchOrderBook BranchOrders => branchOrders;
+
+    /// <summary>The invitations that the rep approved here. It is empty while the day is closed.</summary>
+    public InvitationBook Invitations => invitations;
+
+    /// <summary>The customers' requests as the server last gave them, or null while the tablet has none.</summary>
+    public RequestList? Requests { get; private set; }
+
+    /// <summary>
+    ///     The rep's visits of the week of the last Sync and the next one, with what they moved here since. Null while the
+    ///     day is closed.
+    /// </summary>
+    public PlannerDto? Planner => Snapshot is { } snapshot ? moves.Plan(snapshot, Today) : null;
+
+    /// <summary>Everything that the rep recorded here, latest first.</summary>
+    public IEnumerable<CapturedWork> Work =>
+        _books.SelectMany(book => book.Work).OrderByDescending(work => work.SavedAt ?? work.StartedAt);
+
+    public CapturedWork[] Unsent => [.. Work.Where(work => work.IsUnsent)];
+
+    /// <summary>Why the last change to something is not saved, or null.</summary>
+    public string? WorkProblem => _books.Select(book => book.Problem).FirstOrDefault(problem => problem is not null);
+
+    /// <summary>What is on this tablet and can't be read, such as "1 saved Call". It is empty when there is nothing.</summary>
+    public string Unreadable => CapturedWork.Count(_books.Select(book => (book.Kind, book.Unreadable)), "saved ");
+
+    public DayState State { get; private set; } = DayState.Starting;
+    public TabletSession? Session { get; private set; }
+
+    /// <summary>The rep's day. Never null while the state is <see cref="DayState.Open" />.</summary>
+    public RepSnapshot? Snapshot { get; private set; }
+
+    public DayMessage? Message { get; private set; }
+
+    /// <summary>
+    ///     What reps recorded on this tablet and did not send, such as "2 Calls", while nobody is signed in. It doesn't say
+    ///     whose it is. Null when there is nothing.
+    /// </summary>
+    public string? LeftHere { get; private set; }
+
+    /// <summary>What the app is doing, such as "Syncing…", or null while it waits for the rep.</summary>
+    public string? Progress { get; private set; }
+
+    public DateOnly Today => DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
+
+    /// <summary>Whether the last Sync was before today, so that its visits for today are another day's.</summary>
+    public bool IsEarlierDay => Snapshot is { } snapshot && snapshot.Today.Date < Today;
+
+    /// <summary>Such as "As of 27 December sync". Null when the last Sync was today.</summary>
+    public string? AsOfText => IsEarlierDay
+        ? $"As of {Snapshot!.TakenAt.ToString("d MMMM", CultureInfo.InvariantCulture)} sync"
+        : null;
+
+    /// <summary>
+    ///     Whether it is late enough in the day to point out what was not sent, which Head Office decides. It never is
+    ///     before the first Sync of the day.
+    /// </summary>
+    public bool IsLate => Snapshot is { } snapshot && !IsEarlierDay &&
+        TimeOnly.FromDateTime(timeProvider.GetLocalNow().DateTime) >= snapshot.LateFrom;
+
+    /// <summary>When the rep has to sign in again to go on, if that is today. Null when it is later.</summary>
+    public DateTimeOffset? ClosesTodayAt =>
+        Session is { } session &&
+        TimeZoneInfo.ConvertTime(session.SignedInAt + TabletSession.Window, timeProvider.LocalTimeZone) is var closes &&
+        DateOnly.FromDateTime(closes.DateTime) == Today
+            ? closes
+            : null;
+
+    /// <summary>
+    ///     What products cost at a location today. The prices are those of the last Sync, and a promotion counts on its own
+    ///     days. Null when the snapshot does not have the location.
+    /// </summary>
+    /// <param name="order">The Order that they are for, or null. What others give free is not there for this one.</param>
+    public LocationPrices? PricesAt(int locationId, CapturedOrder? order = null)
+    {
+        if (Snapshot is not { } snapshot || snapshot.FindLocation(locationId) is not { } location)
+            return null;
+
+        decimal given = orders.GivenSince(snapshot, Today, order);
+        (Guid, decimal)[] taken = orders.TakenSince(snapshot, order);
+        if (_prices is not { } known || (known.LocationId, known.Day, known.Given) != (locationId, Today, given) ||
+            known.Snapshot != snapshot || !known.Taken.SequenceEqual(taken))
+            _prices = known =
+                (snapshot, locationId, Today, given, taken,
+                    new LocationPrices(snapshot, location, Today, given, taken));
+        return known.Prices;
+    }
+
+    /// <summary>
+    ///     Works out what an Order comes to now. It stays as it was last priced when the snapshot does not have its location
+    ///     any more.
+    /// </summary>
+    /// <param name="quote">The Order's own lines.</param>
+    /// <param name="isSame">See <see cref="Quote.Price" />.</param>
+    internal void Price(CapturedOrder order, Quote quote, bool isSame = false)
+    {
+        if (PricesAt(order.LocationId, order) is not { } prices)
+            return;
+
+        quote.Price(prices, isSame);
+        (order.SnapshotId, order.PricedAt, order.Agreed) = (
+            Snapshot!.Id, timeProvider.GetLocalNow(), quote.IsComplete ? AgreedOrder.Of(quote.Order) : null);
+    }
+
+    /// <summary>Opens something that was not sent for changes.</summary>
+    internal Task EditAsync(CapturedWork work) => BookOf(work).EditAsync(work);
+
+    /// <summary>Lets the next Sync send something that the server refused again, exactly as it is.</summary>
+    internal Task RequeueAsync(CapturedWork work) => BookOf(work).RequeueAsync(work);
+
+    /// <summary>Deletes something that nobody else can have.</summary>
+    internal Task DiscardAsync(CapturedWork work) => BookOf(work).DiscardAsync(work);
+
+    private WorkBook BookOf(CapturedWork work) => _books.Single(book => book.Has(work));
+
+    /// <summary>Opens what is saved on the tablet. It needs no connection.</summary>
+    public async Task StartAsync()
+    {
+        Session = await sessions.ReadAsync();
+        if (Session?.IsOpen(timeProvider.GetUtcNow()) == true)
+        {
+            await OpenAsync(Session);
+            Changed?.Invoke();
+        }
+        else
+        {
+            await LockAsync(Session is null ? null : WindowPassed);
+        }
+    }
+
+    /// <summary>Closes the day when the rep signed in too long ago. The app calls this whenever it shows something else.</summary>
+    public async Task CheckWindowAsync()
+    {
+        if (State is DayState.Open or DayState.Download && Progress is null &&
+            !Session!.IsOpen(timeProvider.GetUtcNow()))
+            await LockAsync(WindowPassed);
+    }
+
+    /// <summary>
+    ///     Signs a rep in, sends what they saved here and downloads their day. When the rep who is signed in does it again,
+    ///     what they have open stays open.
+    /// </summary>
+    public Task SignInAsync()
+    {
+        DayMessage? before = Message;
+        return RunAsync("Signing in…", async () =>
+        {
+            SignInResult result = await signIn.SignInAsync();
+            if (result.Session is null)
+            {
+                Message = DescribeSignIn(result.Status, before);
+                return;
+            }
+
+            // Nobody may see another rep's day, not even while their own is opened.
+            if (State != DayState.SignIn && Session?.RepId != result.Session.RepId)
+            {
+                Hide();
+                Changed?.Invoke();
+            }
+
+            await sessions.SaveAsync(result.Session);
+            Session = result.Session;
+
+            // Reading the rep's work again would part the page that they are on from what is saved.
+            if (State == DayState.SignIn)
+                await OpenAsync(Session);
+            await SendAndDownloadAsync();
+        });
+    }
+
+    /// <summary>Signs the rep out. What they did not send stays on the tablet until they sign in here again.</summary>
+    public async Task SignOutAsync()
+    {
+        if (Progress is not null || Session is not { } session)
+            return;
+
+        ForgetSession();
+        await LockAsync(new DayMessage(
+            "You are signed out of this app. If you used the website on this tablet, sign out there too.",
+            IsProblem: false));
+
+        // The rep is signed out here whether or not the identity server hears of it.
+        await signIn.RevokeAsync(session);
+    }
+
+    /// <summary>
+    ///     Sends what the rep saved and downloads their day again. When that fails, what was not sent and the day that they
+    ///     had stay.
+    /// </summary>
+    public async Task SyncAsync()
+    {
+        await CheckWindowAsync();
+        if (State != DayState.SignIn)
+            await RunAsync("Syncing…", SendAndDownloadAsync);
+    }
+
+    private async Task RunAsync(string progress, Func<Task> action)
+    {
+        if (Progress is not null)
+            return;
+
+        (Progress, Message) = (progress, null);
+        Changed?.Invoke();
+        await _connection.WaitAsync();
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            Progress = null;
+            _connection.Release();
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>
+    ///     Sends the invitations that the rep approved, and reads the customers' requests again. The app does this by itself
+    ///     while it is open and has a connection. It never says how it went: what fails is tried again the next time, and
+    ///     the next Sync tells the rep when they have to sign in.
+    /// </summary>
+    public async Task ExchangeAsync()
+    {
+        // The one that waits already will have everything since.
+        if (_isExchangeWaiting)
+            return;
+
+        _isExchangeWaiting = true;
+        await _connection.WaitAsync();
+        _isExchangeWaiting = false;
+        try
+        {
+            // A Sync that waits for this does the same.
+            if (Progress is not null || State != DayState.Open || Session is not { } session || !session.IsOpen(timeProvider.GetUtcNow()))
+                return;
+
+            if ((await signIn.RenewAsync(session)).Session is not { } renewed)
+                return;
+            if (Session != session)
+            {
+                // The rep signed out in the meantime, so nobody may use the new one.
+                if (renewed != session)
+                    await signIn.RevokeAsync(renewed);
+                return;
+            }
+
+            if (renewed != session)
+            {
+                Session = renewed;
+                await sessions.SaveAsync(renewed);
+            }
+
+            foreach (CapturedWork work in invitations.WorkToSend.ToArray())
+            {
+                // A Sync that has begun to wait sends the others.
+                if (Progress is not null || Session != renewed || State != DayState.Open)
+                    return;
+                if (work.State != WorkState.Ready)
+                    continue;
+                work.SentDuring = Snapshot?.Id;
+                if ((await invitations.SendAsync(work, () => uploads.SendAsync(work, renewed.AccessToken))).Status
+                    is UploadStatus.NoConnection or UploadStatus.SignInAgain or UploadStatus.NotAllowed)
+                    return;
+            }
+
+            await ReadRequestsAsync(renewed);
+        }
+        finally
+        {
+            _connection.Release();
+        }
+    }
+
+    /// <summary>Reads the customers' requests again. When that fails, the rep sees the earlier ones.</summary>
+    private async Task ReadRequestsAsync(TabletSession session)
+    {
+        RequestList? list = await requests.DownloadAsync(session.AccessToken) ?? WithoutAnswered(Requests);
+        if (list is null || Session != session || State != DayState.Open)
+            return;
+
+        Requests = list;
+        Changed?.Invoke();
+        await requests.SaveAsync(session.RepId, list);
+
+        // What an invitation was sent for since is answered, also when the server could not say so again.
+        RequestList? WithoutAnswered(RequestList? earlier) => invitations.All
+            .Where(invitation => invitation.State == WorkState.Sent && invitation.SavedAt >= earlier?.ReadAt)
+            .Aggregate(earlier, (left, invitation) => left?.Without(invitation.ContactId));
+    }
+
+    /// <summary>
+    ///     Sends what the rep saved, one by one, and then downloads their day, which so has what was just sent. A problem
+    ///     with the day never undoes what was sent.
+    /// </summary>
+    private async Task SendAndDownloadAsync()
+    {
+        Progress = "Syncing…";
+        Changed?.Invoke();
+        foreach (WorkBook book in _books)
+            await book.ForgetSentAsync();
+
+        CapturedWork[] ready = Ready;
+        List<CapturedWork> sent = [], refused = [], failed = [], waiting = [];
+        foreach ((int i, CapturedWork work) in ready.Index())
+        {
+            if (!await RenewAsync())
+                return;
+
+            // The rep can open one for changes while others are sent.
+            if (work.State != WorkState.Ready)
+                continue;
+
+            // The server would save it without its Lead, and keep that one open.
+            if (WaitsForLead(work))
+            {
+                waiting.Add(work);
+                continue;
+            }
+
+            Progress = $"Sending {i + 1} of {ready.Length}…";
+            Changed?.Invoke();
+            string token = Session!.AccessToken;
+            work.SentDuring = Snapshot?.Id;
+            UploadResult result = await BookOf(work).SendAsync(work, () => uploads.SendAsync(work, token));
+            switch (result.Status)
+            {
+                case UploadStatus.Done:
+                    sent.Add(work);
+                    break;
+                case UploadStatus.Refused:
+                    refused.Add(work);
+                    break;
+                case UploadStatus.Failed:
+                    failed.Add(work);
+                    break;
+                case UploadStatus.NotAllowed:
+                    await CloseAccountAsync(sent);
+                    return;
+                default:
+                    Message = Describe(
+                        result.Status == UploadStatus.SignInAgain
+                            ? DownloadStatus.SignInAgain
+                            : DownloadStatus.NoConnection,
+                        sent);
+                    return;
+            }
+        }
+
+        Progress = "Syncing…";
+        Changed?.Invoke();
+        if (!await RenewAsync())
+            return;
+        await DownloadAsync(sent);
+        if (State == DayState.SignIn)
+            return;
+        await ReadRequestsAsync(Session!);
+
+        if (refused.Count > 0)
+            Message = Message! with
+            {
+                Text = $"{Message.Text} {CapturedWork.Count(refused)} not accepted. See Unsent work.", IsProblem = true
+            };
+        if (failed.Count > 0)
+            Message = Message! with
+            {
+                Text = $"{Message.Text} {CapturedWork.Count(failed)} could not be sent. Sync again later.", IsProblem = true
+            };
+        if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
+            Message = Message! with
+            {
+                Text = $"{Message.Text} The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you " +
+                       "moved. See Schedule Conflicts in your Planner.",
+                IsProblem = true
+            };
+        if (waiting.Count > 0)
+            Message = Message! with
+            {
+                Text = $"{Message.Text} {CapturedWork.Count(waiting)} not sent yet, because the Lead has to go first. " +
+                       "See Unsent work.",
+                IsProblem = true
+            };
+
+        async Task<bool> RenewAsync()
+        {
+            SignInResult renewed = await signIn.RenewAsync(Session!);
+            if (renewed.Session is null)
+            {
+                Message = Describe(renewed.Status switch
+                {
+                    SignInStatus.NoConnection => DownloadStatus.NoConnection,
+                    SignInStatus.SignInAgain => DownloadStatus.SignInAgain,
+                    _ => DownloadStatus.Failed
+                }, sent);
+                return false;
+            }
+
+            // An access token is renewed only once with the same refresh token, so the new one is saved before anything
+            // else.
+            if (renewed.Session != Session)
+            {
+                Session = renewed.Session;
+                await sessions.SaveAsync(Session);
+            }
+
+            return true;
+        }
+    }
+
+    private async Task DownloadAsync(IReadOnlyCollection<CapturedWork> sent)
+    {
+        SnapshotDownload download = await downloads.DownloadAsync(Session!.AccessToken);
+        if (download.Status == DownloadStatus.NotAllowed)
+        {
+            await CloseAccountAsync(sent);
+            return;
+        }
+
+        RepSnapshot? snapshot =
+            download.Content is { } content ? SnapshotFiles.Parse(content, Session.RepId) : null;
+        if (snapshot is null)
+        {
+            Message = Describe(download.Status == DownloadStatus.Done ? DownloadStatus.Failed : download.Status, sent);
+            return;
+        }
+
+        try
+        {
+            await files.SaveAsync(Session.RepId, download.Content!);
+        }
+        catch (IOException)
+        {
+            Message = new DayMessage($"{SentText(sent)}Your day could not be saved. The tablet may be full.");
+            return;
+        }
+
+        (Snapshot, State) = (snapshot, DayState.Open);
+        Message = new DayMessage(
+            $"Synced at {snapshot.TakenAt.ToString("HH:mm", CultureInfo.InvariantCulture)}. {SentText(sent)}".TrimEnd(),
+            IsProblem: false);
+    }
+
+    /// <param name="sent">What was sent before it went wrong.</param>
+    private DayMessage Describe(DownloadStatus status, IReadOnlyCollection<CapturedWork> sent)
+    {
+        CapturedWork[] waiting = Ready;
+        DayMessage message = status switch
+        {
+            DownloadStatus.NoConnection => new DayMessage(Snapshot is null
+                ? "No connection. Connect to the internet to download your day."
+                : "No connection — your work is saved on this tablet."),
+            DownloadStatus.SignInAgain => new DayMessage(
+                waiting.Length == 0 ? "Sign in again to Sync." : $"Sign in again to send {CapturedWork.Count(waiting)}.",
+                AsksToSignIn: true),
+            _ => new DayMessage("The Sync did not work. Try again.")
+        };
+        return message with { Text = SentText(sent) + message.Text };
+    }
+
+    /// <param name="before">What the app said when the rep chose to sign in.</param>
+    private DayMessage? DescribeSignIn(SignInStatus status, DayMessage? before)
+    {
+        CapturedWork[] waiting = Ready;
+        bool asksToSignIn = before?.AsksToSignIn == true;
+        return status switch
+        {
+            SignInStatus.Cancelled => asksToSignIn ? before : null,
+            SignInStatus.NoConnection => new DayMessage(
+                "No connection. Connect to the internet to sign in" +
+                (waiting.Length == 0 ? "." : $" and send {CapturedWork.Count(waiting)}."),
+                AsksToSignIn: asksToSignIn),
+            _ => new DayMessage("Signing in did not work. Try again.", AsksToSignIn: asksToSignIn)
+        };
+    }
+
+    /// <summary>What the next Sync sends, in the order in which it goes.</summary>
+    private CapturedWork[] Ready => [.. _books.SelectMany(book => book.WorkToSend)];
+
+    /// <summary>Whether something is a Prospect from a Lead that is still only on this tablet.</summary>
+    internal bool WaitsForLead(CapturedWork work) =>
+        work is CapturedProspect { LeadId: { } leadId } && leads.Find(leadId)?.IsUnsent == true;
+
+    private static string SentText(IReadOnlyCollection<CapturedWork> sent) =>
+        sent.Count == 0 ? "" : $"{CapturedWork.Count(sent)} sent. ";
+
+    private async Task OpenAsync(TabletSession session)
+    {
+        foreach (WorkBook book in _books)
+            await book.OpenAsync(session.RepId);
+        Snapshot = await files.ReadAsync(session.RepId);
+        Requests = await requests.ReadAsync(session.RepId);
+        State = Snapshot is null ? DayState.Download : DayState.Open;
+    }
+
+    /// <summary>
+    ///     Closes the day of an account that is not a rep's any more, or is suspended, so that nothing new is recorded with
+    ///     it. What was not sent stays on the tablet, for when the account can open the reps' work again.
+    /// </summary>
+    /// <param name="sent">What was sent before the server said so.</param>
+    private async Task CloseAccountAsync(IReadOnlyCollection<CapturedWork> sent)
+    {
+        files.Delete(Session!.RepId);
+        requests.Delete(Session.RepId);
+        ForgetSession();
+        await LockAsync(new DayMessage(
+            $"{SentText(sent)}This account can't open the reps' work. Ask your manager, or sign in with another account."));
+    }
+
+    private void ForgetSession()
+    {
+        sessions.Clear();
+        Session = null;
+    }
+
+    private async Task LockAsync(DayMessage? message)
+    {
+        Hide();
+        (Message, LeftHere) = (message, null);
+        Changed?.Invoke();
+
+        List<(string Kind, int Count)> counts = [];
+        foreach (WorkBook book in _books)
+            counts.Add((book.Kind, await book.CountUnsentHereAsync()));
+        string left = CapturedWork.Count(counts);
+        LeftHere = left.Length == 0 ? null : left;
+        Changed?.Invoke();
+    }
+
+    private void Hide()
+    {
+        foreach (WorkBook book in _books)
+            book.Close();
+        (State, Snapshot, Requests, _prices) = (DayState.SignIn, null, null, null);
+    }
+}

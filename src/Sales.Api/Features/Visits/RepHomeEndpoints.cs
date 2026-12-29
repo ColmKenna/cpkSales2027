@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.SelfService;
 
 namespace Sales.Api.Features.Visits;
 
@@ -11,6 +12,7 @@ internal static class RepHomeEndpoints
         services.AddSingleton<BusinessCalendar>();
         services.AddOptions<OrderCutOffOptions>().BindConfiguration(OrderCutOffOptions.SectionName).ValidateOnStart();
         services.AddSingleton<OrderCutOff>();
+        services.AddOptions<OnlineOrderOptions>().BindConfiguration(OnlineOrderOptions.SectionName).ValidateOnStart();
         services.AddScoped<OrderAcceptanceStore>();
         services.AddScoped<OrderHoldStore>();
         services.AddHostedService<OrderAcceptanceService>();
@@ -25,12 +27,14 @@ internal static class RepHomeEndpoints
         services.AddScoped<AbsenceVisitStore>();
         services.AddScoped<TeamCoverStore>();
         services.AddScoped<TeamVisitStore>();
+        services.AddScoped<ScheduleConflictStore>();
         services.AddScoped<CampaignStore>();
         services.AddScoped<CampaignChangeStore>();
         services.AddScoped<OneOffStore>();
         services.AddScoped<DueReasonTypeStore>();
         services.AddScoped<ChainStore>();
         services.AddScoped<MultiBranchOrderStore>();
+        services.AddScoped<BuyerBranchOrderStore>();
         services.AddScoped<RangeProposalStore>();
         services.AddScoped<RepLocationStore>();
         services.AddScoped<LocationPositionStore>();
@@ -124,10 +128,7 @@ internal static class RepHomeEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Day is not { } day)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.Day)] = ["Give the day of the visits."]
-            });
+            return ValidationProblems.SingleField(nameof(request.Day), "Give the day of the visits.");
         return await store.MoveInSequenceAsync(
             new VisitStop(locationId, request.OneOffId),
             user.FindFirstValue("sub")!,
@@ -140,8 +141,16 @@ internal static class RepHomeEndpoints
 
     /// <param name="week">Any day of the week to read, or null for this week.</param>
     private static async Task<IResult> ReadPlannerAsync(
-        DateOnly? week, ClaimsPrincipal user, PlannerStore planner, CancellationToken cancellationToken) =>
-        Results.Ok(await planner.ReadAsync(user.FindFirstValue("sub")!, week, cancellationToken));
+        DateOnly? week,
+        ClaimsPrincipal user,
+        PlannerStore planner,
+        ScheduleConflictStore conflicts,
+        CancellationToken cancellationToken)
+    {
+        string repId = user.FindFirstValue("sub")!;
+        RepPlanner read = await planner.ReadAsync(repId, week, cancellationToken: cancellationToken);
+        return Results.Ok(read with { Conflicts = await conflicts.ListOpenAsync(repId, cancellationToken) });
+    }
 
     /// <summary>Answers 409 when the visit is not on the day that the caller saw, or is not theirs to make any more.</summary>
     private static async Task<IResult> ScheduleAsync(
@@ -168,10 +177,7 @@ internal static class RepHomeEndpoints
         CancellationToken cancellationToken)
     {
         if (request.Day is not { } day)
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                [nameof(request.Day)] = ["Give the day that the visit is on."]
-            });
+            return ValidationProblems.SingleField(nameof(request.Day), "Give the day that the visit is on.");
         return LocationProfileEndpoints.CheckVisits(everyWeeks: null, request.Minutes) ??
             Describe(await store.SetDurationAsync(
                 locationId, user.FindFirstValue("sub")!, day, request.Minutes, request.OneOffId, cancellationToken));
@@ -184,8 +190,7 @@ internal static class RepHomeEndpoints
                 Results.Ok(new ScheduledVisit(
                     result.Location!, result.DueBy, result.TownId, result.Campaigns ?? [], result.OneOff)),
             ScheduleVisitStatus.NotFound => Results.NotFound(),
-            ScheduleVisitStatus.NotAllowed => Results.ValidationProblem(
-                new Dictionary<string, string[]> { [nameof(SetVisitDay.Day)] = [result.Problem!] }),
+            ScheduleVisitStatus.NotAllowed => ValidationProblems.SingleField(nameof(SetVisitDay.Day), result.Problem!),
             _ => Results.Conflict()
         };
 

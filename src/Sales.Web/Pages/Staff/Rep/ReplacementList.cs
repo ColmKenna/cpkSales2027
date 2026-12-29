@@ -1,5 +1,3 @@
-using Sales.Web.Services;
-
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>What _Replacements shows beneath a product that is not Active: what replaces it, ready to order.</summary>

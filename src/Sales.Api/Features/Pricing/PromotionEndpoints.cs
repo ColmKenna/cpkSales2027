@@ -1,5 +1,4 @@
 using Sales.Api.Features.Catalog;
-using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Pricing;
@@ -96,15 +95,18 @@ internal static class PromotionEndpoints
         if (ReadReach(request.Reach, timeProvider, out NewReach reach) is { } reachProblem)
             return reachProblem;
         if (request.TriggerProductId is null == request.TriggerRangeId is null)
-            return Problem(nameof(request.TriggerProductId), "Choose either one product or one range to buy.");
+            return ValidationProblems.SingleField(
+                nameof(request.TriggerProductId), "Choose either one product or one range to buy.");
         if (request.TriggerRangeId is not null && request.TriggerUnit != UnitOfMeasure.Each)
-            return Problem(nameof(request.TriggerUnit), "A range counts products that are sold as Each.");
+            return ValidationProblems.SingleField(nameof(request.TriggerUnit), "A range counts products that are sold as Each.");
         if (!Quantities.IsBreak(request.TriggerQuantity, request.TriggerUnit == UnitOfMeasure.Each))
-            return Problem(nameof(request.TriggerQuantity), "Enter how much to buy, above zero.");
+            return ValidationProblems.SingleField(nameof(request.TriggerQuantity), "Enter how much to buy, above zero.");
         if (request.RewardPrice is { } price && !CatalogLimits.IsPrice(price))
-            return Problem(nameof(request.RewardPrice), "Enter a price above zero, with at most two decimal places.");
+            return ValidationProblems.SingleField(
+                nameof(request.RewardPrice), "Enter a price above zero, with at most two decimal places.");
         if (request.MaxRepeats is { } repeats && !PromotionRules.IsRepeatLimit(repeats))
-            return Problem(nameof(request.MaxRepeats), $"Enter a limit from 1 to {PromotionRules.MaxRepeats}.");
+            return ValidationProblems.SingleField(
+                nameof(request.MaxRepeats), $"Enter a limit from 1 to {PromotionRules.MaxRepeats}.");
 
         AddPromotionResult result = await store.AddAsync(
             new NewPromotion(
@@ -123,9 +125,9 @@ internal static class PromotionEndpoints
             cancellationToken);
         return result.Status switch
         {
-            AddPromotionStatus.QuantityNotAllowed => Problem(
+            AddPromotionStatus.QuantityNotAllowed => ValidationProblems.SingleField(
                 nameof(request.RewardQuantity), "Enter a quantity that fits the product's minimum and step."),
-            AddPromotionStatus.PriceNotLower => Problem(
+            AddPromotionStatus.PriceNotLower => ValidationProblems.SingleField(
                 nameof(request.RewardPrice), "Enter less than the product's base price."),
             _ => Answer(result)
         };
@@ -145,10 +147,11 @@ internal static class PromotionEndpoints
         if (request.Items is not
                 { Length: >= PromotionRules.MinBundleProducts and <= PromotionRules.MaxBundleProducts } items ||
             items.Any(item => item is null) || items.DistinctBy(item => item.ProductId).Count() != items.Length)
-            return Problem(nameof(request.Items),
+            return ValidationProblems.SingleField(nameof(request.Items),
                 $"Send {PromotionRules.MinBundleProducts} to {PromotionRules.MaxBundleProducts} different products.");
         if (!CatalogLimits.IsPrice(request.Price))
-            return Problem(nameof(request.Price), "Enter a price above zero, with at most two decimal places.");
+            return ValidationProblems.SingleField(
+                nameof(request.Price), "Enter a price above zero, with at most two decimal places.");
 
         AddPromotionResult result = await store.AddBundleAsync(
             name,
@@ -159,9 +162,9 @@ internal static class PromotionEndpoints
             cancellationToken);
         return result.Status switch
         {
-            AddPromotionStatus.QuantityNotAllowed => Problem(
+            AddPromotionStatus.QuantityNotAllowed => ValidationProblems.SingleField(
                 nameof(request.Items), "Enter quantities that fit each product's minimum and step."),
-            AddPromotionStatus.PriceNotLower => Problem(
+            AddPromotionStatus.PriceNotLower => ValidationProblems.SingleField(
                 nameof(request.Price), "Enter less than the products cost together at their base prices."),
             _ => Answer(result)
         };
@@ -180,17 +183,19 @@ internal static class PromotionEndpoints
             return reachProblem;
         Guid[] productIds = request.ProductIds ?? [];
         if (new[] { request.RangeId is not null, request.CategoryId is not null, productIds.Length > 0 }.Count(given => given) != 1)
-            return Problem(nameof(request.ProductIds), "Choose either one range, one category or some products.");
+            return ValidationProblems.SingleField(
+                nameof(request.ProductIds), "Choose either one range, one category or some products.");
         if (productIds.Length > 0 &&
             (productIds.Length is < PromotionRules.MinMixProducts or > PromotionRules.MaxMixProducts ||
              productIds.Distinct().Count() != productIds.Length))
-            return Problem(nameof(request.ProductIds),
+            return ValidationProblems.SingleField(nameof(request.ProductIds),
                 $"Send {PromotionRules.MinMixProducts} to {PromotionRules.MaxMixProducts} different products.");
         if (!PromotionRules.IsMixQuantity(request.Quantity))
-            return Problem(nameof(request.Quantity),
+            return ValidationProblems.SingleField(nameof(request.Quantity),
                 $"Enter how many to buy, from {PromotionRules.MinMixQuantity} to {PromotionRules.MaxMixQuantity}.");
         if (!CatalogLimits.IsPrice(request.Price))
-            return Problem(nameof(request.Price), "Enter a price above zero, with at most two decimal places.");
+            return ValidationProblems.SingleField(
+                nameof(request.Price), "Enter a price above zero, with at most two decimal places.");
 
         AddPromotionResult result = await store.AddMixAndMatchAsync(
             new NewMixAndMatch(name, request.Quantity, request.Price, request.RangeId, request.CategoryId, productIds),
@@ -199,7 +204,7 @@ internal static class PromotionEndpoints
             cancellationToken);
         return result.Status switch
         {
-            AddPromotionStatus.PriceNotLower => Problem(
+            AddPromotionStatus.PriceNotLower => ValidationProblems.SingleField(
                 nameof(request.Price), "Enter less than that many of the dearest product cost at its base price."),
             _ => Answer(result)
         };
@@ -214,10 +219,10 @@ internal static class PromotionEndpoints
         if (ReadReach(request.Reach, timeProvider, out NewReach reach) is { } reachProblem)
             return reachProblem;
         if (!CatalogLimits.IsPrice(request.MinimumSpend))
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(request.MinimumSpend), "Enter an amount above zero, with at most two decimal places.");
         if (!CatalogLimits.IsPrice(request.Discount) || request.Discount >= request.MinimumSpend)
-            return Problem(nameof(request.Discount),
+            return ValidationProblems.SingleField(nameof(request.Discount),
                 "Enter an amount above zero and below what the order must come to, with at most two decimal places.");
 
         AddPromotionResult result = await store.AddSpendThresholdAsync(
@@ -246,19 +251,19 @@ internal static class PromotionEndpoints
             ? NewReach.Everyone
             : new NewReach(request.StartsOn, request.EndsOn, request.PriceTierIds ?? [], request.CustomerIds ?? []);
         if (reach is { PriceTierIds.Count: > 0, CustomerIds.Count: > 0 })
-            return Problem(nameof(request.PriceTierIds), "Choose either price tiers or customers.");
+            return ValidationProblems.SingleField(nameof(request.PriceTierIds), "Choose either price tiers or customers.");
         if (reach.PriceTierIds.Distinct().Count() != reach.PriceTierIds.Count)
-            return Problem(nameof(request.PriceTierIds), "Send each price tier once.");
+            return ValidationProblems.SingleField(nameof(request.PriceTierIds), "Send each price tier once.");
         if (reach.CustomerIds.Count > PromotionRules.MaxCustomers ||
             reach.CustomerIds.Distinct().Count() != reach.CustomerIds.Count)
-            return Problem(
+            return ValidationProblems.SingleField(
                 nameof(request.CustomerIds), $"Send up to {PromotionRules.MaxCustomers} different customers.");
 
         DateOnly today = new BusinessCalendar(timeProvider).Today;
         if (PromotionRules.FindStartProblem(reach.StartsOn, today) is { } startProblem)
-            return Problem(nameof(request.StartsOn), startProblem);
+            return ValidationProblems.SingleField(nameof(request.StartsOn), startProblem);
         return PromotionRules.FindEndProblem(reach.StartsOn, reach.EndsOn, today) is { } endProblem
-            ? Problem(nameof(request.EndsOn), endProblem)
+            ? ValidationProblems.SingleField(nameof(request.EndsOn), endProblem)
             : null;
     }
 
@@ -267,7 +272,4 @@ internal static class PromotionEndpoints
         await store.EndAsync(promotionId, cancellationToken)
             ? Results.Ok(new ChangedPromotion(promotionId))
             : Results.NotFound();
-
-    private static IResult Problem(string field, string message) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }

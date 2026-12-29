@@ -9,6 +9,27 @@ namespace Sales.Api.Features.Coverage;
 /// </summary>
 internal sealed class TerritoryAssignment
 {
+    internal static TerritoryAssignment Start(
+        PlaceKey place, string repId, string assignedById, DateTimeOffset now, int? batchId = null) => new()
+    {
+        RegionId = place.Level == CoverageLevel.Region ? place.Id : null,
+        CountyId = place.Level == CoverageLevel.County ? place.Id : null,
+        TownId = place.Level == CoverageLevel.Town ? place.Id : null,
+        LocationId = place.Level == CoverageLevel.Location ? place.Id : null,
+        RepId = repId,
+        AssignedById = assignedById,
+        AssignedAtUtc = now,
+        BatchId = batchId
+    };
+
+    internal static PlaceKey PlaceOf(int? regionId, int? countyId, int? townId, int? locationId) =>
+        regionId is { } region ? new PlaceKey(CoverageLevel.Region, region)
+        : countyId is { } county ? new PlaceKey(CoverageLevel.County, county)
+        : townId is { } town ? new PlaceKey(CoverageLevel.Town, town)
+        : new PlaceKey(CoverageLevel.Location, locationId!.Value);
+
+    internal PlaceKey Place() => PlaceOf(RegionId, CountyId, TownId, LocationId);
+
     public int Id { get; init; }
     public int? RegionId { get; init; }
     public Region? Region { get; init; }

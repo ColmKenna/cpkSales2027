@@ -6,6 +6,7 @@ namespace Sales.Web.Services;
 public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
 {
     private const string RepHomePath = "/api/v1/staff/rep/home";
+    private const string RepPerformancePath = "/api/v1/staff/rep/performance";
     private const string RepPlannerPath = "/api/v1/staff/rep/planner";
     private const string RepCycleEndPath = "/api/v1/staff/rep/cycle-end";
     private const string RepLocationsPath = "/api/v1/staff/rep/locations";
@@ -20,6 +21,18 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     internal Task<ApiCallResult<RepHomeDto>> GetRepHomeAsync(CancellationToken cancellationToken) =>
         _sender.GetAsync<RepHomeDto>(RepHomePath, cancellationToken);
 
+    /// <summary>Reads the signed-in rep's own targets, Range targets, per-Location breakdown, and Unfulfilled Note.</summary>
+    internal Task<ApiCallResult<RepPerformanceViewDto>> GetRepPerformanceAsync(
+        string? period, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepPerformanceViewDto>(
+            QueryHelpers.AddQueryString(
+                RepPerformancePath,
+                new Dictionary<string, string?>
+                {
+                    ["period"] = string.IsNullOrWhiteSpace(period) ? null : period
+                }),
+            cancellationToken);
+
     /// <summary>
     ///     Moves one of the signed-in rep's visits in today's sequence. Sending it again is safe. The answer is 409 when
     ///     either location is not one of today's visits any more.
@@ -27,7 +40,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <param name="day">The day that the rep saw.</param>
     /// <param name="before">The stop to visit right after this one, or null to visit this one last.</param>
     internal Task<ApiCallResult<SequencedVisitDto>> MoveInSequenceAsync(
-        VisitStop stop, DateOnly day, VisitStop? before, CancellationToken cancellationToken) =>
+        VisitStopDto stop, DateOnly day, VisitStopDto? before, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<SequencedVisitDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepHomePath}/visits/{stop.LocationId}/sequence"),
             new { day, stop.OneOffId, beforeId = before?.LocationId, beforeOneOffId = before?.OneOffId },
@@ -50,7 +63,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <param name="day">The day to visit on, or null for none.</param>
     /// <param name="isLateConfirmed">Whether the rep knows that the day is after the deadline.</param>
     internal Task<ApiCallResult<ScheduledVisitDto>> ScheduleVisitAsync(
-        VisitStop stop, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
+        VisitStopDto stop, DateOnly? from, DateOnly? day, bool isLateConfirmed, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ScheduledVisitDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{stop.LocationId}/day"),
             new { from, day, isLateConfirmed, stop.OneOffId },
@@ -61,7 +74,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// </summary>
     /// <param name="minutes">Null for what the visit takes unless the rep says so.</param>
     internal Task<ApiCallResult<ScheduledVisitDto>> SetVisitDurationAsync(
-        VisitStop stop, DateOnly day, int? minutes, CancellationToken cancellationToken) =>
+        VisitStopDto stop, DateOnly day, int? minutes, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<ScheduledVisitDto>(
             string.Create(CultureInfo.InvariantCulture, $"{RepPlannerPath}/locations/{stop.LocationId}/duration"),
             new { day, minutes, stop.OneOffId },

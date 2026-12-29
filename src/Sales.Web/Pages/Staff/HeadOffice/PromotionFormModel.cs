@@ -54,6 +54,14 @@ public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffD
     /// <summary>How many Customers one search adds to the form at most.</summary>
     private const int MaxCustomersFound = 20;
 
+    private protected const int MaxFound = 20;
+
+    private protected const string UnitChangedMessage =
+        "Someone else changed the unit of a product while you had the page open, so nothing was saved. " +
+        "Check the quantities in the units shown now.";
+
+    public string? ErrorMessage { get; private protected set; }
+
     private protected HeadOfficePromotionClient Api { get; } = api;
 
     [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(PromotionRules.MaxNameLength)]
@@ -142,14 +150,30 @@ public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffD
         void AddError(string field, string message) => ModelState.AddModelError($"{nameof(Reach)}.{field}", message);
     }
 
-    private protected void AddDuplicateNameError() =>
-        ModelState.AddModelError(nameof(Name), "A live or scheduled promotion already has this name.");
+    private protected async Task<IActionResult> FinishSaveAsync(
+        ApiCallResult<AddedPromotionDto> result, IActionResult page, CancellationToken cancellationToken,
+        string? changedMessage = null)
+    {
+        if (result.StatusCode == HttpStatusCode.Conflict)
+        {
+            ModelState.AddModelError(nameof(Name), "A live or scheduled promotion already has this name.");
+            return page;
+        }
+
+        if (result.StatusCode == HttpStatusCode.PreconditionFailed && changedMessage is not null)
+        {
+            ErrorMessage = changedMessage;
+            return await LoadAsync(cancellationToken);
+        }
+
+        return result.Value is null ? StaffAccessFilter.Failure(result.StatusCode) : ShowResult(result.Value);
+    }
 
     /// <summary>
     ///     Goes to the list of promotions, which says that this one was created. When others beat it, it shows those
     ///     on the page instead, which must have loaded.
     /// </summary>
-    private protected IActionResult ShowResult(AddedPromotionDto result)
+    private IActionResult ShowResult(AddedPromotionDto result)
     {
         if (result.Id is null)
         {
@@ -165,5 +189,57 @@ public abstract class PromotionFormModel(HeadOfficePromotionClient api) : StaffD
 
         StatusMessage = $"{Name!.Trim()} is live.";
         return RedirectToPage("./Promotions");
+    }
+}
+
+/// <summary>Promotions whose address can list products in the order they were selected.</summary>
+public abstract class ProductListPromotionFormModel(HeadOfficePromotionClient api, HeadOfficeCatalogClient catalog)
+    : PromotionFormModel(api)
+{
+    [BindProperty(SupportsGet = true)] public string? Products { get; set; }
+    [BindProperty(SupportsGet = true)] public string? Find { get; set; }
+
+    public CatalogItemDto[] Chosen { get; private set; } = [];
+
+    private protected HeadOfficeCatalogClient Catalog { get; } = catalog;
+
+    private protected static Dictionary<string, string> RouteWith(Guid[] productIds) =>
+        productIds.Length == 0 ? [] : new() { [nameof(Products)] = string.Join(',', productIds) };
+
+    private protected List<Guid>? ReadProductIds(int maximum)
+    {
+        if (Find?.Length > CatalogLimits.MaxNameLength)
+            return null;
+
+        HashSet<Guid> seen = [];
+        List<Guid> ids = [];
+        foreach (string text in (Products ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (ids.Count == maximum || !Guid.TryParse(text, out Guid id) || !seen.Add(id))
+                return null;
+            ids.Add(id);
+        }
+
+        return ids;
+    }
+
+    private protected async Task<IActionResult?> LoadProductsAsync(List<Guid> ids, CancellationToken cancellationToken)
+    {
+        List<CatalogItemDto> chosen = [];
+        // Bound outstanding requests and keep the submitted order, including for errors.
+        foreach (Guid[] batch in ids.Chunk(6))
+        {
+            var results = await Task.WhenAll(batch.Select(id => Catalog.GetProductAsync(id, cancellationToken)));
+            foreach (var product in results)
+            {
+                RecordAccess(product);
+                if (product.Value is null)
+                    return StaffAccessFilter.Failure(product.StatusCode);
+                chosen.Add(product.Value.Item);
+            }
+        }
+
+        Chosen = [.. chosen];
+        return null;
     }
 }

@@ -112,14 +112,19 @@ internal sealed class GeographyStore(OrderingDbContext db)
         return MatchAsync(db.Towns.Where(t => normalized.EndsWith(" " + t.NormalizedName)), cancellationToken);
     }
 
+    /// <summary>Lists every active town, by name.</summary>
+    public async Task<IReadOnlyList<TownSummary>> ReadTownsAsync(CancellationToken cancellationToken = default) =>
+        await InListOrder(db.Towns.AsNoTracking().Where(t => !t.IsArchived))
+            .Select(DirectoryProjections.ToTownSummary)
+            .ToListAsync(cancellationToken);
+
+    private static IQueryable<Town> InListOrder(IQueryable<Town> towns) =>
+        towns.OrderBy(t => t.NormalizedName).ThenBy(t => t.County.NormalizedName).ThenBy(t => t.Id);
+
     private static async Task<TownMatches> MatchAsync(IQueryable<Town> matching, CancellationToken cancellationToken)
     {
         const int limit = CursorPagination.DefaultPageLimit;
-        List<TownSummary> towns = await matching.AsNoTracking()
-            .Where(t => !t.IsArchived)
-            .OrderBy(t => t.NormalizedName)
-            .ThenBy(t => t.County.NormalizedName)
-            .ThenBy(t => t.Id)
+        List<TownSummary> towns = await InListOrder(matching.AsNoTracking().Where(t => !t.IsArchived))
             .Take(limit + 1)
             .Select(DirectoryProjections.ToTownSummary)
             .ToListAsync(cancellationToken);
@@ -171,33 +176,19 @@ internal sealed class GeographyStore(OrderingDbContext db)
     /// <summary>Deletes a town that nothing depends on.</summary>
     public async Task<DeleteTownResult> DeleteTownAsync(int townId, CancellationToken cancellationToken = default)
     {
-        // Locations that this context still tracks would fail here, before the foreign keys can decide.
-        db.ChangeTracker.Clear();
         if (await FindTownAsync(townId, cancellationToken) is not { } details)
             return new DeleteTownResult(DeleteTownStatus.NotFound);
         if (!details.CanDelete)
             return new DeleteTownResult(DeleteTownStatus.InUse);
 
-        if (await db.Towns.SingleOrDefaultAsync(t => t.Id == townId, cancellationToken) is not { } town)
-            return new DeleteTownResult(DeleteTownStatus.NotFound);
-
-        db.Remove(town);
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            return new DeleteTownResult(DeleteTownStatus.Deleted, details);
-        }
-        catch (DbUpdateException exception)
-        {
-            db.ChangeTracker.Clear();
-            if (exception is DbUpdateConcurrencyException)
-                return new DeleteTownResult(DeleteTownStatus.NotFound);
-
-            // The foreign keys decide, so a location that is added at the same moment is not missed.
-            if (await FindTownAsync(townId, cancellationToken) is { CanDelete: false })
-                return new DeleteTownResult(DeleteTownStatus.InUse);
-            throw;
-        }
+        return await db.DeleteIfUnusedAsync(
+            db.Towns.Where(t => t.Id == townId),
+            async () => await FindTownAsync(townId, cancellationToken) is { CanDelete: false },
+            _ => new DeleteTownResult(DeleteTownStatus.Deleted,
+                details),
+            new DeleteTownResult(DeleteTownStatus.NotFound),
+            new DeleteTownResult(DeleteTownStatus.InUse),
+            cancellationToken);
     }
 
     /// <summary>Sets where a town is, or that nobody knows. Returns null when there is no such town.</summary>

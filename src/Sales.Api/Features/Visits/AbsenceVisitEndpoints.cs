@@ -98,5 +98,5 @@ internal static class AbsenceVisitEndpoints
     }
 
     private static IResult Refuse(string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [nameof(DecideVisits.Decision)] = [problem] });
+        ValidationProblems.SingleField(nameof(DecideVisits.Decision), problem);
 }

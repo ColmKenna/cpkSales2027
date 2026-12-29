@@ -1,0 +1,73 @@
+@* Finds products in the snapshot, and offers what the page wants to do with each. *@
+@inject TabletDay Day
+
+<div class="form-row">
+    <div class="field">
+        <label for="@($"{Id}-search")">Product name or code</label>
+        <input id="@($"{Id}-search")" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off"
+               @bind:event="oninput" @bind:get="_search" @bind:set="value => Find(value, _categoryId)" />
+    </div>
+    @if (Day.Snapshot!.Categories.Length > 0)
+    {
+        <div class="field">
+            <label for="@($"{Id}-category")">Category</label>
+            <select id="@($"{Id}-category")" value="@_categoryId"
+                    @onchange="change => Find(_search, int.TryParse(change.Value as string, out int id) ? id : null)">
+                <option value="">All categories</option>
+                @foreach (RepCategoryDto category in Day.Snapshot.Categories)
+                {
+                    <option value="@category.Id">@string.Join(" > ", category.Path)</option>
+                }
+            </select>
+        </div>
+    }
+</div>
+@if (!string.IsNullOrWhiteSpace(_search) || _categoryId is not null)
+{
+    SnapshotProduct[] found = [.. Day.Snapshot!.SearchProducts(_search, _categoryId)];
+    <p role="status">@(found.Length == 0
+            ? string.IsNullOrWhiteSpace(_search) ? "No products in this category" : $"No products match '{_search}'"
+        : found.Length > _shown ? $"Showing {_shown} of {found.Length} products"
+        : found.Length == 1 ? "1 product" : $"{found.Length} products")</p>
+    <ul class="products" role="list">
+        @foreach (SnapshotProduct product in found.Take(_shown))
+        {
+            <li @key="product.Id">
+                <div>
+                    <strong>@product.Name</strong> @product.Sku
+                    @if (Details is not null)
+                    {
+                        @Details(product)
+                    }
+                    else if (product.NoticeText is { } notice)
+                    {
+                        <div class="source">@notice</div>
+                    }
+                </div>
+                @ChildContent(product)
+            </li>
+        }
+    </ul>
+    @if (found.Length > _shown)
+    {
+        <button type="button" class="btn btn-secondary" @onclick="() => _shown += Step">Show more products</button>
+    }
+}
+
+@code {
+    internal const int Step = 20;
+
+    private string? _search;
+    private int? _categoryId;
+    private int _shown = Step;
+
+    /// <summary>What the ids of its fields begin with.</summary>
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+
+    [Parameter, EditorRequired] public RenderFragment<SnapshotProduct> ChildContent { get; set; } = null!;
+
+    /// <summary>What to say beneath a product's name, instead of whether it can be counted.</summary>
+    [Parameter] public RenderFragment<SnapshotProduct>? Details { get; set; }
+
+    private void Find(string? search, int? categoryId) => (_search, _categoryId, _shown) = (search, categoryId, Step);
+}

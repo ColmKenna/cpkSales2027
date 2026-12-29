@@ -5,16 +5,25 @@ using Sales.Api.Features.Directory;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>
-///     What a rep builds at a Master Location to order for several of its branches at once. It is not an order: saving it
-///     makes one draft <see cref="LocationOrder" /> for each branch and deletes it. A rep has at most one for each chain.
+///     What a rep, or a customer's buyer, builds at a Master Location to order for several of its branches at once. It is
+///     not an order: finishing it makes one <see cref="LocationOrder" /> for each branch and deletes it. The orders of a rep
+///     are drafts, and those of a buyer are placed at once. Each of them has at most one of these for each chain.
 /// </summary>
 internal sealed class MultiBranchOrder
 {
     public int Id { get; init; }
     public required int MasterLocationId { get; init; }
     public Location MasterLocation { get; init; } = null!;
-    public required string RepId { get; init; }
-    public Rep Rep { get; init; } = null!;
+
+    /// <summary>The rep who builds it, or null when a buyer does.</summary>
+    public required string? RepId { get; init; }
+
+    public Rep? Rep { get; init; }
+
+    /// <summary>The buyer who builds it online, or null when a rep does.</summary>
+    public int? CustomerContactId { get; init; }
+
+    public Contact? CustomerContact { get; init; }
     public required DateTimeOffset StartedAtUtc { get; init; }
 
     /// <summary>Goes up with every change, so that two requests that change it at once cannot both save.</summary>

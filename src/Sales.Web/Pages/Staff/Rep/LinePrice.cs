@@ -1,5 +1,3 @@
-using Sales.Web.Services;
-
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>What _LinePrice shows: a price with its source, which opens every price that it was chosen from.</summary>
@@ -22,8 +20,3 @@ public sealed record LinePrice(RepProductDto Product, decimal? Line = null, deci
 
     public bool IsInOffer => Offers.Length > 0;
 }
-
-/// <summary>Says that an offer uses a line.</summary>
-/// <param name="Text">Such as "Offer: Summer, on 10 of 12".</param>
-/// <param name="Terms">What the offer is, or null when the page cannot tell.</param>
-public sealed record LineOfferNote(string Text, PromotionTermsDto? Terms);

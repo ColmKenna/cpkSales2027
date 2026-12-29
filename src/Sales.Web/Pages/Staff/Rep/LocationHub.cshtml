@@ -113,7 +113,7 @@ else if (!Model.Hub.IsAssigned)
     }
     @if (Model.Hub.MainContact is { IsActive: false } inactive)
     {
-        <div class="alert alert-warning">Main contact: <strong>@ContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
+        <div class="alert alert-warning">Main contact: <strong>@RepMainContactDto.DescribeReplacementNeeded(inactive.Name)</strong></div>
     }
     else if (Model.Hub.MainContact is { } active)
     {
@@ -131,10 +131,46 @@ else if (!Model.Hub.IsAssigned)
         @if (due.OneOff is { } oneOff && Model.Hub.CanRecord)
         {
             <p><a asp-page="./RecordCall" asp-route-locationId="@location.Id" asp-route-visitFor="@oneOff.Id"
-                  aria-label="Record Call for the one-off visit, @due.DeadlineText">Record Call for this visit</a></p>
+                  aria-label="Record Call for this visit, @due.DeadlineText">Record Call for this visit</a></p>
         }
     }
 </section>
+@if (Model.Hub is { IsAssigned: true, IsProspect: false })
+{
+    <section class="card" id="contacts">
+        <h2>Contacts</h2>
+        @if (Model.Hub.Contacts.Length == 0)
+        {
+            <p>There are no active contacts here yet.</p>
+        }
+        else
+        {
+            <ul class="visits" role="list">
+                @foreach (ContactAccountDto contact in Model.Hub.Contacts)
+                {
+                    string id = $"contact-{contact.Id}";
+                    <li>
+                        <h3 id="@id">@contact.Name</h3>
+                        <div>Online ordering: <strong>@contact.StatusText</strong></div>
+                        @if (contact.InvitationText is { } invitation)
+                        {
+                            <div class="source">@invitation</div>
+                        }
+                        @if (contact.CanSetUp)
+                        {
+                            <a asp-page="./OnlineOrdering" asp-route-locationId="@location.Id" asp-fragment="@id"
+                               aria-describedby="@id">@(contact.IsDeclined ? "Request again" : "Set up online ordering")</a>
+                        }
+                        else if (contact.CanRenew)
+                        {
+                            <a asp-page="./Home" asp-fragment="request-@contact.Id-name" aria-describedby="@id">Send it from Customer requests</a>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
 @if (Model.Hub.IsAssigned)
 {
     RepPositionDto? position = Model.Hub.Positions.FirstOrDefault();

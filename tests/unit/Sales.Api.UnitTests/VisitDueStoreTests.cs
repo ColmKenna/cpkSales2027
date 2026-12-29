@@ -7,7 +7,6 @@ using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
-using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
@@ -55,6 +54,25 @@ public sealed class VisitDueStoreTests : IAsyncLifetime
     {
         await _db.DisposeAsync();
         await _database.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Should_RecheckSeveralSitesAndRemoveOrphans_When_PollingAfterPlansChange()
+    {
+        await SetPlanAsync(4, CycleStart);
+        int town = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.TownId).SingleAsync();
+        var customers = new CustomerStore(_db);
+        int other = (await customers.AddLocationAsync(_customer, "Other shop", town)).Location!.Id;
+        await customers.AddLocationAsync(_customer, "No plan", town);
+        await _plans.SetAsync(other, new VisitPlan(4, null, CycleStart), (await _plans.FindAsync(other))!.Visits.Own, Fiona);
+
+        await _db.LocationVisitPlans.Where(plan => plan.LocationId == _shop).ExecuteDeleteAsync();
+        await _db.VisitDues.Where(due => due.LocationId == other).ExecuteDeleteAsync();
+
+        Assert.Equal(2, await _store.GenerateAsync());
+        Assert.Empty(await _store.ListAsync(_shop));
+        Assert.Equal(3, (await _store.ListAsync(other)).Count);
+        Assert.Equal(0, await _store.GenerateAsync());
     }
 
     [Fact]
@@ -273,6 +291,11 @@ public sealed class VisitDueStoreTests : IAsyncLifetime
             .AddScoped(_ => Interlocked.Increment(ref attempts) == 1
                 ? throw new InvalidOperationException("The database is away.")
                 : new VisitDueStore(_database.CreateContext(), _clock))
+            .AddScoped(_ =>
+            {
+                OrderingDbContext db = _database.CreateContext();
+                return new ScheduleConflictStore(db, new ManagedAreaStore(db), _clock);
+            })
             .BuildServiceProvider();
         using var service = new VisitDueService(services.GetRequiredService<IServiceScopeFactory>(), _clock, logger);
 

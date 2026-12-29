@@ -1,0 +1,105 @@
+using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Work;
+
+namespace Sales.Tablet.Core.Visits;
+
+/// <summary>The visits that the signed-in rep moved with this tablet.</summary>
+public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timeProvider)
+    : WorkBook<CapturedMove>("Visit move", files, timeProvider)
+{
+    /// <summary>
+    ///     Puts a stop's visit on another day, as the website does: everything there that needs a day and has begun by then
+    ///     goes with it. It takes the place of earlier moves of the same visits that can't have been sent yet. Moving a visit
+    ///     back to where it was leaves nothing to send. Returns whether it is on the tablet.
+    /// </summary>
+    /// <param name="from">The day that it is on now, or null when it needs one.</param>
+    /// <param name="day">The day to visit on, or null to only take it off its day.</param>
+    public async Task<bool> MoveAsync(
+        RepSnapshot snapshot, DateOnly today, SnapshotLocation location, VisitStopDto stop, DateOnly? from, DateOnly? day)
+    {
+        MovedVisit[] visits =
+        [
+            .. (Plan(snapshot, today).Locations.FirstOrDefault(planned => planned.Stop == stop)?.Visits ?? [])
+                .Where(visit => visit.State == "Open" &&
+                    ((from is not null && visit.ScheduledOn == from) || (visit.NeedsDay && visit.StartsOn <= day)))
+                .Select(visit => new MovedVisit(visit.Id, visit.StartsOn, visit.EndsOn))
+        ];
+        if (visits.Length == 0)
+            return true;
+
+        CapturedMove[] replaced =
+        [
+            .. All.Where(move => move.CanDelete && move.Stop == stop &&
+                move.Visits.All(old => visits.Any(visit => visit.Id == old.Id)))
+        ];
+        PlannedVisitDto[] before =
+        [
+            .. Plan(snapshot, today, replaced).Locations.First(planned => planned.Stop == stop).Visits
+                .Where(visit => visits.Any(moved => moved.Id == visit.Id))
+        ];
+        bool isBack = before.All(visit =>
+            (visit.ScheduledOn is { } on && on >= today ? on : null) == (visit.StartsOn <= day ? day : null));
+        if (!isBack)
+        {
+            CapturedMove moved = Begin(new CapturedMove
+            {
+                Id = Guid.NewGuid(),
+                RepId = snapshot.RepId,
+                SnapshotId = snapshot.Id,
+                LocationId = stop.LocationId,
+                Location = location.Match.Name,
+                Place = LocationWork.PlaceOf(location),
+                StartedAt = Now,
+                OneOffId = stop.OneOffId,
+                From = before.Max(visit => visit.ScheduledOn),
+                Day = day,
+                Visits = visits
+            });
+            if (!await FinishAsync(moved))
+            {
+                // There is nothing on the page to change and save again, so it must not look as if it were kept.
+                await DiscardAsync(moved);
+                return false;
+            }
+        }
+
+        foreach (CapturedMove earlier in replaced)
+            await DiscardAsync(earlier);
+        return true;
+    }
+
+    /// <summary>The snapshot's planner as it is today, with what the rep moved here since.</summary>
+    /// <param name="except">Moves to leave out, or null.</param>
+    internal PlannerDto Plan(RepSnapshot snapshot, DateOnly today, CapturedMove[]? except = null)
+    {
+        Dictionary<int, (DateOnly? Day, DateTimeOffset At)> moved = [];
+        foreach (CapturedMove move in All.Where(move => move.CountsOver(snapshot) && except?.Contains(move) != true)
+                     .OrderBy(move => move.SavedAt))
+        foreach (MovedVisit visit in move.Visits)
+            moved[visit.Id] = (visit.StartsOn <= move.Day ? move.Day : null, move.SavedAt!.Value);
+
+        PlannerDto planner = snapshot.Planner;
+        return new PlannerDto(
+            today,
+            planner.WeekStartsOn,
+            planner.WorkingDay,
+            [.. planner.Locations.Select(stop => stop with { Visits = [.. stop.Visits.Select(Update)] })])
+        {
+            Absences = planner.Absences, HandedOver = planner.HandedOver, Conflicts = planner.Conflicts
+        };
+
+        PlannedVisitDto Update(PlannedVisitDto visit)
+        {
+            if (visit.State != "Open")
+                return visit;
+            if (moved.TryGetValue(visit.Id, out (DateOnly? Day, DateTimeOffset At) move))
+                visit = visit with { ScheduledOn = move.Day, ScheduledAtUtc = move.At, SequenceNumber = null };
+            return visit with
+            {
+                IsOverdue = visit.EndsOn < today, NeedsDay = visit.ScheduledOn is not { } day || day < today
+            };
+        }
+    }
+
+    protected override DateTimeOffset SavedAtOf(CapturedMove item, DateTimeOffset now) => now;
+}

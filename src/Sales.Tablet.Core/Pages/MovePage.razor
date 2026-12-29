@@ -1,0 +1,45 @@
+@page "/moves/{Id:guid}"
+@inherits DayView
+
+@if (Day.Moves.Find(Id) is not { } move)
+{
+    <h1 tabindex="-1">Visit move not on this tablet</h1>
+    <p>A move stays here for a week after it was sent. <a href="planner">See your planner</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="planner">Planner</a>
+        <span aria-current="page">@move.About</span>
+    </nav>
+    <h1 tabindex="-1">@move.Title</h1>
+    <p><LocationLink Id="move.LocationId" Name="@move.About" />, @move.Place</p>
+    <WorkActions @key="move.Id" Work="move">
+        <Outcome>
+            @foreach (string reason in move.Conflicts)
+            {
+                <div class="alert alert-warning"><strong>Schedule Conflict.</strong> @ScheduleConflictDto.Describe(reason) The office's version counts. <a href="planner">See your planner</a></div>
+            }
+        </Outcome>
+    </WorkActions>
+    <section class="card">
+        <h2>Details</h2>
+        <dl class="summary">
+            <dt>From</dt>
+            <dd>@(move.From is { } from ? VisitDueDto.Name(from) : "No day")</dd>
+            <dt>To</dt>
+            <dd>@(move.Day is { } day ? VisitDueDto.Name(day) : "No day")</dd>
+            <dt>Moved</dt>
+            <dd>@WorkText.Format(move.SavedAt ?? move.StartedAt)</dd>
+        </dl>
+        @if (move.CanDelete)
+        {
+            <p>To choose another day, move the visit again in your <a href="planner">planner</a>. Delete this to leave the visit where it was.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

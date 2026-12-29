@@ -221,8 +221,6 @@ public sealed class CustomerPriceTierStoreTests : IAsyncLifetime
     private async Task AssignAsync(string rep)
     {
         var place = new PlaceKey(CoverageLevel.Location, _shop);
-        AssignmentImpact impact = (await _coverage.PreviewAsync(place, rep))!;
-        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(place, new StaffMember(rep, rep, null), "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await _coverage.AssignFromPreviewAsync(place, new StaffMember(rep, rep, null));
     }
 }

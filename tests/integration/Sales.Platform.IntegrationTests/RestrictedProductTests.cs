@@ -1,10 +1,7 @@
 using System.Net;
-using System.Net.Http.Json;
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
-using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
@@ -53,7 +50,7 @@ public sealed class RestrictedProductTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains(
             "immediately. 1 line already on a Draft order will be flagged as unavailable to Colm Walsh. " +
             "Submitted Pending orders are unaffected.",
-            Regex.Replace(WebUtility.HtmlDecode(question), @"\s+", " "));
+            Flat(WebUtility.HtmlDecode(question)));
         await AssertStatusAsync(HttpStatusCode.Redirect,
             PostAsync(manager, $"{permissions}?handler=Remove", question, ("groupId", $"{group}")));
 

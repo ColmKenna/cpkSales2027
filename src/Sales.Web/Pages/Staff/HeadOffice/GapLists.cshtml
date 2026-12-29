@@ -51,7 +51,7 @@
                             <span class="gap-detail">@item.Customer.Name</span>
                             @if (current == LocationGapDto.InactiveMainContact && item.InactiveMainContact is { } inactive)
                             {
-                                <strong>@ContactDto.DescribeReplacementNeeded(inactive)</strong>
+                                <strong>@RepMainContactDto.DescribeReplacementNeeded(inactive)</strong>
                             }
                         </span>
                         @if (canFix && !isOpen)

@@ -151,7 +151,7 @@ internal sealed class LocationTargetStore(
         }
 
         string? normalizedSearch = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
-        foreach (string word in NameRules.SplitWords(normalizedSearch))
+        foreach (string word in SearchWords.Split(normalizedSearch))
             scoped = scoped.Where(l =>
                 l.NormalizedName.Contains(word) ||
                 l.Town.NormalizedName.Contains(word) ||
@@ -246,37 +246,12 @@ internal sealed class LocationTargetStore(
             {
                 targetMap.TryGetValue(row.Id, out StoredTarget? own);
                 int[] branches = [.. branchesByMaster[row.Id]];
-                int targetedBranches = 0;
-                decimal? chainValue = null;
-                decimal? chainUnits = null;
-
-                if (branches.Length > 0)
-                {
-                    decimal valueSum = own?.ValueTarget ?? 0m;
-                    bool hasValue = own?.ValueTarget is not null;
-                    decimal unitsSum = own?.UnitsTarget ?? 0m;
-                    bool hasUnits = own?.UnitsTarget is not null;
-
-                    foreach (int branchId in branches)
-                    {
-                        if (!targetMap.TryGetValue(branchId, out StoredTarget? branchTarget))
-                            continue;
-                        targetedBranches++;
-                        if (branchTarget.ValueTarget is { } bv)
-                        {
-                            valueSum += bv;
-                            hasValue = true;
-                        }
-                        if (branchTarget.UnitsTarget is { } bu)
-                        {
-                            unitsSum += bu;
-                            hasUnits = true;
-                        }
-                    }
-
-                    if (hasValue) chainValue = valueSum;
-                    if (hasUnits) chainUnits = unitsSum;
-                }
+                var chain = RollUp(own, branches, 0, targetMap);
+                int targetedBranches = branches.Count(targetMap.ContainsKey);
+                decimal? chainValue = chain is not null && (own?.ValueTarget != null || chain.BranchesWithValue > 0)
+                    ? chain.ChainValueTotal : null;
+                decimal? chainUnits = chain is not null && (own?.UnitsTarget != null || chain.BranchesWithUnits > 0)
+                    ? chain.ChainUnitsTotal : null;
 
                 return new LocationTargetListItem(
                     row.Id,
@@ -402,42 +377,7 @@ internal sealed class LocationTargetStore(
             })
         ];
 
-        ChainRollUpSummary? chain = null;
-        if (openBranches.Count > 0 || closedBranchCount > 0)
-        {
-            int branchesWithValue = 0;
-            int branchesWithUnits = 0;
-            decimal branchesValueTotal = 0m;
-            decimal branchesUnitsTotal = 0m;
-            foreach (LocationTargetBranchRow b in branchRows)
-            {
-                if (b.ValueTarget is { } bv)
-                {
-                    branchesValueTotal += bv;
-                    branchesWithValue++;
-                }
-                if (b.UnitsTarget is { } bu)
-                {
-                    branchesUnitsTotal += bu;
-                    branchesWithUnits++;
-                }
-            }
-
-            decimal chainValueTotal = branchesValueTotal + (ownCurrent?.ValueTarget ?? 0m);
-            decimal chainUnitsTotal = branchesUnitsTotal + (ownCurrent?.UnitsTarget ?? 0m);
-            bool hasAny = branchesWithValue > 0 || branchesWithUnits > 0 || ownCurrent is not null;
-
-            chain = new ChainRollUpSummary(
-                openBranches.Count,
-                closedBranchCount,
-                branchesWithValue,
-                branchesWithUnits,
-                branchesValueTotal,
-                branchesUnitsTotal,
-                chainValueTotal,
-                chainUnitsTotal,
-                hasAny);
-        }
+        var chain = RollUp(ownCurrent, [.. openBranches.Select(branch => branch.Id)], closedBranchCount, currentMap);
 
         return new LocationTargetDetails(
             TargetPeriodInfo.From(period, today),
@@ -459,6 +399,35 @@ internal sealed class LocationTargetStore(
             !location.IsClosed && prior is not null && priorMap.Count > 0,
             priorMap.Count,
             currentMap.Count);
+    }
+
+    private static ChainRollUpSummary? RollUp(StoredTarget? own, int[] open, int closed,
+        IReadOnlyDictionary<int, StoredTarget> targets)
+    {
+        if (open.Length == 0 && closed == 0)
+            return null;
+
+        int withValue = 0, withUnits = 0;
+        decimal value = 0m, units = 0m;
+        foreach (int id in open)
+        {
+            if (!targets.TryGetValue(id, out StoredTarget? branch))
+                continue;
+            if (branch.ValueTarget is { } amount)
+            {
+                value += amount;
+                withValue++;
+            }
+            if (branch.UnitsTarget is { } quantity)
+            {
+                units += quantity;
+                withUnits++;
+            }
+        }
+
+        return new ChainRollUpSummary(open.Length, closed, withValue, withUnits, value, units,
+            value + (own?.ValueTarget ?? 0m), units + (own?.UnitsTarget ?? 0m),
+            withValue > 0 || withUnits > 0 || own is not null);
     }
 
     public async Task<SaveLocationTargetsResult> SaveAsync(
@@ -509,46 +478,8 @@ internal sealed class LocationTargetStore(
                         t.PeriodNumber == period.Number)
                     .ToDictionaryAsync(t => t.LocationId, cancellation);
 
-            int savedCount = 0;
-            int clearedCount = 0;
-            foreach (LocationTargetEntry entry in entries)
-            {
-                bool isBlank = entry.ValueTarget is null && entry.UnitsTarget is null;
-                if (isBlank)
-                {
-                    if (existing.TryGetValue(entry.LocationId, out LocationTarget? toRemove))
-                    {
-                        db.LocationTargets.Remove(toRemove);
-                        clearedCount++;
-                    }
-                    continue;
-                }
-
-                if (existing.TryGetValue(entry.LocationId, out LocationTarget? current))
-                {
-                    current.ValueTarget = entry.ValueTarget;
-                    current.UnitsTarget = entry.UnitsTarget;
-                    current.UpdatedAtUtc = now;
-                    current.UpdatedById = managerId;
-                }
-                else
-                {
-                    db.LocationTargets.Add(new LocationTarget
-                    {
-                        LocationId = entry.LocationId,
-                        PeriodKind = period.Kind,
-                        Year = period.Year,
-                        PeriodNumber = period.Number,
-                        ValueTarget = entry.ValueTarget,
-                        UnitsTarget = entry.UnitsTarget,
-                        UpdatedAtUtc = now,
-                        UpdatedById = managerId
-                    });
-                }
-
-                savedCount++;
-            }
-
+            var changes = entries.Select(entry => (entry.LocationId, entry.ValueTarget, entry.UnitsTarget));
+            (int savedCount, int clearedCount) = Apply(existing, changes, period, now, managerId);
             await db.SaveChangesAsync(cancellation);
             return new SavedLocationTargets(root.Id, root.Name, period.Code, savedCount, clearedCount);
         }, cancellationToken);
@@ -612,41 +543,31 @@ internal sealed class LocationTargetStore(
                     t.PeriodNumber == period.Number)
                 .ToDictionaryAsync(t => t.LocationId, cancellation);
 
-            foreach (int locId in scopeIds)
+            var changes = scopeIds.Select(id =>
             {
-                if (!priorMap.TryGetValue(locId, out StoredTarget? source))
-                {
-                    if (existing.TryGetValue(locId, out LocationTarget? toRemove))
-                        db.LocationTargets.Remove(toRemove);
-                    continue;
-                }
-
-                if (existing.TryGetValue(locId, out LocationTarget? current))
-                {
-                    current.ValueTarget = source.ValueTarget;
-                    current.UnitsTarget = source.UnitsTarget;
-                    current.UpdatedAtUtc = now;
-                    current.UpdatedById = managerId;
-                }
-                else
-                {
-                    db.LocationTargets.Add(new LocationTarget
-                    {
-                        LocationId = locId,
-                        PeriodKind = period.Kind,
-                        Year = period.Year,
-                        PeriodNumber = period.Number,
-                        ValueTarget = source.ValueTarget,
-                        UnitsTarget = source.UnitsTarget,
-                        UpdatedAtUtc = now,
-                        UpdatedById = managerId
-                    });
-                }
-            }
-
+                StoredTarget? source = priorMap.GetValueOrDefault(id);
+                return (id, source?.ValueTarget, source?.UnitsTarget);
+            });
+            Apply(existing, changes, period, now, managerId);
             await db.SaveChangesAsync(cancellation);
             return new CarryForwardLocationResult(
                 CarryForwardLocationStatus.Copied, root.Name, prior.Code, prior.Title, priorMap.Count);
         }, cancellationToken);
     }
+
+    private (int Saved, int Cleared) Apply(
+        IReadOnlyDictionary<int, LocationTarget> existing,
+        IEnumerable<(int Key, decimal? Value, decimal? Units)> changes,
+        TargetPeriod period,
+        DateTimeOffset now,
+        string managerId) =>
+        TargetWriter.Apply(db.LocationTargets, existing, changes, id => new LocationTarget
+        {
+            LocationId = id,
+            PeriodKind = period.Kind,
+            Year = period.Year,
+            PeriodNumber = period.Number,
+            UpdatedAtUtc = now,
+            UpdatedById = managerId
+        }, now, managerId);
 }

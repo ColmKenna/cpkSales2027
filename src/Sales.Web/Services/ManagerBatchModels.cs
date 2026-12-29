@@ -29,7 +29,7 @@ public sealed record OpenVisitDto(
 {
     /// <summary>Such as "Overdue since Sun 1 Nov 2026 · Scheduled for Tuesday 3 November · Emer makes it".</summary>
     public string Text => $"{(IsOverdue ? "Overdue since" : "By")} {VisitDueDto.Format(EndsOn)} · " +
-        (ScheduledOn is { } day ? $"Scheduled for {PlannerDto.Name(day)}" : "No day yet") +
+        (ScheduledOn is { } day ? $"Scheduled for {VisitDueDto.Name(day)}" : "No day yet") +
         (HeldBy is null ? "" : $" · {HeldBy} makes it");
 }
 

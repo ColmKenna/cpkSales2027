@@ -23,6 +23,7 @@
     <span aria-current="page">@location.Name</span>
 </nav>
 <h1>@location.Name</h1>
+<p><a asp-page="./OnlineOrdering" asp-route-locationId="@location.Id">Set up online ordering</a></p>
 <p>@location.Customer · @string.Join(", ", path[..^1].Reverse().Select(place => place.Name))</p>
 @if (Model.StatusMessage is not null)
 {
@@ -50,7 +51,7 @@
     else
     {
         <div class="table-scroll" role="region" aria-labelledby="visits-due-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="visits-due-heading">
                 <thead>
                     <tr>
                         <th scope="col">Due</th>
@@ -61,17 +62,17 @@
                     @foreach (VisitDueDto due in Model.Coverage.VisitsDue)
                     {
                         <tr>
-                            <td>@due.PeriodText<partial name="_Campaign" model="due.Campaign" /><partial name="_OneOff" model="due.OneOff" />@if (due is { State: "Open", OneOff: { } oneOff })
+                            <th scope="row">@due.PeriodText<partial name="_Campaign" model="due.Campaign" /><partial name="_OneOff" model="due.OneOff" />@if (due is { State: "Open", OneOff: { } oneOff })
                                 {
                                     <details class="revert">
                                         <summary>Cancel this visit</summary>
                                         <form method="post" asp-page-handler="CancelOneOff" asp-route-id="@Model.Id">
                                             <input type="hidden" name="visitId" value="@oneOff.Id" />
                                             <p>The rep doesn't have to make it any more. You can't undo this.</p>
-                                            <button class="btn btn-secondary" type="submit" aria-label="Cancel the one-off visit, @due.PeriodText">Cancel visit</button>
+                                            <button class="btn btn-secondary" type="submit" aria-label="Cancel visit, @due.PeriodText">Cancel visit</button>
                                         </form>
                                     </details>
-                                }</td>
+                                }</th>
                             <td class="@(due.HandoverText is null ? null : "cell-wrap")">@due.StateText@(due.HandoverText is { } handover ? $" · {handover}" : null)</td>
                         </tr>
                     }
@@ -115,7 +116,7 @@
         <p>Every assignment that has reached this Location, latest first. When several apply at once, the most
             specific one decides the owner.</p>
         <div class="table-scroll" role="region" aria-labelledby="history-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="history-heading">
                 <thead>
                     <tr>
                         <th scope="col">Rep</th>
@@ -129,7 +130,7 @@
                     @foreach (AssignmentPeriodDto period in Model.Coverage.Assignments)
                     {
                         <tr>
-                            <td class="cell-wrap">@period.RepName</td>
+                            <th scope="row" class="cell-wrap">@period.RepName</th>
                             <td>
                                 @if (period.Effect == "OwnerNow")
                                 {

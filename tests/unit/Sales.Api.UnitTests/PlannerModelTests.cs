@@ -260,10 +260,10 @@ public sealed class PlannerModelTests
     [InlineData("Murphy's", null, null)]
     public void Should_ReadAStop_When_AFormSendsIt(string text, int? locationId, int? oneOffId)
     {
-        Assert.Equal(locationId is not null, VisitStop.TryParse(text, null, out VisitStop stop));
+        Assert.Equal(locationId is not null, VisitStopDto.TryParse(text, null, out VisitStopDto stop));
         if (locationId is { } id)
         {
-            Assert.Equal(new VisitStop(id, oneOffId), stop);
+            Assert.Equal(new VisitStopDto(id, oneOffId), stop);
             Assert.Equal(text, stop.ToString());
         }
     }

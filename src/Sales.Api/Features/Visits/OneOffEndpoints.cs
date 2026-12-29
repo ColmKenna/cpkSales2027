@@ -62,19 +62,20 @@ internal static class OneOffEndpoints
 
         string? reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
         if (CampaignRules.FindWindowProblem(request.StartsOn, request.EndsOn, calendar.Today) is { } windowProblem)
-            return Refuse(nameof(request.EndsOn), windowProblem);
+            return ValidationProblems.SingleField(nameof(request.EndsOn), windowProblem);
         if (reason?.Length > CampaignRules.MaxReasonLength)
-            return Refuse(nameof(request.Reason), $"Use at most {CampaignRules.MaxReasonLength} characters.");
+            return ValidationProblems.SingleField(
+                nameof(request.Reason), $"Use at most {CampaignRules.MaxReasonLength} characters.");
         if (request.SuggestedOn is { } day && OneOffRules.FindSuggestedDayProblem(
                 day, request.StartsOn!.Value, request.EndsOn!.Value) is { } dayProblem)
-            return Refuse(nameof(request.SuggestedOn), dayProblem);
+            return ValidationProblems.SingleField(nameof(request.SuggestedOn), dayProblem);
         if (LocationProfileEndpoints.CheckVisits(everyWeeks: null, request.Minutes) is { } minutesProblem)
             return minutesProblem;
 
         if (await StaffAuthorization.ReadRepsAsync(context, staff) is not { } reps)
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (reps.FirstOrDefault(member => member.Id == request.RepId) is not { } rep)
-            return Refuse(nameof(request.RepId), "Choose a current rep.");
+            return ValidationProblems.SingleField(nameof(request.RepId), "Choose a current rep.");
 
         CreateOneOffResult result = await store.CreateAsync(
             locationId,
@@ -94,7 +95,8 @@ internal static class OneOffEndpoints
         {
             CreateOneOffStatus.Created => Results.Ok(new SavedOneOff(result.Id!.Value)),
             CreateOneOffStatus.LocationNotFound => Results.NotFound(),
-            CreateOneOffStatus.UnknownReasonType => Refuse(nameof(request.ReasonTypeId), "Choose a type from the list."),
+            CreateOneOffStatus.UnknownReasonType => ValidationProblems.SingleField(
+                nameof(request.ReasonTypeId), "Choose a type from the list."),
             _ => Results.Conflict()
         };
     }
@@ -112,7 +114,4 @@ internal static class OneOffEndpoints
             CancelOneOffStatus.NotFound => Results.NotFound(),
             _ => Results.Conflict()
         };
-
-    private static IResult Refuse(string field, string problem) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [problem] });
 }

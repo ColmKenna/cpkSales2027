@@ -1,0 +1,280 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Sales.Api.Features.Directory;
+using Sales.Tablet.Core.Branches;
+using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.Orders;
+using Sales.Tablet.Core.Positions;
+using Sales.Tablet.Core.Prices;
+using Sales.Tablet.Core.Prospecting;
+using Sales.Tablet.Core.Visits;
+using Sales.Tablet.Core.Work;
+
+namespace Sales.Tablet.Core.Day;
+
+/// <summary>A rep's day as it was when they last synced.</summary>
+/// <param name="TakenAt">In the reps' local time.</param>
+/// <param name="Upcoming">Their visits that are overdue or due soon, first deadline first.</param>
+/// <param name="Covering">The visits that they cover for others, first deadline first.</param>
+/// <param name="Left">The visits that they have to finish at locations that went to others, first deadline first.</param>
+/// <param name="Locations">Every location where they can work, by name.</param>
+/// <param name="Products">Every product that they may see, by name.</param>
+/// <param name="Categories">The categories that have any of those, in the order of the tree.</param>
+/// <param name="LowStockLevels">The low-stock levels that locations have. See <see cref="SnapshotLocation.LowStock" />.</param>
+/// <param name="Pricing">What prices and offers follow from, besides the products and locations.</param>
+/// <param name="Replacements">The products that replace those that are not Active.</param>
+/// <param name="Leads">The rep's Active, Stale and Scheduled Leads, newest first.</param>
+/// <param name="Towns">Every active town, by name.</param>
+/// <param name="Planner">That week and the next. What the rep moved here since is in <see cref="TabletDay.Planner" />.</param>
+/// <param name="LateFrom">See <see cref="TabletDay.IsLate" />.</param>
+public sealed record RepSnapshot(
+    Guid Id,
+    DateTimeOffset TakenAt,
+    string RepId,
+    string RepName,
+    RepDayDto Today,
+    UpcomingVisitDto[] Upcoming,
+    CoveredVisitDto[] Covering,
+    LeftVisitDto[] Left,
+    SnapshotLocation[] Locations,
+    SnapshotProduct[] Products,
+    RepCategoryDto[] Categories,
+    LowStockLevelDto[][] LowStockLevels,
+    SnapshotPricing Pricing,
+    SnapshotReplacement[] Replacements,
+    OpenLead[] Leads,
+    TownDto[] Towns,
+    PlannerDto Planner,
+    TimeOnly LateFrom)
+{
+    private Dictionary<Guid, SnapshotProduct> ProductsById => field ??= Products.ToDictionary(product => product.Id);
+
+    private ILookup<Guid, Guid> ReplacementsOf =>
+        field ??= Replacements.ToLookup(link => link.ProductId, link => link.ReplacementId);
+
+    /// <summary>
+    ///     Finds the locations whose name, town and customer together contain every word of the search, as the website does.
+    /// </summary>
+    public IEnumerable<SnapshotLocation> Search(string? search)
+    {
+        string[] words = [.. SearchWords.Split(search)];
+        return Locations.Where(location => words.All(location.SearchText.Contains));
+    }
+
+    public SnapshotLocation? FindLocation(int id) => Array.Find(Locations, location => location.Match.Id == id);
+
+    /// <summary>Returns null when the rep may not see the product any more.</summary>
+    public SnapshotProduct? FindProduct(Guid id) => ProductsById.GetValueOrDefault(id);
+
+    /// <summary>Lists what replaces a product directly, by name. Empty while it is Active.</summary>
+    public IEnumerable<SnapshotProduct> FindReplacements(Guid id) => ReplacementsOf[id].Select(FindProduct)
+        .OfType<SnapshotProduct>()
+        .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(product => product.Sku, StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Finds the products whose name and code together contain every word of the search, and that are in the category or
+    ///     beneath it when one is given, as the website does.
+    /// </summary>
+    public IEnumerable<SnapshotProduct> SearchProducts(string? search, int? categoryId)
+    {
+        string[] words = [.. SearchWords.Split(search)];
+        IEnumerable<SnapshotProduct> found = Products.Where(product => words.All(product.SearchText.Contains));
+        if (categoryId is null)
+            return found;
+
+        string[] path = Array.Find(Categories, category => category.Id == categoryId)?.Path ?? [];
+        HashSet<int> beneath =
+        [
+            .. Categories.Where(category => path.Length > 0 && category.Path.AsSpan().StartsWith(path))
+                .Select(category => category.Id)
+        ];
+        return found.Where(product => product.CategoryId is { } id && beneath.Contains(id));
+    }
+
+    /// <summary>Finds the towns whose name starts with what the rep typed, as the website does.</summary>
+    public IEnumerable<TownDto> FindTowns(string startsWith)
+    {
+        string prefix = startsWith.Trim().ToUpperInvariant();
+        return prefix.Length == 0
+            ? []
+            : Towns.Where(town => town.Name.ToUpperInvariant().StartsWith(prefix, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    ///     Finds the towns, in any county, that a text ends with the name of, such as "New chemist, Main Street Arklow".
+    /// </summary>
+    public IEnumerable<TownDto> FindTownsEnding(string text)
+    {
+        string end = text.ToUpperInvariant().TrimEnd('.', ' ');
+        return Towns.Where(town => end.EndsWith(" " + town.Name.ToUpperInvariant(), StringComparison.Ordinal));
+    }
+
+    /// <summary>The count at or below which a location is low on a product, or null when it has none in that unit.</summary>
+    public LowStockLevelDto? FindLowStockLevel(int locationId, Guid productId, string unit) =>
+        FindLocation(locationId)?.LowStock is { } index
+            ? Array.Find(LowStockLevels[index], level => level.ProductId == productId && level.Unit == unit)
+            : null;
+}
+
+/// <param name="VisitsDue">The visits that it was waiting for, first deadline first.</param>
+/// <param name="Campaigns">The campaigns that a Call there can have an outcome for.</param>
+/// <param name="OneOffs">The single one-off visits that a Call there can be for.</param>
+/// <param name="LastCheckedAt">Null when it has never had a Stock Check.</param>
+/// <param name="Suggested">What a Stock Check starts from, by name.</param>
+/// <param name="LowStock">Which of the snapshot's low-stock levels it has, or null for none.</param>
+/// <param name="RecentCalls">The latest Calls there, whoever recorded them, latest first.</param>
+/// <param name="CustomerId">Whom it belongs to, which decides its promotions.</param>
+/// <param name="PriceTierIds">The Price Tiers of that customer.</param>
+/// <param name="RecentOrders">The latest submitted Orders for it, whoever took them, latest first.</param>
+/// <param name="Usual">What it usually orders of products that it ordered more than once.</param>
+/// <param name="Position">Where it is, or null when nobody has said.</param>
+/// <param name="TownPosition">Where a device should be when it is in the town, or null while Head Office has not said.</param>
+/// <param name="Chain">What a multi-branch order there needs. Null unless it is a Master Location.</param>
+public sealed record SnapshotLocation(
+    RepLocationMatchDto Match,
+    TownDto Town,
+    RepMainContactDto? MainContact,
+    VisitDueDto[] VisitsDue,
+    CallCampaignDto[] Campaigns,
+    CallOneOffDto[] OneOffs,
+    DateTimeOffset? LastCheckedAt,
+    SuggestedProductDto[] Suggested,
+    int? LowStock,
+    SnapshotCall[] RecentCalls,
+    int CustomerId,
+    int[] PriceTierIds,
+    SnapshotOrder[] RecentOrders,
+    UsualQuantity[] Usual,
+    RepPositionDto? Position,
+    PositionDto? TownPosition,
+    SnapshotChain? Chain)
+{
+    /// <summary>
+    ///     Says how far a reading is from where the location should be, or returns null when it is close enough or nobody
+    ///     knows where that is. The rule is the website's.
+    /// </summary>
+    public FarReadingDto? FindFar(ReadPositionDto reading)
+    {
+        if ((TownPosition ?? (Position is { } saved ? new PositionDto(saved.Latitude, saved.Longitude) : null))
+            is not { } expected)
+            return null;
+
+        double distance = new GeoPosition(reading.Latitude, reading.Longitude)
+            .DistanceKmTo(new GeoPosition(expected.Latitude, expected.Longitude));
+        return distance > PositionRules.MaxExpectedKm
+            ? new FarReadingDto(distance, TownPosition is null ? null : Town.Name)
+            : null;
+    }
+
+    /// <summary>What it usually orders of a product, or null when this is not a lot more. The rule is the website's.</summary>
+    public decimal? FindExceeded(Guid productId, string unit, decimal quantity) =>
+        Array.Find(Usual, usual => usual.ProductId == productId && usual.Unit == unit)?.Quantity is { } usual &&
+        quantity > 2m * usual
+            ? usual
+            : null;
+
+    /// <summary>The line break keeps a word from matching the end of one name and the start of the next.</summary>
+    internal string SearchText => field ??= $"{Match.Name}\n{Match.Town}\n{Match.Customer}".ToUpperInvariant();
+}
+
+/// <summary>The branches of a Master Location, and what they agreed to stock.</summary>
+/// <param name="Branches">Those that were not closed for good.</param>
+/// <param name="ClosedBranches">How many are left out of Branches.</param>
+/// <param name="AgreedRanges">Oldest first.</param>
+/// <param name="IsOrderStarted">Whether the rep had a multi-branch order there on the website.</param>
+public sealed record SnapshotChain(
+    ChainBranchDto[] Branches, int ClosedBranches, SnapshotRange[] AgreedRanges, bool IsOrderStarted);
+
+public sealed record SnapshotRange(int Id, string Name, Guid[] ProductIds);
+
+/// <param name="Unit">What it is counted and sold in.</param>
+/// <param name="ExpectedBack">Around when it should be back, while it is Temporarily Unavailable and that is known.</param>
+/// <param name="BasePrice">What one cost at the last Sync, before any Price Tier.</param>
+/// <param name="Minimum">The least that can be ordered.</param>
+/// <param name="Step">How much each step above the minimum adds.</param>
+/// <param name="RunOutRemaining">How much was left of a product in run-out, in its unit. Null for any other.</param>
+/// <param name="IsRetired">Whether Head Office retired it, so that it is Unavailable whatever its Ranges are.</param>
+/// <param name="Breaks">Every quantity break for the unit, smallest quantity first.</param>
+public sealed record SnapshotProduct(
+    Guid Id,
+    string Sku,
+    string Name,
+    string Unit,
+    int? CategoryId,
+    string Availability,
+    DateOnly? ExpectedBack,
+    decimal BasePrice,
+    decimal Minimum,
+    decimal Step,
+    decimal? RunOutRemaining,
+    bool IsRetired,
+    PriceStepDto[] Breaks)
+{
+    internal string SearchText => field ??= $"{Name}\n{Sku}".ToUpperInvariant();
+
+    internal MeasureDto Measure => new(Unit, Minimum, Step);
+
+    /// <summary>What to say about a product that is not Active, or null.</summary>
+    public string? NoticeText => Availability switch
+    {
+        AvailabilityNames.Unavailable => $"{AvailabilityNames.Text(Availability)}. You can still count it.",
+        AvailabilityNames.TemporarilyUnavailable =>
+            $"{AvailabilityNames.BackInStock(ExpectedBack)}. You can still count it.",
+        _ => AvailabilityNames.Notice(Availability, null, Unit, [])
+    };
+}
+
+/// <summary>A Call that the server had when the rep synced.</summary>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="RepName">Who recorded it, or null when the rep did.</param>
+/// <param name="CompetitorNotes">Their text.</param>
+public sealed record SnapshotCall(
+    int Id,
+    string Channel,
+    DateTimeOffset At,
+    string? RepName,
+    bool IsFollowUp,
+    string? PitchNotes,
+    StockEntryDto[] Stock,
+    string[] CompetitorNotes);
+
+/// <summary>An Order that the server had when the rep synced.</summary>
+/// <param name="State">Pending, Accepted, Held, Rejected or Cancelled.</param>
+/// <param name="TakenBy">Who took it, or null when the rep did.</param>
+/// <param name="Total">Without tax, after its offers.</param>
+public sealed record SnapshotOrder(
+    int Id, string State, DateTimeOffset At, string? TakenBy, decimal Total, SnapshotOrderLine[] Lines);
+
+/// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
+public sealed record SnapshotOrderLine(Guid ProductId, decimal Quantity, string Unit, decimal UnitPrice, bool IsFree);
+
+public sealed record UsualQuantity(Guid ProductId, string Unit, decimal Quantity);
+
+public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
+
+/// <summary>Reads and writes JSON without reflection, which the published app does not have.</summary>
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true)]
+[JsonSerializable(typeof(RepSnapshot))]
+[JsonSerializable(typeof(TabletSession))]
+[JsonSerializable(typeof(CapturedCall))]
+[JsonSerializable(typeof(CallUpload))]
+[JsonSerializable(typeof(CapturedOrder))]
+[JsonSerializable(typeof(OrderUpload))]
+[JsonSerializable(typeof(CapturedLead))]
+[JsonSerializable(typeof(LeadUpload))]
+[JsonSerializable(typeof(CapturedProspect))]
+[JsonSerializable(typeof(ProspectUpload))]
+[JsonSerializable(typeof(CapturedPosition))]
+[JsonSerializable(typeof(PositionUpload))]
+[JsonSerializable(typeof(CapturedMove))]
+[JsonSerializable(typeof(MoveUpload))]
+[JsonSerializable(typeof(CapturedBranchOrder))]
+[JsonSerializable(typeof(BranchOrderUpload))]
+[JsonSerializable(typeof(CapturedInvitation))]
+[JsonSerializable(typeof(InvitationUpload))]
+[JsonSerializable(typeof(RequestList))]
+[JsonSerializable(typeof(SentWork))]
+[JsonSerializable(typeof(ReminderTimes))]
+internal sealed partial class TabletJson : JsonSerializerContext;

@@ -3,7 +3,6 @@ using Duende.IdentityServer.EntityFramework.Entities;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
 using IdentityServerProject.Services.Validation;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -31,8 +30,7 @@ public class SeededIdentityResourceProtectionTests
 
             await SeedData.SeedClientsAndResourcesAsync(
                 sp.GetRequiredService<ConfigurationDbContext>(),
-                clients,
-                TokenLifetimes.Default);
+                [.. Config.Clients(clients, TokenLifetimes.Default)]);
         });
     }
 

@@ -36,7 +36,7 @@ public sealed partial class RestrictionPermissionTests(StaffSite site) : IClassF
         string question = await ReadAsync(browser, $"{page}?removeId={group.Id}");
         Assert.Contains($"Remove permission for {group.Name}?", question);
         Assert.Contains(
-            $"Colm Walsh will lose {group.Name} immediately. Submitted Pending orders are unaffected.", Regex.Replace(question, @"\s+", " "));
+            $"Colm Walsh will lose {group.Name} immediately. Submitted Pending orders are unaffected.", Flat(question));
         Assert.Contains($"{group.Name} · Active", question);
 
         using HttpResponseMessage removed = await PostAsync(

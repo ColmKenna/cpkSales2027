@@ -187,7 +187,7 @@ public class ClientsPermissionsIntegrationTests(AdminPageFactory<IClientPermissi
             .Select(legend => legend.TextContent.Trim())
             .ToArray();
 
-        Assert.Equal(new[] { "Identity resources", "API scopes" }, legends);
+        Assert.Equal(["Identity resources", "API scopes"], legends);
         Assert.All(document.QuerySelectorAll("fieldset.fieldset-plain > legend"),
             legend => Assert.Contains("visually-hidden", legend.ClassName!));
     }
@@ -220,6 +220,6 @@ public class ClientsPermissionsIntegrationTests(AdminPageFactory<IClientPermissi
             .Select(legend => legend.TextContent.Trim())
             .ToArray();
 
-        Assert.Equal(new[] { "API scopes" }, legends);
+        Assert.Equal(["API scopes"], legends);
     }
 }

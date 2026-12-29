@@ -108,7 +108,7 @@
         </ul>
         @if (notSupplied.ToldAt is { } toldAt)
         {
-            <p>@(order.RepName ?? "You") told the customer: @{ WriteTime(toldAt); }</p>
+            <p>@(order.IsReadersToTell ? "You" : order.IsOnline ? "The location's rep" : order.RepName) told the customer: @{ WriteTime(toldAt); }</p>
         }
         else if (notSupplied.SettledAt is { } settledAt)
         {
@@ -116,7 +116,7 @@
         }
         else
         {
-            <p>@(order.RepName is { } rep ? $"{rep} has" : "You have") not told the customer yet.</p>
+            <p>@(order.IsReadersToTell ? "You have" : order.IsOnline ? "The location's rep has" : $"{order.RepName} has") not told the customer yet.</p>
         }
         @if (order.CanTell)
         {

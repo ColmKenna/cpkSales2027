@@ -23,7 +23,7 @@
     else
     {
         <div class="table-scroll" role="region" aria-labelledby="campaigns-heading" tabindex="0">
-            <table class="table">
+            <table class="table" aria-labelledby="campaigns-heading">
                 <thead>
                     <tr>
                         <th scope="col">Campaign</th>
@@ -35,7 +35,7 @@
                     @foreach (CampaignListItemDto campaign in Model.Listed.Items)
                     {
                         <tr>
-                            <td class="cell-wrap"><a asp-page="./CampaignDetails" asp-route-id="@campaign.Id">@campaign.Name</a></td>
+                            <th scope="row" class="cell-wrap"><a asp-page="./CampaignDetails" asp-route-id="@campaign.Id">@campaign.Name</a></th>
                             <td>@campaign.WindowText</td>
                             <td>@campaign.Progress.DoneText</td>
                         </tr>

@@ -1,0 +1,81 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject TabletDay Day
+
+@{
+    int unsent = Day.Unsent.Length;
+}
+
+<a class="skip-link" href="@SkipLink">Skip to main content</a>
+<header class="site-header">
+    <div class="container header-row">
+        <a class="brand" href="">Field Sales</a>
+        <nav class="nav-links" aria-label="Primary">
+            <NavLink href="" Match="NavLinkMatch.All">Home</NavLink>
+            <NavLink href="planner">Planner</NavLink>
+            <NavLink href="locations">Find a Location</NavLink>
+            <NavLink href="leads">Leads and Prospects</NavLink>
+            <NavLink href="sync">Unsent work@(unsent == 0 ? null : $" ({unsent})")</NavLink>
+        </nav>
+        <div class="auth-controls">
+            <span class="user-badge">@Day.Session?.RepName</span>
+            <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="Day.SyncAsync">Sync</button>
+            <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="SignOutAsync">Sign out</button>
+        </div>
+    </div>
+</header>
+<main id="main-content" class="container main-content" tabindex="-1">
+    <DayStatus />
+    <SyncReminder />
+    <BackgroundExchange />
+    @if (_isSigningOut)
+    {
+        <SignOutQuestion SignOut="LeaveAsync" Stay="() => _isSigningOut = false" />
+    }
+    @if (Day.WorkProblem is { } problem)
+    {
+        <div class="alert alert-error" role="alert">@problem</div>
+    }
+    @if (Day.ClosesTodayAt is { } closes && Day.Progress is null && Day.Message?.AsksToSignIn != true)
+    {
+        <div class="notice" id="closes-today">
+            <span><strong>Your day closes at @closes.ToString("HH:mm", CultureInfo.InvariantCulture),</strong> 24 hours after you signed in. Sign in again while you have a connection to go on after that.</span>
+            <button type="button" class="btn btn-secondary" @onclick="Day.SignInAsync">Sign in again</button>
+        </div>
+    }
+    @if (Day.AsOfText is { } asOf)
+    {
+        <p><strong>@asOf.</strong> Sync to see what has changed since.</p>
+    }
+    @Body
+</main>
+
+@code {
+    [Inject] private NavigationManager Navigation { get; set; } = null!;
+
+    [Inject] private ITabletDevice Device { get; set; } = null!;
+
+    private bool _isSigningOut;
+
+    private Task SignOutAsync()
+    {
+        _isSigningOut = SignOutQuestion.IsNeeded(Day, Device);
+        return _isSigningOut ? Task.CompletedTask : LeaveAsync();
+    }
+
+    private Task LeaveAsync()
+    {
+        // Whoever signs in next starts at Home.
+        Navigation.NavigateTo("", replace: true);
+        return Day.SignOutAsync();
+    }
+
+    protected override void OnInitialized() => Day.WorkChanged += Refresh;
+
+    public void Dispose() => Day.WorkChanged -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    // The page has a base address, so a link to a part of it needs the whole path.
+    private string SkipLink => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#main-content";
+}

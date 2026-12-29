@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.Models;
@@ -99,7 +98,7 @@ public sealed class RoleMembersTests
     {
         await using (AsyncServiceScope scope = site.Services.CreateAsyncScope())
             await SeedData.SeedClientsAndResourcesAsync(
-                scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(), [], TokenLifetimes.Default);
+                scope.ServiceProvider.GetRequiredService<ConfigurationDbContext>(), []);
         await site.AddClientAsync(new Client
         {
             ClientId = "staff",

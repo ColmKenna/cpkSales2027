@@ -1,17 +1,12 @@
 using System.Security.Claims;
-using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.Services;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
 using IdentityServerProject.Services.Diagnostics;
-using IdentityServerProject.Services.Users;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Moq;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Diagnostics;
 
@@ -150,7 +145,7 @@ public class DiagnosticsServiceTests : IClassFixture<AdminWebFactory>
 
             IIndex? compositeIndex = entityType.GetIndexes().SingleOrDefault(i =>
                 i.Properties.Select(p => p.Name).SequenceEqual(
-                    new[] { nameof(IdentityUserClaim<string>.ClaimType), nameof(IdentityUserClaim<string>.UserId) }));
+                    [nameof(IdentityUserClaim<string>.ClaimType), nameof(IdentityUserClaim<string>.UserId)]));
             Assert.NotNull(compositeIndex);
             Assert.Equal("IX_AspNetUserClaims_ClaimType_UserId", compositeIndex!.GetDatabaseName());
 

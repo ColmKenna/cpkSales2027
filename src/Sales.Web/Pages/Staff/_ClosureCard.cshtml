@@ -35,12 +35,12 @@
             <div class="field">
                 <label for="closure-start">First day closed</label>
                 <input id="closure-start" name="@nameof(ClosureForm.StartsOn)" type="date" required value="@Iso(Model.StartsOn)"
-                       aria-describedby="@(Model.Problem is null ? null : "closure-problem")" />
+                       aria-invalid="@(Model.Entered is null ? null : "true")" aria-describedby="@(Model.Problem is null ? null : "closure-problem")" />
             </div>
             <div class="field">
                 <label for="closure-end">Last day closed</label>
                 <input id="closure-end" name="@nameof(ClosureForm.EndsOn)" type="date" required value="@Iso(Model.EndsOn)"
-                       min="@Iso(Model.State.Today)" aria-describedby="@(Model.Problem is null ? null : "closure-problem")" />
+                       min="@Iso(Model.State.Today)" aria-invalid="@(Model.Entered is null ? null : "true")" aria-describedby="@(Model.Problem is null ? null : "closure-problem")" />
             </div>
             <button class="btn btn-primary" type="submit">Save closure</button>
         </form>

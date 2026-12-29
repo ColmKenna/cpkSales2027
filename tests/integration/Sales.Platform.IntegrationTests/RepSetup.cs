@@ -37,12 +37,7 @@ internal static class RepSetup
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         CoverageStore coverage = scope.ServiceProvider.GetRequiredService<CoverageStore>();
         var place = new PlaceKey(CoverageLevel.Location, location);
-        AssignmentImpact impact = (await coverage.PreviewAsync(place, repId))!;
-        Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
-            place,
-            new StaffMember(repId, "Rep", null),
-            "manager",
-            [.. impact.Moving.Select(move => new ExpectedMove(move.RepId, move.Count))]));
+        await coverage.AssignFromPreviewAsync(place, new StaffMember(repId, "Rep", null));
     }
 
     public static async Task<Guid[]> AddProductsAsync(this StaffSite site, params string[] names)

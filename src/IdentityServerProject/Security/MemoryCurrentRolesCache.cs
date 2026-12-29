@@ -17,7 +17,9 @@ public sealed class MemoryCurrentRolesCache : ICurrentRolesCache, ICurrentRolesC
     private readonly IMemoryCache _memoryCache;
     private readonly IdentityServerCachingOptions _cachingOptions;
     private readonly TimeProvider _timeProvider;
+    private readonly Lock _publicationLock = new();
     private long _epoch;
+    private long _revision;
 
     public MemoryCurrentRolesCache(
         IMemoryCache memoryCache,
@@ -42,6 +44,7 @@ public sealed class MemoryCurrentRolesCache : ICurrentRolesCache, ICurrentRolesC
         if (string.IsNullOrEmpty(userId))
             return null;
 
+        long revision = Volatile.Read(ref _revision);
         long epoch = Volatile.Read(ref _epoch);
         string key = CacheKey(epoch, userId);
         DateTimeOffset now = _timeProvider.GetUtcNow();
@@ -55,21 +58,23 @@ public sealed class MemoryCurrentRolesCache : ICurrentRolesCache, ICurrentRolesC
 
         CurrentRolesSnapshot? snapshot = await fetchAsync(cancellationToken);
 
-        if (snapshot is null)
+        // Serialize publication with eviction, never the fetch. An invalidation can cost an unrelated
+        // in-flight miss one extra fetch, but leaves cached users alone and needs no per-user counters.
+        lock (_publicationLock)
         {
-            // Never cache missing/deleted users so newly created accounts do not receive stale 403s.
-            _memoryCache.Remove(key);
-            return null;
-        }
+            if (_revision != revision || _epoch != epoch)
+                return snapshot;
 
-        TimeSpan ttl = TimeSpan.FromSeconds(_cachingOptions.CurrentRolesExpirationSeconds);
-        if (ttl > TimeSpan.Zero && Volatile.Read(ref _epoch) == epoch)
-        {
-            DateTimeOffset expiresAtUtc = _timeProvider.GetUtcNow().Add(ttl);
-            _memoryCache.Set(
-                key,
-                new CachedCurrentRoles(snapshot, expiresAtUtc),
-                new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl });
+            if (snapshot is null)
+                _memoryCache.Remove(key);
+            else if (_cachingOptions.CurrentRolesExpirationSeconds > 0)
+            {
+                TimeSpan ttl = TimeSpan.FromSeconds(_cachingOptions.CurrentRolesExpirationSeconds);
+                _memoryCache.Set(
+                    key,
+                    new CachedCurrentRoles(snapshot, _timeProvider.GetUtcNow().Add(ttl)),
+                    new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl });
+            }
         }
 
         return snapshot;
@@ -80,8 +85,11 @@ public sealed class MemoryCurrentRolesCache : ICurrentRolesCache, ICurrentRolesC
         if (string.IsNullOrEmpty(userId))
             return;
 
-        long epoch = Volatile.Read(ref _epoch);
-        _memoryCache.Remove(CacheKey(epoch, userId));
+        lock (_publicationLock)
+        {
+            _revision++;
+            _memoryCache.Remove(CacheKey(Volatile.Read(ref _epoch), userId));
+        }
     }
 
     public void InvalidateAll()

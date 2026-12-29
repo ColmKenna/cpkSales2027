@@ -82,7 +82,7 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     margin-top: 1.25rem;
 }
 
-.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a, .impact a, .table a, .places div a:not(.btn), .notice a:not(.btn), #outcome a {
+.path, .path a, .pagination a, .alert a:not(.btn), main > p a, .card p a:not(.btn), .impact a, .table a, .places div a:not(.btn), .products div a:not(.btn), .notice a:not(.btn), #outcome a {
     color: var(--accent);
     overflow-wrap: anywhere;
 }
@@ -261,6 +261,24 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     display: block;
     color: var(--accent);
     font-size: 1.1rem;
+}
+
+/* What the server did not accept, with buttons for each. */
+.attention {
+    padding: 0;
+    list-style: none;
+    margin-bottom: 0;
+}
+
+.attention li {
+    display: grid;
+    gap: .5rem;
+    border-top: 1px solid var(--border);
+    padding: .75rem .25rem;
+}
+
+.attention .actions {
+    margin-top: .25rem;
 }
 
 .day p {
@@ -515,6 +533,7 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
 
 /* The script opens it as a modal. Without the script it still floats above the page. */
 .popover {
+    overflow-wrap: anywhere;
     overflow-y: auto;
     max-height: calc(100% - 2rem);
     position: fixed;
@@ -528,6 +547,16 @@ form:has(#MarkedAs):not(:has(#MarkedAs option[value="TemporarilyUnavailable"]:ch
     border-radius: 8px;
     color: var(--text);
     box-shadow: 0 1rem 3rem rgb(19 47 52 / 35%);
+}
+
+.popover .products li > * {
+    min-width: 0;
+    max-width: 100%;
+}
+
+button[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: .7;
 }
 
 .popover::backdrop {
@@ -705,8 +734,21 @@ main > .notice {
     gap: .5rem 1rem;
 }
 
+/* A product to tick, with its details beneath its name. */
+.products li.choices {
+    margin: 0;
+}
+
+.products li.choices .source {
+    display: block;
+}
+
 .products li > .field-validation-error {
     flex-basis: 100%;
+}
+
+a[href^="tel:"] {
+    white-space: nowrap;
 }
 
 /* A price that opens the ones that it was chosen from. */
@@ -729,6 +771,33 @@ main > .notice {
 
 .offers li {
     overflow-wrap: anywhere;
+}
+
+/* A customer sets the quantity in the list itself. */
+.buy, .buy form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .75rem;
+}
+
+/* A long name wraps beside the quantity. On a phone the quantity goes below it. */
+.products li > div:has(+ .buy) {
+    flex: 1 1 18rem;
+}
+
+.buy label {
+    display: grid;
+    gap: .25rem;
+}
+
+.buy input {
+    width: 7rem;
+    min-height: 2.75rem;
+    padding: .5rem .65rem;
+    border: 1px solid var(--border-control);
+    border-radius: 6px;
+    font: inherit;
 }
 
 .break-prompt {
@@ -811,6 +880,22 @@ main > .notice {
 
 .agreed-products > .products {
     margin-top: 0;
+}
+
+/* Orders for several branches that were made together, in a customer's order history. */
+.together > details {
+    flex: 1 1 100%;
+    min-width: 0;
+}
+
+.together summary {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.together .products {
+    margin-top: .75rem;
+    padding-left: 1rem;
 }
 
 /* One order for several branches of a chain. */
@@ -1072,7 +1157,7 @@ main > .notice {
 }
 
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
-.not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
+.requests > summary, .not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
     min-height: 2.75rem;
     align-content: center;
     color: var(--accent);
@@ -1354,6 +1439,11 @@ main > .notice {
     font-weight: 600;
 }
 
+#contacts h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
 .visits > li {
     border-left: .25rem solid var(--border);
     margin-top: .5rem;
@@ -1466,6 +1556,13 @@ main > .notice {
     top: 0;
     z-index: 3;
     margin-top: 1rem;
+}
+
+/* Notices can wrap to several lines or contain a whole list of conflicts. Let them
+   scroll with the page during keyboard navigation, whatever their current height. */
+body:has(:focus-visible) .planner-message,
+body:has(:focus-visible) .branch-quantities > .branch-summary {
+    position: static;
 }
 
 /* The colour and the letters of a day, in the week and on the map. */
@@ -1679,7 +1776,7 @@ main > .notice {
     margin-bottom: .5rem;
 }
 
-#progress progress {
+#progress progress, #overall-progress progress, #range-targets progress {
     width: 100%;
     max-width: 30rem;
     height: 1rem;

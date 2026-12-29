@@ -160,11 +160,8 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
         for (int i = 0; i < CompetitorNotes.Count; i++)
         {
             CompetitorNote note = CompetitorNotes[i];
-            if (string.IsNullOrWhiteSpace(note.Text))
-                ModelState.AddModelError(NoteField(i, nameof(note.Text)), "Enter the note or remove it.");
-            else if (note.Text.Trim().Length > CallLimits.MaxCompetitorNoteLength)
-                ModelState.AddModelError(
-                    NoteField(i, nameof(note.Text)), $"Enter up to {CallLimits.MaxCompetitorNoteLength} characters.");
+            if (CallValidation.NoteProblem(note.Text, "Enter the note or remove it.") is { } problem)
+                ModelState.AddModelError(NoteField(i, nameof(note.Text)), problem);
             if (note is { Link: CompetitorNoteLink.Products, ProductIds.Count: 0 })
                 ModelState.AddModelError(NoteField(i, nameof(note.ProductIds)), "Add a product, or link the note to None.");
             if (note is { Link: CompetitorNoteLink.Category, CategoryId: null })

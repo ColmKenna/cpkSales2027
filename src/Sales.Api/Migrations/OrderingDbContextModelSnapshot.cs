@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226225852_AddLocationTargets";
+    public override string LastMigrationId => "20261228140826_IndexPromotionLifecycle";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -908,6 +908,80 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Customers");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Directory.CustomerAccess", b =>
+            {
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.Property<string>("DecisionReason")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(254)
+                    .HasColumnType("nvarchar(254)");
+
+                b.Property<bool>("EmailSent")
+                    .HasColumnType("bit");
+
+                b.Property<DateTime?>("ExpiresAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("Failures")
+                    .HasColumnType("int");
+
+                b.Property<string>("InvitationHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("LockedUntilUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("PasswordHash")
+                    .HasMaxLength(512)
+                    .HasColumnType("nvarchar(512)");
+
+                b.Property<bool>("RenewalRequested")
+                    .HasColumnType("bit");
+
+                b.Property<DateTime>("RequestedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("RequestedBy")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("Revision")
+                    .IsConcurrencyToken()
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("SessionEndsUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("SessionHash")
+                    .HasMaxLength(64)
+                    .HasColumnType("nvarchar(64)");
+
+                b.Property<int>("State")
+                    .HasColumnType("int");
+
+                b.HasKey("ContactId");
+
+                b.HasIndex("LocationId");
+
+                b.HasIndex("SessionHash");
+
+                b.HasIndex("State", "RequestedBy");
+
+                b.ToTable("CustomerAccesses");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1464,6 +1538,14 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasFilter("EndedAtUtc IS NULL");
 
+                b.HasIndex("EndedAtUtc", "Id");
+
+                b.HasIndex("EndsOn", "Id")
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                b.HasIndex("StartsOn", "EndsOn")
+                    .HasFilter("EndedAtUtc IS NULL");
+
                 b.ToTable("Promotions", t =>
                     {
                         t.HasCheckConstraint("CK_Promotions_BundlePrice", "Shape <> 'Bundle' OR BundlePrice IS NOT NULL");
@@ -1816,6 +1898,26 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ProspectSusceptibilityRatings");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.SelfService.BuyerStartRange", b =>
+            {
+                b.Property<int>("ContactId")
+                    .HasColumnType("int");
+
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.HasKey("ContactId", "MasterLocationId");
+
+                b.HasIndex("MasterLocationId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("BuyerStartRanges");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
             {
                 b.Property<Guid>("ProductId")
@@ -2005,6 +2107,76 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_ProductStocks_NonNegative", "OnHand >= 0");
                     });
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.BranchOrderHandover", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CapturedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.PrimitiveCollection<string>("Changes")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("MasterLocationId")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("MasterLocationId");
+
+                b.HasIndex("SnapshotId");
+
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("BranchOrderHandovers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.RepSnapshot", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.PrimitiveCollection<string>("LocationIds")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<byte[]>("Prices")
+                    .HasColumnType("varbinary(max)");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTime>("TakenAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.HasKey("Id");
+
+                b.HasIndex("RepId");
+
+                b.ToTable("RepSnapshots");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>
@@ -2260,6 +2432,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsConcurrencyToken()
                     .HasColumnType("int");
 
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<Guid>("SubmissionId")
                     .HasColumnType("uniqueidentifier");
 
@@ -2270,6 +2445,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("LocationId");
 
                 b.HasIndex("OneOffVisitId");
+
+                b.HasIndex("SnapshotId");
 
                 b.HasIndex("RepId", "CapturedAtUtc");
 
@@ -2536,11 +2713,19 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("AcceptedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<string>("AttributedRepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<int?>("CallId")
                     .HasColumnType("int");
 
                 b.Property<DateTime>("CapturedAtUtc")
                     .HasColumnType("datetime2");
+
+                b.Property<int?>("CustomerContactId")
+                    .HasColumnType("int");
 
                 b.Property<int>("Despatched")
                     .HasColumnType("int");
@@ -2583,7 +2768,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(200)");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -2591,6 +2775,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Revision")
                     .IsConcurrencyToken()
                     .HasColumnType("int");
+
+                b.Property<Guid?>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
 
                 b.Property<int?>("SplitFromId")
                     .HasColumnType("int");
@@ -2606,12 +2793,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("AttributedRepId");
+
                 b.HasIndex("CallId");
 
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
                 b.HasIndex("LocationId");
+
+                b.HasIndex("SnapshotId");
+
+                b.HasIndex("CustomerContactId", "CapturedAtUtc")
+                    .HasFilter("CustomerContactId IS NOT NULL");
+
+                b.HasIndex("CustomerContactId", "LocationId")
+                    .IsUnique()
+                    .HasFilter("CustomerContactId IS NOT NULL AND State = 1");
 
                 b.HasIndex("OrderedById", "RepId")
                     .HasFilter("OrderedById IS NOT NULL");
@@ -2624,7 +2822,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("State", "SubmittedAtUtc");
 
-                b.ToTable("LocationOrders");
+                b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
+
+                b.ToTable("LocationOrders", t =>
+                    {
+                        t.HasCheckConstraint("CK_LocationOrders_Taker", "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrderLine", b =>
@@ -2742,11 +2945,16 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("RevertedAtUtc")
                     .HasColumnType("datetime2");
 
+                b.Property<Guid?>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.HasKey("Id");
 
                 b.HasIndex("LocationId");
 
-                b.HasIndex("RepId");
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique()
+                    .HasFilter("SubmissionId IS NOT NULL");
 
                 b.ToTable("LocationPositions");
             });
@@ -2759,11 +2967,13 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
 
+                b.Property<int?>("CustomerContactId")
+                    .HasColumnType("int");
+
                 b.Property<int>("MasterLocationId")
                     .HasColumnType("int");
 
                 b.Property<string>("RepId")
-                    .IsRequired()
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -2777,12 +2987,22 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("CustomerContactId");
+
                 b.HasIndex("RepId");
 
-                b.HasIndex("MasterLocationId", "RepId")
-                    .IsUnique();
+                b.HasIndex("MasterLocationId", "CustomerContactId")
+                    .IsUnique()
+                    .HasFilter("CustomerContactId IS NOT NULL");
 
-                b.ToTable("MultiBranchOrders");
+                b.HasIndex("MasterLocationId", "RepId")
+                    .IsUnique()
+                    .HasFilter("RepId IS NOT NULL");
+
+                b.ToTable("MultiBranchOrders", t =>
+                    {
+                        t.HasCheckConstraint("CK_MultiBranchOrders_Taker", "(RepId IS NULL AND CustomerContactId IS NOT NULL) OR (RepId IS NOT NULL AND CustomerContactId IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrderAdjustment", b =>
@@ -3033,6 +3253,72 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("RemovedOrderLines");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.ScheduleConflict", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int?>("End")
+                    .HasColumnType("int");
+
+                b.Property<DateTime?>("EndedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateOnly?>("EndedDay")
+                    .HasColumnType("date");
+
+                b.Property<string>("EndedMakerId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateOnly?>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<string>("MakerId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("MoveId")
+                    .HasColumnType("int");
+
+                b.Property<DateTime>("RaisedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.Property<int>("Reason")
+                    .HasColumnType("int");
+
+                b.Property<DateOnly?>("ScheduledOn")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly?>("StartsOn")
+                    .HasColumnType("date");
+
+                b.Property<int?>("State")
+                    .HasColumnType("int");
+
+                b.Property<int?>("VisitDueId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("EndedAtUtc");
+
+                b.HasIndex("EndedMakerId");
+
+                b.HasIndex("MakerId");
+
+                b.HasIndex("MoveId");
+
+                b.HasIndex("VisitDueId");
+
+                b.ToTable("ScheduleConflicts");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.TemporaryClosure", b =>
             {
                 var id = b.Property<int>("Id")
@@ -3221,7 +3507,62 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasFilter("IsOneOff = 0");
 
+                b.HasIndex("State", "EndsOn", "LocationId");
+
+                b.HasIndex("State", "ScheduledOn", "LocationId");
+
                 b.ToTable("VisitDues");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitMove", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("int");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTime>("CapturedAtUtc")
+                    .HasColumnType("datetime2");
+
+                b.PrimitiveCollection<string>("Changes")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateOnly?>("Day")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly?>("From")
+                    .HasColumnType("date");
+
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<int?>("OneOffId")
+                    .HasColumnType("int");
+
+                b.Property<string>("RepId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<Guid>("SnapshotId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("SubmissionId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("LocationId");
+
+                b.HasIndex("SnapshotId");
+
+                b.HasIndex("RepId", "SubmissionId")
+                    .IsUnique();
+
+                b.ToTable("VisitMoves");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.VisitRequest", b =>
@@ -3741,6 +4082,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Region");
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Directory.CustomerAccess", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "Contact")
+                    .WithOne()
+                    .HasForeignKey("Sales.Api.Features.Directory.CustomerAccess", "ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Contact");
+
+                b.Navigation("Location");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Directory.Location", b =>
             {
                 b.HasOne("Sales.Api.Features.Directory.Customer", "Customer")
@@ -4126,6 +4486,27 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.SelfService.BuyerStartRange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Contact", null)
+                    .WithMany()
+                    .HasForeignKey("ContactId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", null)
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("Sales.Api.Features.StockAllocation.AllocationDraft", b =>
             {
                 b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
@@ -4219,6 +4600,42 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Product");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.BranchOrderHandover", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
+                    .WithMany()
+                    .HasForeignKey("MasterLocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("MasterLocation");
+
+                b.Navigation("Rep");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Tablet.RepSnapshot", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Targets.LocationTarget", b =>
@@ -4328,6 +4745,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("RepId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("FollowUpOf");
 
@@ -4446,9 +4868,19 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Sales.Api.Features.Visits.LocationOrder", b =>
             {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "AttributedRep")
+                    .WithMany()
+                    .HasForeignKey("AttributedRepId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Visits.Call", "Call")
                     .WithMany("Orders")
                     .HasForeignKey("CallId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Directory.Contact", "CustomerContact")
+                    .WithMany()
+                    .HasForeignKey("CustomerContactId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Sales.Api.Features.Directory.Location", "Location")
@@ -4465,10 +4897,18 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("AttributedRep");
 
                 b.Navigation("Call");
+
+                b.Navigation("CustomerContact");
 
                 b.Navigation("Location");
 
@@ -4531,6 +4971,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Sales.Api.Features.Visits.MultiBranchOrder", b =>
             {
+                b.HasOne("Sales.Api.Features.Directory.Contact", "CustomerContact")
+                    .WithMany()
+                    .HasForeignKey("CustomerContactId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Sales.Api.Features.Directory.Location", "MasterLocation")
                     .WithMany()
                     .HasForeignKey("MasterLocationId")
@@ -4540,8 +4985,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
                     .WithMany()
                     .HasForeignKey("RepId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.Navigation("CustomerContact");
 
                 b.Navigation("MasterLocation");
 
@@ -4706,6 +5152,38 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
             });
 
+        modelBuilder.Entity("Sales.Api.Features.Visits.ScheduleConflict", b =>
+            {
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "EndedMaker")
+                    .WithMany()
+                    .HasForeignKey("EndedMakerId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Maker")
+                    .WithMany()
+                    .HasForeignKey("MakerId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Visits.VisitMove", "Move")
+                    .WithMany("Conflicts")
+                    .HasForeignKey("MoveId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Visits.VisitDue", "Visit")
+                    .WithMany()
+                    .HasForeignKey("VisitDueId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                b.Navigation("EndedMaker");
+
+                b.Navigation("Maker");
+
+                b.Navigation("Move");
+
+                b.Navigation("Visit");
+            });
+
         modelBuilder.Entity("Sales.Api.Features.Visits.TemporaryClosure", b =>
             {
                 b.HasOne("Sales.Api.Features.Directory.Location", "Location")
@@ -4772,6 +5250,31 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("LeftWith");
 
                 b.Navigation("RoutedTo");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitMove", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", "Location")
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Tablet.RepSnapshot", null)
+                    .WithMany()
+                    .HasForeignKey("SnapshotId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Location");
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Visits.VisitRequest", b =>
@@ -4967,6 +5470,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Outcomes");
 
                 b.Navigation("Visits");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Visits.VisitMove", b =>
+            {
+                b.Navigation("Conflicts");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Pricing.BundlePromotion", b =>

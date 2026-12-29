@@ -31,7 +31,7 @@
     </div>
     <p>Open a Location to see who owns it now.</p>
     <div class="table-scroll" role="region" aria-labelledby="locations-heading" tabindex="0">
-        <table class="table">
+        <table class="table" aria-labelledby="locations-heading">
             <thead>
                 <tr>
                     <th scope="col">Location</th>
@@ -42,7 +42,7 @@
                 @foreach (BatchLocationDto item in Model.Details.Locations)
                 {
                     <tr>
-                        <td class="cell-wrap"><a asp-page="./LocationCoverage" asp-route-id="@item.Location.Id">@item.Location.FullName</a></td>
+                        <th scope="row" class="cell-wrap"><a asp-page="./LocationCoverage" asp-route-id="@item.Location.Id">@item.Location.FullName</a></th>
                         <td class="cell-wrap">@item.Customer.Name</td>
                     </tr>
                 }

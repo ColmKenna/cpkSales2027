@@ -253,6 +253,12 @@ internal sealed record SavedOrderRecord(
     /// <summary>Whether the location is a prospect's, which accepting an order makes a customer's.</summary>
     public bool IsProspect { get; init; }
 
+    /// <summary>Whether the customer placed it online, so that no rep took it. RepName is then the buyer.</summary>
+    public bool IsOnline { get; init; }
+
+    /// <summary>Whether it is for the reader to tell the customer what was not supplied.</summary>
+    public bool IsReadersToTell { get; init; }
+
     /// <summary>Whether the rep flagged this order for Head Office attention.</summary>
     public bool IsFlagged { get; init; }
 
@@ -310,32 +316,8 @@ internal sealed class SavedRecordStore(
             .OrderBy(order => order.Id)
             .Select(order => new RecordedOrder(order.Id, order.State, order.Despatched))
             .ToListAsync(cancellationToken);
-        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
-        List<SavedOutcome> outcomes = await (
-                from outcome in db.CallOutcomes.AsNoTracking()
-                where outcome.CallId == callId
-                join due in db.VisitDues on outcome.VisitDueId equals due.Id
-                orderby due.EndsOn, due.Id
-                select new SavedOutcome(
-                    campaigns.First(campaign => campaign.Id == due.CampaignId),
-                    outcome.OutcomeId,
-                    due.CallId == callId,
-                    db.CampaignOutcomes.Where(choice => choice.CampaignId == due.CampaignId)
-                        .OrderBy(choice => choice.Position)
-                        .Select(choice => new CampaignOutcomeSummary(choice.Id, choice.Name, choice.CompletesVisit))
-                        .ToList()))
-            .ToListAsync(cancellationToken);
-        var linked = await db.Calls.AsNoTracking()
-            .Where(c => (c.Id == call.FollowUpOfId || c.FollowUpOfId == callId) && (isAssigned || c.RepId == repId))
-            .OrderBy(c => c.CapturedAtUtc)
-            .ThenBy(c => c.Id)
-            .Select(c => new { c.Id, c.Channel, c.CapturedAtUtc, c.RepId, RepName = c.Rep.Name })
-            .ToListAsync(cancellationToken);
-        LinkedCall[] links =
-        [
-            .. linked.Select(c => new LinkedCall(
-                c.Id, c.Channel, BusinessCalendar.ToLocal(c.CapturedAtUtc), c.RepId == repId ? null : c.RepName))
-        ];
+        List<SavedOutcome> outcomes = await ReadOutcomesAsync(callId, cancellationToken);
+        LinkedCall[] links = await ReadLinksAsync(callId, call.FollowUpOfId, isAssigned, repId, cancellationToken);
         Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
             repId, [.. call.Stock.Select(line => line.ProductId)], cancellationToken);
 
@@ -366,6 +348,41 @@ internal sealed class SavedRecordStore(
             call.FollowUpOfId is not null,
             Array.Find(links, link => link.Id == call.FollowUpOfId),
             [.. links.Where(link => link.Id != call.FollowUpOfId)]);
+    }
+
+    private async Task<List<SavedOutcome>> ReadOutcomesAsync(int callId, CancellationToken cancellationToken)
+    {
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        return await (
+                from outcome in db.CallOutcomes.AsNoTracking()
+                where outcome.CallId == callId
+                join due in db.VisitDues on outcome.VisitDueId equals due.Id
+                orderby due.EndsOn, due.Id
+                select new SavedOutcome(
+                    campaigns.First(campaign => campaign.Id == due.CampaignId),
+                    outcome.OutcomeId,
+                    due.CallId == callId,
+                    db.CampaignOutcomes.Where(choice => choice.CampaignId == due.CampaignId)
+                        .OrderBy(choice => choice.Position)
+                        .Select(choice => new CampaignOutcomeSummary(choice.Id, choice.Name, choice.CompletesVisit))
+                        .ToList()))
+            .ToListAsync(cancellationToken);
+    }
+
+    private async Task<LinkedCall[]> ReadLinksAsync(
+        int callId, int? originalId, bool isAssigned, string repId, CancellationToken cancellationToken)
+    {
+        var linked = await db.Calls.AsNoTracking()
+            .Where(c => (c.Id == originalId || c.FollowUpOfId == callId) && (isAssigned || c.RepId == repId))
+            .OrderBy(c => c.CapturedAtUtc)
+            .ThenBy(c => c.Id)
+            .Select(c => new { c.Id, c.Channel, c.CapturedAtUtc, c.RepId, RepName = c.Rep.Name })
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. linked.Select(c => new LinkedCall(
+                c.Id, c.Channel, BusinessCalendar.ToLocal(c.CapturedAtUtc), c.RepId == repId ? null : c.RepName))
+        ];
     }
 
     private async Task<SavedRangeReview?> ReadRangeReviewAsync(
@@ -421,7 +438,7 @@ internal sealed class SavedRecordStore(
                 o.SubmittedAtUtc,
                 o.AcceptedAtUtc,
                 o.RepId,
-                RepName = o.Rep.Name,
+                RepName = o.Rep != null ? o.Rep.Name : o.CustomerContact!.Name + " (online)",
                 o.Location.Customer.IsProspect,
                 o.IsFlagged,
                 o.FlagNote,
@@ -429,17 +446,9 @@ internal sealed class SavedRecordStore(
                 o.RejectionReason,
                 OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name + ", " + o.OrderedBy.Town.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
-                NotSupplied = o.NotSuppliedLines.Select(line => new
-                {
-                    line.ProductId,
-                    line.IsFree,
-                    line.IsReward,
-                    line.Quantity,
-                    line.Unit,
-                    line.Reason,
-                    line.RemovedAtUtc,
-                    line.ToldAtUtc
-                }).ToList(),
+                NotSupplied = o.NotSuppliedLines.Select(line => new RemovedLine(
+                    line.ProductId, line.IsFree, line.IsReward, line.Quantity, line.Unit, line.Reason,
+                    line.RemovedAtUtc, line.ToldAtUtc)).ToList(),
                 Lines = o.Lines
                     .Select(line => new OrderedLine(
                         line.ProductId,
@@ -465,29 +474,7 @@ internal sealed class SavedRecordStore(
                     .Union(SavedOffer.ProductsOf(offers))
             ],
             cancellationToken);
-        SavedNotSupplied? notSupplied = null;
-        if (order.NotSupplied.Count > 0)
-        {
-            // An order loses all its lines at once, so each of them says the same about the whole order.
-            DateTimeOffset removedAt = order.NotSupplied[0].RemovedAtUtc;
-            DateTimeOffset? settledAt = await db.Calls
-                .Where(call => call.LocationId == locationId && call.CapturedAtUtc > removedAt)
-                .MinAsync(call => (DateTimeOffset?)call.CapturedAtUtc, cancellationToken);
-            notSupplied = new SavedNotSupplied(
-                order.NotSupplied[0].ToldAtUtc is { } told ? BusinessCalendar.ToLocal(told) : null,
-                settledAt is { } settled ? BusinessCalendar.ToLocal(settled) : null,
-                [
-                    .. SavedProduct.InNameOrder(
-                        order.NotSupplied.OrderBy(line => line.IsFree).ThenBy(line => line.IsReward).Select(line => new RepNotSuppliedLine(
-                            line.ProductId,
-                            visible.GetValueOrDefault(line.ProductId),
-                            line.Quantity,
-                            line.Unit,
-                            line.Reason) { IsFree = line.IsFree, IsReward = line.IsReward }),
-                        line => line.Product)
-                ]);
-        }
-
+        var notSupplied = await DescribeRemovedAsync(locationId, order.NotSupplied, visible, cancellationToken);
         ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
         return new SavedOrderRecord(
             orderId,
@@ -513,11 +500,46 @@ internal sealed class SavedRecordStore(
             SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines))
         {
             IsProspect = order.IsProspect,
+            IsOnline = order.RepId is null,
+            IsReadersToTell = order.RepId is { } takenBy
+                ? takenBy == repId
+                : await coverage.OwnedBy(repId).AnyAsync(l => l.Id == locationId, cancellationToken),
             IsFlagged = order.IsFlagged,
             FlagNote = order.FlagNote,
             RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,
             RejectionReason = order.RejectionReason
         };
+    }
+
+    private sealed record RemovedLine(
+        Guid ProductId, bool IsFree, bool IsReward, decimal Quantity, UnitOfMeasure Unit,
+        NotSuppliedReason Reason, DateTimeOffset RemovedAtUtc, DateTimeOffset? ToldAtUtc);
+
+    private async Task<SavedNotSupplied?> DescribeRemovedAsync(
+        int locationId, List<RemovedLine> lines, IReadOnlyDictionary<Guid, SavedProduct> visible,
+        CancellationToken cancellationToken)
+    {
+        if (lines.Count == 0)
+            return null;
+
+        // An order loses all its lines at once, so each of them says the same about the whole order.
+        DateTimeOffset removedAt = lines[0].RemovedAtUtc;
+        DateTimeOffset? settledAt = await db.Calls
+            .Where(call => call.LocationId == locationId && call.CapturedAtUtc > removedAt)
+            .MinAsync(call => (DateTimeOffset?)call.CapturedAtUtc, cancellationToken);
+        return new SavedNotSupplied(
+            lines[0].ToldAtUtc is { } told ? BusinessCalendar.ToLocal(told) : null,
+            settledAt is { } settled ? BusinessCalendar.ToLocal(settled) : null,
+            [
+                .. SavedProduct.InNameOrder(
+                    lines.OrderBy(line => line.IsFree).ThenBy(line => line.IsReward).Select(line => new RepNotSuppliedLine(
+                        line.ProductId,
+                        visible.GetValueOrDefault(line.ProductId),
+                        line.Quantity,
+                        line.Unit,
+                        line.Reason) { IsFree = line.IsFree, IsReward = line.IsReward }),
+                    line => line.Product)
+            ]);
     }
 
     private Task<LocationSummary> ReadLocationAsync(int locationId, CancellationToken cancellationToken) =>
