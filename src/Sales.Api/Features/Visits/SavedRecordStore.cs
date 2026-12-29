@@ -279,6 +279,28 @@ internal sealed record SavedOrderRecord(
 internal sealed class SavedRecordStore(
     OrderingDbContext db, CoverageStore coverage, RepProductStore products, OrderCutOff cutOff)
 {
+    private sealed record CallStockRow(Guid ProductId, decimal? Count, UnitOfMeasure Unit, bool IsLow);
+
+    private sealed class OrderSnapshot
+    {
+        public required LocationOrderState State { get; init; }
+        public required DespatchProgress Despatched { get; init; }
+        public required DateTimeOffset CapturedAtUtc { get; init; }
+        public required DateTimeOffset? SubmittedAtUtc { get; init; }
+        public required DateTimeOffset? AcceptedAtUtc { get; init; }
+        public required string? RepId { get; init; }
+        public required string RepName { get; init; }
+        public required bool IsProspect { get; init; }
+        public required bool IsFlagged { get; init; }
+        public required string? FlagNote { get; init; }
+        public required DateTimeOffset? RejectedAtUtc { get; init; }
+        public required string? RejectionReason { get; init; }
+        public required string? OrderedBy { get; init; }
+        public required OrderCall? Call { get; init; }
+        public required List<RemovedLine> NotSupplied { get; init; }
+        public required List<OrderedLine> Lines { get; init; }
+    }
+
     /// <summary>Reads a call, or returns null when the rep may not see it.</summary>
     public async Task<SavedCallRecord?> ReadCallAsync(
         int locationId, string repId, int callId, CancellationToken cancellationToken = default)
@@ -296,7 +318,9 @@ internal sealed class SavedRecordStore(
                 c.PitchNotes,
                 c.FollowUpOfId,
                 c.OneOffVisitId,
-                Stock = c.StockLines.Select(line => new { line.ProductId, line.Count, line.Unit, line.IsLow }).ToList(),
+                Stock = c.StockLines
+                    .Select(line => new CallStockRow(line.ProductId, line.Count, line.Unit, line.IsLow))
+                    .ToList(),
                 Notes = c.CompetitorNotes.OrderBy(note => note.Number).Select(note => new LinkedNote(
                     note.Number,
                     note.Text,
@@ -309,19 +333,12 @@ internal sealed class SavedRecordStore(
         if (call is null)
             return null;
 
-        // A draft is still being written, so only the rep who is writing it sees it.
-        List<RecordedOrder> orders = await db.LocationOrders.AsNoTracking()
-            .Where(order => order.CallId == callId &&
-                (order.RepId == repId || order.State != LocationOrderState.Draft))
-            .OrderBy(order => order.Id)
-            .Select(order => new RecordedOrder(order.Id, order.State, order.Despatched))
-            .ToListAsync(cancellationToken);
+        List<RecordedOrder> orders = await ReadCallOrdersAsync(callId, repId, cancellationToken);
         List<SavedOutcome> outcomes = await ReadOutcomesAsync(callId, cancellationToken);
         LinkedCall[] links = await ReadLinksAsync(callId, call.FollowUpOfId, isAssigned, repId, cancellationToken);
         Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
             repId, [.. call.Stock.Select(line => line.ProductId)], cancellationToken);
 
-        // What the rep found out comes before what nobody checked.
         return new SavedCallRecord(
             callId,
             call.Revision,
@@ -331,24 +348,42 @@ internal sealed class SavedRecordStore(
             BusinessCalendar.ToLocal(call.CapturedAtUtc),
             call.RepId == repId ? null : call.RepName,
             call.PitchNotes,
-            [
-                .. SavedProduct.InNameOrder(
-                        call.Stock.Select(line => new SavedStockLine(
-                            line.ProductId, visible.GetValueOrDefault(line.ProductId), line.Count, line.Unit, line.IsLow)),
-                        line => line.Product)
-                    .OrderBy(line => line is { Count: null, IsLow: false })
-            ],
+            OrderStockLines(call.Stock, visible),
             await products.DescribeNotesAsync(repId, call.Notes, cancellationToken),
             outcomes,
-            call.OneOffVisitId is { } oneOffId
-                ? await db.OneOffSummaries().SingleOrDefaultAsync(oneOff => oneOff.Id == oneOffId, cancellationToken)
-                : null,
+            await ReadOneOffAsync(call.OneOffVisitId, cancellationToken),
             await ReadRangeReviewAsync(callId, repId, cancellationToken),
             orders,
             call.FollowUpOfId is not null,
             Array.Find(links, link => link.Id == call.FollowUpOfId),
             [.. links.Where(link => link.Id != call.FollowUpOfId)]);
     }
+
+    // A draft is still being written, so only the rep who is writing it sees it.
+    private Task<List<RecordedOrder>> ReadCallOrdersAsync(
+        int callId, string repId, CancellationToken cancellationToken) =>
+        db.LocationOrders.AsNoTracking()
+            .Where(order => order.CallId == callId &&
+                (order.RepId == repId || order.State != LocationOrderState.Draft))
+            .OrderBy(order => order.Id)
+            .Select(order => new RecordedOrder(order.Id, order.State, order.Despatched))
+            .ToListAsync(cancellationToken);
+
+    private Task<OneOffSummary?> ReadOneOffAsync(int? oneOffVisitId, CancellationToken cancellationToken) =>
+        oneOffVisitId is { } oneOffId
+            ? db.OneOffSummaries().SingleOrDefaultAsync(oneOff => oneOff.Id == oneOffId, cancellationToken)
+            : Task.FromResult<OneOffSummary?>(null);
+
+    // What the rep found out comes before what nobody checked.
+    private static SavedStockLine[] OrderStockLines(
+        List<CallStockRow> stock, Dictionary<Guid, SavedProduct> visible) =>
+    [
+        .. SavedProduct.InNameOrder(
+                stock.Select(line => new SavedStockLine(
+                    line.ProductId, visible.GetValueOrDefault(line.ProductId), line.Count, line.Unit, line.IsLow)),
+                line => line.Product)
+            .OrderBy(line => line is { Count: null, IsLow: false })
+    ];
 
     private async Task<List<SavedOutcome>> ReadOutcomesAsync(int callId, CancellationToken cancellationToken)
     {
@@ -427,23 +462,68 @@ internal sealed class SavedRecordStore(
         int locationId, string repId, int orderId, CancellationToken cancellationToken = default)
     {
         bool isAssigned = await coverage.IsAssignedAsync(locationId, repId, cancellationToken);
-        var order = await db.LocationOrders.AsNoTracking()
+        OrderSnapshot? order = await ReadOrderSnapshotAsync(locationId, repId, orderId, isAssigned, cancellationToken);
+        if (order is null)
+            return null;
+
+        List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, orderId, cancellationToken);
+        Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
+            repId,
+            [
+                .. order.Lines.Select(line => line.ProductId)
+                    .Union(order.NotSupplied.Select(line => line.ProductId))
+                    .Union(SavedOffer.ProductsOf(offers))
+            ],
+            cancellationToken);
+        SavedNotSupplied? notSupplied = await DescribeRemovedAsync(locationId, order.NotSupplied, visible, cancellationToken);
+        ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
+        return new SavedOrderRecord(
+            orderId,
+            await ReadLocationAsync(locationId, cancellationToken),
+            order.State,
+            order.Despatched,
+            BusinessCalendar.ToLocal(order.CapturedAtUtc),
+            ToLocalOrNull(order.SubmittedAtUtc),
+            ToLocalOrNull(order.AcceptedAtUtc),
+            order is { State: LocationOrderState.Pending, SubmittedAtUtc: { } pendingSince }
+                ? BusinessCalendar.ToLocal(cutOff.NextAfter(pendingSince))
+                : null,
+            order.RepId == repId ? null : order.RepName,
+            order.OrderedBy,
+            order.Call,
+            notSupplied,
+            OrderSavedLines(order.Lines, visible, despatches),
+            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines))
+        {
+            IsProspect = order.IsProspect,
+            IsOnline = order.RepId is null,
+            IsReadersToTell = await IsReadersToTellAsync(order.RepId, repId, locationId, cancellationToken),
+            IsFlagged = order.IsFlagged,
+            FlagNote = order.FlagNote,
+            RejectedAt = ToLocalOrNull(order.RejectedAtUtc),
+            RejectionReason = order.RejectionReason
+        };
+    }
+
+    private Task<OrderSnapshot?> ReadOrderSnapshotAsync(
+        int locationId, string repId, int orderId, bool isAssigned, CancellationToken cancellationToken) =>
+        db.LocationOrders.AsNoTracking()
             .Where(o => o.Id == orderId && o.LocationId == locationId && o.State != LocationOrderState.Draft &&
                 (isAssigned || o.RepId == repId))
-            .Select(o => new
+            .Select(o => new OrderSnapshot
             {
-                o.State,
-                o.Despatched,
-                o.CapturedAtUtc,
-                o.SubmittedAtUtc,
-                o.AcceptedAtUtc,
-                o.RepId,
+                State = o.State,
+                Despatched = o.Despatched,
+                CapturedAtUtc = o.CapturedAtUtc,
+                SubmittedAtUtc = o.SubmittedAtUtc,
+                AcceptedAtUtc = o.AcceptedAtUtc,
+                RepId = o.RepId,
                 RepName = o.Rep != null ? o.Rep.Name : o.CustomerContact!.Name + " (online)",
-                o.Location.Customer.IsProspect,
-                o.IsFlagged,
-                o.FlagNote,
-                o.RejectedAtUtc,
-                o.RejectionReason,
+                IsProspect = o.Location.Customer.IsProspect,
+                IsFlagged = o.IsFlagged,
+                FlagNote = o.FlagNote,
+                RejectedAtUtc = o.RejectedAtUtc,
+                RejectionReason = o.RejectionReason,
                 OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name + ", " + o.OrderedBy.Town.Name,
                 Call = o.Call == null ? null : new OrderCall(o.Call.Id, o.Call.Channel),
                 NotSupplied = o.NotSuppliedLines.Select(line => new RemovedLine(
@@ -462,54 +542,24 @@ internal sealed class SavedRecordStore(
             })
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
-        if (order is null)
-            return null;
 
-        List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, orderId, cancellationToken);
-        Dictionary<Guid, SavedProduct> visible = await ReadProductsAsync(
-            repId,
-            [
-                .. order.Lines.Select(line => line.ProductId)
-                    .Union(order.NotSupplied.Select(line => line.ProductId))
-                    .Union(SavedOffer.ProductsOf(offers))
-            ],
-            cancellationToken);
-        var notSupplied = await DescribeRemovedAsync(locationId, order.NotSupplied, visible, cancellationToken);
-        ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
-        return new SavedOrderRecord(
-            orderId,
-            await ReadLocationAsync(locationId, cancellationToken),
-            order.State,
-            order.Despatched,
-            BusinessCalendar.ToLocal(order.CapturedAtUtc),
-            order.SubmittedAtUtc is { } submittedAt ? BusinessCalendar.ToLocal(submittedAt) : null,
-            order.AcceptedAtUtc is { } acceptedAt ? BusinessCalendar.ToLocal(acceptedAt) : null,
-            order is { State: LocationOrderState.Pending, SubmittedAtUtc: { } pendingSince }
-                ? BusinessCalendar.ToLocal(cutOff.NextAfter(pendingSince))
-                : null,
-            order.RepId == repId ? null : order.RepName,
-            order.OrderedBy,
-            order.Call,
-            notSupplied,
-            [
-                .. SavedProduct.InNameOrder(
-                    order.Lines.OrderBy(line => line.DespatchOrder).Select(line => SavedOrderLine.From(
-                        line, visible.GetValueOrDefault(line.ProductId), order.Lines, despatches)),
-                    line => line.Product)
-            ],
-            SavedOffer.FromAll(offers, visible.ContainsKey, order.Lines))
-        {
-            IsProspect = order.IsProspect,
-            IsOnline = order.RepId is null,
-            IsReadersToTell = order.RepId is { } takenBy
-                ? takenBy == repId
-                : await coverage.OwnedBy(repId).AnyAsync(l => l.Id == locationId, cancellationToken),
-            IsFlagged = order.IsFlagged,
-            FlagNote = order.FlagNote,
-            RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,
-            RejectionReason = order.RejectionReason
-        };
-    }
+    private static DateTimeOffset? ToLocalOrNull(DateTimeOffset? value) =>
+        value is { } utc ? BusinessCalendar.ToLocal(utc) : null;
+
+    private Task<bool> IsReadersToTellAsync(
+        string? takenBy, string repId, int locationId, CancellationToken cancellationToken) =>
+        takenBy is { } owner
+            ? Task.FromResult(owner == repId)
+            : coverage.OwnedBy(repId).AnyAsync(l => l.Id == locationId, cancellationToken);
+
+    private static SavedOrderLine[] OrderSavedLines(
+        List<OrderedLine> lines, Dictionary<Guid, SavedProduct> visible, ILookup<Guid, LineDespatch> despatches) =>
+    [
+        .. SavedProduct.InNameOrder(
+            lines.OrderBy(line => line.DespatchOrder).Select(line => SavedOrderLine.From(
+                line, visible.GetValueOrDefault(line.ProductId), lines, despatches)),
+            line => line.Product)
+    ];
 
     private sealed record RemovedLine(
         Guid ProductId, bool IsFree, bool IsReward, decimal Quantity, UnitOfMeasure Unit,

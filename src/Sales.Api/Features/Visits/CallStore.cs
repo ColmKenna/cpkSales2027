@@ -224,22 +224,37 @@ internal sealed class CallStore(
             : null;
         if (await FindSavedAsync(locationId, repId, submission, originalId, cancellationToken) is { } saved)
             return saved;
+
+        (SaveCallResult? failure, DateTimeOffset capturedAt) =
+            await ValidateBeforeSaveAsync(locationId, repId, submission, originalId, cancellationToken);
+        if (failure is not null)
+            return failure.Value;
+
+        List<Guid> visibleReplaced = await ReadVisibleReplacedAsync(repId, submission, cancellationToken);
+        return await PersistCallAsync(
+            locationId, repId, submission, originalId, capturedAt, visibleReplaced, cancellationToken);
+    }
+
+    private async Task<(SaveCallResult? Failure, DateTimeOffset CapturedAt)> ValidateBeforeSaveAsync(
+        int locationId, string repId, CallSubmission submission, int? originalId, CancellationToken cancellationToken)
+    {
         DateTimeOffset now = timeProvider.GetUtcNow();
         if (submission.Captured is { } captured)
         {
             if (await db.FindCapturedAtAsync(repId, captured, locationId, now, cancellationToken) is not { } capturedAt)
-                return new SaveCallResult(SaveCallStatus.NotInSnapshot);
+                return (new SaveCallResult(SaveCallStatus.NotInSnapshot), now);
             if (submission.RangeChanges.Count > 0 && !await CouldProposeAsync(
                     locationId, repId, captured.SnapshotId, submission.RangeChanges, cancellationToken))
-                return new SaveCallResult(SaveCallStatus.RangesChanged);
+                return (new SaveCallResult(SaveCallStatus.RangesChanged), now);
             now = capturedAt;
         }
         else if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
-            return new SaveCallResult(SaveCallStatus.NotAssigned);
+            return (new SaveCallResult(SaveCallStatus.NotAssigned), now);
         else if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
-            return new SaveCallResult(SaveCallStatus.LocationClosed);
+            return (new SaveCallResult(SaveCallStatus.LocationClosed), now);
+
         if (submission.FollowUpOf is not null && originalId is null)
-            return new SaveCallResult(SaveCallStatus.OriginalNotFound);
+            return (new SaveCallResult(SaveCallStatus.OriginalNotFound), now);
 
         Guid[] productIds =
         [
@@ -247,23 +262,36 @@ internal sealed class CallStore(
                 .Union(submission.Order.Select(line => line.ProductId))
                 .Union(submission.CompetitorNotes.SelectMany(note => note.ProductIds))
         ];
-        if (!await CanRecordAsync(repId, submission, productIds, cancellationToken))
-            return new SaveCallResult(SaveCallStatus.ProductUnavailable);
+        return !await CanRecordAsync(repId, submission, productIds, cancellationToken)
+            ? (new SaveCallResult(SaveCallStatus.ProductUnavailable), now)
+            : (null, now);
+    }
 
-        // One that the rep may no longer see is left out, because the order no longer shows it either.
+    // One that the rep may no longer see is left out, because the order no longer shows it either.
+    private async Task<List<Guid>> ReadVisibleReplacedAsync(
+        string repId, CallSubmission submission, CancellationToken cancellationToken)
+    {
         Guid[] replacedIds = [.. submission.Replaced.Select(replaced => replaced.ProductId).Distinct()];
-        List<Guid> visibleReplaced = replacedIds.Length == 0
+        return replacedIds.Length == 0
             ? []
             : await products.VisibleTo(repId).Where(item => replacedIds.Contains(item.Id))
                 .Select(item => item.Id)
                 .ToListAsync(cancellationToken);
+    }
 
-        // Two copies of one submission can arrive together. The index lets one in, and the other finds it.
-        return await db.InSerializableTransactionAsync(async cancellation =>
+    // Two copies of one submission can arrive together. The index lets one in, and the other finds it.
+    private Task<SaveCallResult> PersistCallAsync(
+        int locationId,
+        string repId,
+        CallSubmission submission,
+        int? originalId,
+        DateTimeOffset capturedAt,
+        List<Guid> visibleReplaced,
+        CancellationToken cancellationToken) =>
+        db.InSerializableTransactionAsync(async cancellation =>
         {
-            DateOnly today = submission.Captured is null ? _calendar.Today : BusinessCalendar.DayOf(now);
-
-            var outcomes = await ReadOutcomesAsync(locationId, today, submission, cancellation);
+            DateOnly today = submission.Captured is null ? _calendar.Today : BusinessCalendar.DayOf(capturedAt);
+            List<VisitOutcome>? outcomes = await ReadOutcomesAsync(locationId, today, submission, cancellation);
             if (outcomes is null)
                 return await FindSavedAsync(locationId, repId, submission, originalId, cancellation) ??
                     new SaveCallResult(SaveCallStatus.VisitChanged);
@@ -273,7 +301,7 @@ internal sealed class CallStore(
                 return await FindSavedAsync(locationId, repId, submission, originalId, cancellation) ??
                     new SaveCallResult(SaveCallStatus.RangesChanged);
 
-            Call call = NewCall(locationId, repId, submission, originalId, now, visibleReplaced, outcomes);
+            Call call = NewCall(locationId, repId, submission, originalId, capturedAt, visibleReplaced, outcomes);
             SaveCallResult? other = null;
             if (!await db.TryInsertAsync(
                     call,
@@ -282,19 +310,22 @@ internal sealed class CallStore(
                     cancellation))
                 return other!.Value;
 
-            // A phone call is not a visit, so the location still waits for one.
-            if (call.Channel == CallChannel.InPerson)
-            {
-                await db.VisitsMadeOn(locationId, today, call.OneOffVisitId).CompleteAsync(call.Id, cancellation);
-                int[] completed =
-                    [.. outcomes.Where(outcome => outcome.CompletesVisit).Select(outcome => outcome.VisitDueId)];
-                if (completed.Length > 0)
-                    await db.CampaignVisitsOn(locationId, today).Where(due => completed.Contains(due.Id))
-                        .CompleteAsync(call.Id, cancellation);
-            }
-
+            await CompleteInPersonVisitsAsync(call, locationId, today, outcomes, cancellation);
             return new SaveCallResult(SaveCallStatus.Saved, call.Id);
         }, cancellationToken);
+
+    // A phone call is not a visit, so the location still waits for one.
+    private async Task CompleteInPersonVisitsAsync(
+        Call call, int locationId, DateOnly today, List<VisitOutcome> outcomes, CancellationToken cancellationToken)
+    {
+        if (call.Channel != CallChannel.InPerson)
+            return;
+
+        await db.VisitsMadeOn(locationId, today, call.OneOffVisitId).CompleteAsync(call.Id, cancellationToken);
+        int[] completed = [.. outcomes.Where(outcome => outcome.CompletesVisit).Select(outcome => outcome.VisitDueId)];
+        if (completed.Length > 0)
+            await db.CampaignVisitsOn(locationId, today).Where(due => completed.Contains(due.Id))
+                .CompleteAsync(call.Id, cancellationToken);
     }
 
     private sealed record VisitOutcome(int VisitDueId, int OutcomeId, bool CompletesVisit);
@@ -332,11 +363,52 @@ internal sealed class CallStore(
     }
 
     // Every retry needs a fresh graph. An earlier insert can have left assigned ids on unsaved rows.
+    // The rep is saved already, because what gives them the location refers to them.
     private static Call NewCall(
         int locationId, string repId, CallSubmission submission, int? originalId, DateTimeOffset now,
-        List<Guid> visibleReplaced, List<VisitOutcome> outcomes)
+        List<Guid> visibleReplaced, List<VisitOutcome> outcomes) => new()
     {
-        LocationOrder[] orders = submission.Order.Count == 0
+        SubmissionId = submission.SubmissionId,
+        LocationId = locationId,
+        RepId = repId,
+        FollowUpOfId = originalId,
+        OneOffVisitId = submission.OneOffVisitId,
+        Channel = submission.Channel,
+        CapturedAtUtc = now,
+        SnapshotId = submission.Captured?.SnapshotId,
+        PitchNotes = submission.PitchNotes,
+        StockLines =
+        [
+            .. submission.Stock.Select(line => new CallStockLine
+            {
+                ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow, Unit = line.Unit
+            })
+        ],
+        CompetitorNotes =
+        [
+            .. submission.CompetitorNotes.Select((note, index) => new CompetitorNote
+            {
+                Number = index + 1,
+                Text = note.Text,
+                Link = note.Link,
+                Products = [.. note.ProductIds.Select(id => new CompetitorNoteProduct { ProductId = id })],
+                CategoryId = note.CategoryId
+            })
+        ],
+        Outcomes =
+        [
+            .. outcomes.Select(outcome => new CallOutcome
+            {
+                VisitDueId = outcome.VisitDueId, OutcomeId = outcome.OutcomeId
+            })
+        ],
+        RangeProposal = NewRangeProposal(submission),
+        Orders = NewDraftOrders(locationId, repId, submission, now, visibleReplaced)
+    };
+
+    private static LocationOrder[] NewDraftOrders(
+        int locationId, string repId, CallSubmission submission, DateTimeOffset now, List<Guid> visibleReplaced) =>
+        submission.Order.Count == 0
             ? []
             :
             [
@@ -365,59 +437,20 @@ internal sealed class CallStore(
                 }
             ];
 
-        // The rep is saved already, because what gives them the location refers to them.
-        return new Call
-        {
-            SubmissionId = submission.SubmissionId,
-            LocationId = locationId,
-            RepId = repId,
-            FollowUpOfId = originalId,
-            OneOffVisitId = submission.OneOffVisitId,
-            Channel = submission.Channel,
-            CapturedAtUtc = now,
-            SnapshotId = submission.Captured?.SnapshotId,
-            PitchNotes = submission.PitchNotes,
-            StockLines =
-            [
-                .. submission.Stock.Select(line => new CallStockLine
-                {
-                    ProductId = line.ProductId, Count = line.Count, IsLow = line.IsLow, Unit = line.Unit
-                })
-            ],
-            CompetitorNotes =
-            [
-                .. submission.CompetitorNotes.Select((note, index) => new CompetitorNote
-                {
-                    Number = index + 1,
-                    Text = note.Text,
-                    Link = note.Link,
-                    Products = [.. note.ProductIds.Select(id => new CompetitorNoteProduct { ProductId = id })],
-                    CategoryId = note.CategoryId
-                })
-            ],
-            Outcomes =
-            [
-                .. outcomes.Select(outcome => new CallOutcome
-                {
-                    VisitDueId = outcome.VisitDueId, OutcomeId = outcome.OutcomeId
-                })
-            ],
-            RangeProposal = submission.RangeChanges.Count == 0
-                ? null
-                : new RangeProposal
-                {
-                    CallId = 0,
-                    Changes =
-                    [
-                        .. submission.RangeChanges.Select(change => new ProposedRangeChange
-                        {
-                            RangeId = change.RangeId, Kind = change.Kind
-                        })
-                    ]
-                },
-            Orders = orders
-        };
-    }
+    private static RangeProposal? NewRangeProposal(CallSubmission submission) =>
+        submission.RangeChanges.Count == 0
+            ? null
+            : new RangeProposal
+            {
+                CallId = 0,
+                Changes =
+                [
+                    .. submission.RangeChanges.Select(change => new ProposedRangeChange
+                    {
+                        RangeId = change.RangeId, Kind = change.Kind
+                    })
+                ]
+            };
 
     private async Task<bool> CanRecordAsync(
         string repId, CallSubmission submission, Guid[] productIds, CancellationToken cancellationToken)
@@ -647,23 +680,26 @@ internal sealed class CallStore(
     }
 
     private static bool Matches(Call call, int locationId, CallSubmission submission, int? originalId) =>
-        call.LocationId == locationId &&
-        call.FollowUpOfId == originalId &&
-        call.Channel == submission.Channel &&
-        call.OneOffVisitId == submission.OneOffVisitId &&
-        call.PitchNotes == submission.PitchNotes &&
+        (call.LocationId, call.FollowUpOfId, call.Channel, call.OneOffVisitId, call.PitchNotes) ==
+        (locationId, originalId, submission.Channel, submission.OneOffVisitId, submission.PitchNotes) &&
         call.StockLines.Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit))
             .ToHashSet().SetEquals(submission.Stock) &&
-        call.CompetitorNotes.Count == submission.CompetitorNotes.Count &&
-        call.CompetitorNotes.OrderBy(note => note.Number).Zip(submission.CompetitorNotes)
-            .All(pair => pair.Second.IsSavedAs(pair.First)) &&
+        MatchesNotes(call, submission) &&
         call.Outcomes.Select(outcome => outcome.OutcomeId).ToHashSet().SetEquals(submission.OutcomeIds) &&
         (call.RangeProposal?.Changes ?? []).Select(change => new RangeChange(change.RangeId, change.Kind))
             .ToHashSet().SetEquals(submission.RangeChanges) &&
+        MatchesOrder(call, submission);
 
-        // What was ordered on a call from a tablet comes by itself, and may have arrived before the call does again.
-        (submission.Captured is not null || call.Orders.SelectMany(order => order.Lines)
+    private static bool MatchesNotes(Call call, CallSubmission submission) =>
+        call.CompetitorNotes.Count == submission.CompetitorNotes.Count &&
+        call.CompetitorNotes.OrderBy(note => note.Number).Zip(submission.CompetitorNotes)
+            .All(pair => pair.Second.IsSavedAs(pair.First));
+
+    // What was ordered on a call from a tablet comes by itself, and may have arrived before the call does again.
+    private static bool MatchesOrder(Call call, CallSubmission submission) =>
+        submission.Captured is not null ||
+        call.Orders.SelectMany(order => order.Lines)
             .Where(line => !line.IsReward)
             .Select(line => new OrderEntry(line.ProductId, line.Quantity, line.Unit))
-            .ToHashSet().SetEquals(submission.Order));
+            .ToHashSet().SetEquals(submission.Order);
 }
