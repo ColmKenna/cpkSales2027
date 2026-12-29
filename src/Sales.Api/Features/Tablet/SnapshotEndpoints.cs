@@ -14,6 +14,7 @@ internal static class SnapshotEndpoints
         services.AddResponseCompression(options => options.EnableForHttps = true);
         services.AddOptions<SyncReminderOptions>().BindConfiguration(SyncReminderOptions.SectionName).ValidateOnStart();
         services.AddScoped<SnapshotPricingStore>();
+        services.AddScoped<SnapshotLocationStore>();
         services.AddScoped<SnapshotStore>();
         services.AddScoped<CapturedOrderStore>();
         services.AddScoped<CapturedMoveStore>();

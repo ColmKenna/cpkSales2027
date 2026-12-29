@@ -238,10 +238,8 @@ public sealed class CapturedOrderTests : IAsyncLifetime
         var leads = new LeadStore(_db, _clock, Options.Create(new LeadOptions()));
         var planner = new PlannerStore(_db, setups, new RepWorkingDayStore(_db, _reps), _calendar);
         var conflicts = new ScheduleConflictStore(_db, new ManagedAreaStore(_db), _clock);
-        return new SnapshotStore(
+        var locationSnapshots = new SnapshotLocationStore(
             _db,
-            _reps,
-            new RepHomeStore(_db, _calendar),
             locations,
             _repProducts,
             calls,
@@ -250,11 +248,19 @@ public sealed class CapturedOrderTests : IAsyncLifetime
             pricing,
             _orders,
             positions,
+            chains,
+            _calendar);
+        return new SnapshotStore(
+            _db,
+            _reps,
+            new RepHomeStore(_db, _calendar),
+            _repProducts,
+            pricing,
+            locationSnapshots,
             leads,
             _geography,
             planner,
             conflicts,
-            chains,
             Options.Create(new SyncReminderOptions()),
             _calendar);
     }

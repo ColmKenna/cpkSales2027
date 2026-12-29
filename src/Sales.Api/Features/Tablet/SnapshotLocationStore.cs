@@ -1,0 +1,327 @@
+using Microsoft.EntityFrameworkCore;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
+
+namespace Sales.Api.Features.Tablet;
+
+internal sealed record SnapshotLocationsBatch(
+    IReadOnlyList<SnapshotLocation> Locations,
+    IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
+    ILookup<int, int> TiersOf);
+
+/// <summary>Reads location-scoped history, visits, profiles, chains, and tiers for a rep's tablet snapshot.</summary>
+internal sealed class SnapshotLocationStore(
+    OrderingDbContext db,
+    RepLocationStore locations,
+    RepProductStore products,
+    CallStore calls,
+    StockSuggestionStore suggestions,
+    LocationSetupStore setups,
+    SnapshotPricingStore pricing,
+    DraftOrderStore orders,
+    LocationPositionStore positions,
+    ChainStore chains,
+    BusinessCalendar calendar)
+{
+    public async Task<SnapshotLocationsBatch> ReadLocationsAsync(
+        string repId, IReadOnlyList<CountableProduct> countable, CancellationToken cancellationToken)
+    {
+        IQueryable<Location> assigned = locations.SearchableBy(repId);
+        List<RepLocationMatch> matches =
+            await locations.Describe(assigned.InListOrder(), repId).ToListAsync(cancellationToken);
+        Dictionary<int, LocationDetails> details = await ReadLocationDetailsAsync(assigned, cancellationToken);
+        ILookup<int, VisitDueSummary> visitsDue =
+            await ReadOpenVisitsAsync(assigned, repId, calendar.Today, cancellationToken);
+
+        // One that the rep got or lost between the two reads waits for the next snapshot.
+        matches.RemoveAll(match => !details.ContainsKey(match.Id));
+        int[] ids = [.. matches.Select(match => match.Id)];
+        HashSet<Guid> visible = [.. countable.Select(product => product.Id)];
+        Guid[] productIds = [.. visible];
+
+        ILookup<int, CallCampaign> outcomes = await calls.ReadWaitingCampaignsAsync(ids, repId, cancellationToken);
+        ILookup<int, CallOneOff> single = await calls.ReadWaitingOneOffsAsync(ids, repId, cancellationToken);
+        IReadOnlyDictionary<int, SuggestedStock> suggested =
+            await suggestions.ReadAtAsync(ids, repId, cancellationToken);
+        ILookup<int, SnapshotCall> recent = await ReadRecentCallsAsync(ids, repId, cancellationToken);
+        ILookup<int, SnapshotOrder> recentOrders = await ReadRecentOrdersAsync(ids, repId, cancellationToken);
+        ILookup<int, UsualQuantity> usual = await orders.ReadUsualQuantitiesAsync(ids, cancellationToken);
+        IReadOnlyDictionary<int, RepPosition> taken = await positions.ReadLatestAsync(ids, repId, cancellationToken);
+        (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
+            await ReadLowStockLevelsAsync(ids, productIds, cancellationToken);
+        IReadOnlyDictionary<int, SnapshotChain> chainOf =
+            await ReadChainsAsync(ids, repId, visible, cancellationToken);
+        ILookup<int, int> tiersOf = await pricing.ReadTiersOfAsync(
+            [.. details.Values.Select(location => location.CustomerId).Distinct()], cancellationToken);
+
+        var data = new LocationSnapshotData(
+            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf);
+        return new SnapshotLocationsBatch(BuildSnapshotLocations(matches, details, data), levels, tiersOf);
+    }
+
+    private Task<Dictionary<int, LocationDetails>> ReadLocationDetailsAsync(
+        IQueryable<Location> assigned, CancellationToken cancellationToken) =>
+        assigned
+            .Select(l => new LocationDetails
+            {
+                Id = l.Id,
+                CustomerId = l.CustomerId,
+                Town = new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
+                Latitude = l.Town.Latitude,
+                Longitude = l.Town.Longitude,
+                MainContact = l.MainContact == null
+                    ? null
+                    : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive)
+            })
+            .ToDictionaryAsync(l => l.Id, cancellationToken);
+
+    private async Task<ILookup<int, VisitDueSummary>> ReadOpenVisitsAsync(
+        IQueryable<Location> assigned, string repId, DateOnly today, CancellationToken cancellationToken)
+    {
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
+        var visits = await db.VisitDues
+            .Where(due => due.State == VisitDueState.Open && due.StartsOn <= today &&
+                assigned.Any(l => l.Id == due.LocationId))
+            .OrderBy(due => due.EndsOn)
+            .ThenBy(due => due.Id)
+            .Select(due => new
+            {
+                due.LocationId,
+                Summary = new VisitDueSummary(
+                    due.StartsOn,
+                    due.EndsOn,
+                    due.State,
+                    due.EndsOn < today,
+                    due.LeftWithId != repId ? due.LeftWith!.Name : null,
+                    due.InheritedFrom!.Name,
+                    due.RoutedToId != repId ? due.RoutedTo!.Name : null,
+                    campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId),
+                    oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id))
+            })
+            .ToListAsync(cancellationToken);
+        return visits.ToLookup(due => due.LocationId, due => due.Summary);
+    }
+
+    private static IReadOnlyList<SnapshotLocation> BuildSnapshotLocations(
+        List<RepLocationMatch> matches,
+        Dictionary<int, LocationDetails> details,
+        LocationSnapshotData data) =>
+    [
+        .. matches.Select(match =>
+        {
+            LocationDetails detail = details[match.Id];
+            SuggestedStock suggestion = data.Suggested[match.Id];
+            GeoPosition? townPosition = detail is { Latitude: { } latitude, Longitude: { } longitude }
+                ? new GeoPosition(latitude, longitude)
+                : null;
+            return new SnapshotLocation(
+                match,
+                detail.Town,
+                detail.MainContact,
+                [.. data.VisitsDue[match.Id]],
+                [.. data.Outcomes[match.Id]],
+                [.. data.Single[match.Id]],
+                suggestion.LastCheckedAt,
+                suggestion.Items,
+                data.LevelsOf.TryGetValue(match.Id, out int index) ? index : null,
+                [.. data.RecentCalls[match.Id]],
+                detail.CustomerId,
+                [.. data.TiersOf[detail.CustomerId]],
+                [.. data.RecentOrders[match.Id]],
+                [.. data.Usual[match.Id]],
+                data.Positions.GetValueOrDefault(match.Id),
+                townPosition,
+                data.Chains.GetValueOrDefault(match.Id));
+        })
+    ];
+
+    /// <summary>Reads the chains one by one, because a rep has only a few Master Locations.</summary>
+    /// <param name="visible">The products that the snapshot has.</param>
+    private async Task<IReadOnlyDictionary<int, SnapshotChain>> ReadChainsAsync(
+        int[] locationIds, string repId, HashSet<Guid> visible, CancellationToken cancellationToken)
+    {
+        Dictionary<int, int> branchesOf = await db.Locations.AsNoTracking()
+            .Where(l => l.MasterLocationId != null && locationIds.Contains(l.MasterLocationId.Value))
+            .GroupBy(l => l.MasterLocationId!.Value)
+            .Select(branches => new { MasterId = branches.Key, Count = branches.Count() })
+            .ToDictionaryAsync(chain => chain.MasterId, chain => chain.Count, cancellationToken);
+        if (branchesOf.Count == 0)
+            return new Dictionary<int, SnapshotChain>();
+
+        ILookup<int, ReviewedRange> reviews = await calls.ReadChainReviewsAsync(
+            [.. branchesOf.Keys], repId, cancellationToken);
+        HashSet<int> started = await db.MultiBranchOrders.Where(order => order.RepId == repId)
+            .Select(order => order.MasterLocationId)
+            .ToHashSetAsync(cancellationToken);
+        Dictionary<int, SnapshotChain> chainOf = [];
+        foreach ((int masterId, int count) in branchesOf)
+            chainOf[masterId] = await BuildChainAsync(
+                masterId, count, repId, visible, started.Contains(masterId), [.. reviews[masterId]], cancellationToken);
+
+        return chainOf;
+    }
+
+    private async Task<SnapshotChain> BuildChainAsync(
+        int masterId,
+        int branchCount,
+        string repId,
+        HashSet<Guid> visible,
+        bool isOrderStarted,
+        IReadOnlyList<ReviewedRange> reviewedRanges,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<ChainBranch> branches = await chains.ReadBranchesAsync(masterId, repId, cancellationToken);
+        IReadOnlyList<RepRange> agreed = await products.ReadAgreedRangesAsync(repId, masterId, cancellationToken);
+        int[] rangeIds = [.. agreed.Select(range => range.Id)];
+        ILookup<int, Guid> productsOf = (await db.RangeProducts.AsNoTracking()
+                .Where(link => rangeIds.Contains(link.RangeId))
+                .Select(link => new { link.RangeId, link.ProductId })
+                .ToListAsync(cancellationToken))
+            .Where(link => visible.Contains(link.ProductId))
+            .ToLookup(link => link.RangeId, link => link.ProductId);
+        return new SnapshotChain(
+            branches,
+            branchCount - branches.Count,
+            [.. agreed.Select(range => new SnapshotRange(range.Id, range.Name, [.. productsOf[range.Id]]))],
+            isOrderStarted)
+        {
+            ReviewedRanges = reviewedRanges
+        };
+    }
+
+    private async Task<ILookup<int, SnapshotCall>> ReadRecentCallsAsync(
+        int[] locationIds, string repId, CancellationToken cancellationToken)
+    {
+        List<int> recent = await db.Locations.Where(l => locationIds.Contains(l.Id))
+            .SelectMany(l => db.Calls.Where(call => call.LocationId == l.Id)
+                .OrderByDescending(call => call.CapturedAtUtc)
+                .ThenByDescending(call => call.Id)
+                .Take(SnapshotStore.RecentCalls)
+                .Select(call => call.Id))
+            .ToListAsync(cancellationToken);
+        var rows = await db.Calls.AsNoTracking()
+            .Where(call => recent.Contains(call.Id))
+            .OrderByDescending(call => call.CapturedAtUtc)
+            .ThenByDescending(call => call.Id)
+            .Select(call => new
+            {
+                call.Id,
+                call.LocationId,
+                call.Channel,
+                call.CapturedAtUtc,
+                call.RepId,
+                RepName = call.Rep.Name,
+                IsFollowUp = call.FollowUpOfId != null,
+                call.PitchNotes,
+                Stock = call.StockLines.OrderBy(line => line.Product.Name).ThenBy(line => line.Product.Sku)
+                    .Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit)).ToList(),
+                Notes = call.CompetitorNotes.OrderBy(note => note.Number).Select(note => note.Text).ToList()
+            })
+            .AsSplitQuery()
+            .ToListAsync(cancellationToken);
+        return rows.ToLookup(call => call.LocationId, call => new SnapshotCall(
+            call.Id,
+            call.Channel,
+            BusinessCalendar.ToLocal(call.CapturedAtUtc),
+            call.RepId == repId ? null : call.RepName,
+            call.IsFollowUp,
+            call.PitchNotes,
+            call.Stock,
+            call.Notes));
+    }
+
+    private async Task<ILookup<int, SnapshotOrder>> ReadRecentOrdersAsync(
+        int[] locationIds, string repId, CancellationToken cancellationToken)
+    {
+        List<int> recent = await db.Locations.Where(l => locationIds.Contains(l.Id))
+            .SelectMany(l => db.LocationOrders
+                .Where(order => order.LocationId == l.Id && order.State != LocationOrderState.Draft)
+                .OrderByDescending(order => order.CapturedAtUtc)
+                .ThenByDescending(order => order.Id)
+                .Take(SnapshotStore.RecentOrders)
+                .Select(order => order.Id))
+            .ToListAsync(cancellationToken);
+        var rows = await db.LocationOrders.AsNoTracking()
+            .Where(order => recent.Contains(order.Id))
+            .OrderByDescending(order => order.CapturedAtUtc)
+            .ThenByDescending(order => order.Id)
+            .Select(order => new
+            {
+                order.Id,
+                order.LocationId,
+                order.State,
+                order.CapturedAtUtc,
+                order.RepId,
+                TakenBy = order.Rep != null ? order.Rep.Name : order.CustomerContact!.Name + " (online)",
+                Lines = order.Lines
+                    .OrderBy(line => line.Product.Name)
+                    .ThenBy(line => line.Product.Sku)
+                    .ThenBy(line => line.IsFree || line.IsReward)
+                    .Select(line => new SnapshotOrderLine(
+                        line.ProductId, line.Quantity, line.Unit, line.UnitPrice ?? 0m, line.IsFree || line.IsReward))
+                    .ToList(),
+                Discounts = order.Offers.Select(offer => offer.Discount).ToList()
+            })
+            .AsSplitQuery()
+            .ToListAsync(cancellationToken);
+        return rows.ToLookup(order => order.LocationId, order => new SnapshotOrder(
+            order.Id,
+            order.State,
+            BusinessCalendar.ToLocal(order.CapturedAtUtc),
+            order.RepId == repId ? null : order.TakenBy,
+            order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice)) - order.Discounts.Sum(),
+            order.Lines));
+    }
+
+    /// <summary>Hundreds of locations share a few combinations of profiles, so each combination is settled once.</summary>
+    private async Task<(IReadOnlyDictionary<int, int>, IReadOnlyList<IReadOnlyList<LowStockLevel>>)> ReadLowStockLevelsAsync(
+        int[] locationIds, Guid[] productIds, CancellationToken cancellationToken)
+    {
+        var profiles = await db.LocationProfileLinks.AsNoTracking()
+            .Where(link => locationIds.Contains(link.LocationId))
+            .OrderBy(link => link.ProfileId)
+            .Select(link => new { link.LocationId, link.ProfileId })
+            .ToListAsync(cancellationToken);
+        Dictionary<int, int> levelsOf = [];
+        List<IReadOnlyList<LowStockLevel>> levels = [];
+        foreach (var alike in profiles.GroupBy(link => link.LocationId)
+                     .GroupBy(links => string.Join(',', links.Select(link => link.ProfileId)), links => links.Key))
+        {
+            foreach (int id in alike)
+                levelsOf[id] = levels.Count;
+            levels.Add(
+            [
+                .. (await setups.ReadThresholdsAsync(alike.First(), productIds, cancellationToken))
+                    .Select(applied => new LowStockLevel(applied.ProductId, applied.Threshold.Value, applied.Unit))
+            ]);
+        }
+
+        return (levelsOf, levels);
+    }
+
+    private sealed class LocationDetails
+    {
+        public required int Id { get; init; }
+        public required int CustomerId { get; init; }
+        public required TownSummary Town { get; init; }
+        public required double? Latitude { get; init; }
+        public required double? Longitude { get; init; }
+        public required RepMainContact? MainContact { get; init; }
+    }
+
+    private sealed record LocationSnapshotData(
+        ILookup<int, VisitDueSummary> VisitsDue,
+        ILookup<int, CallCampaign> Outcomes,
+        ILookup<int, CallOneOff> Single,
+        IReadOnlyDictionary<int, SuggestedStock> Suggested,
+        IReadOnlyDictionary<int, int> LevelsOf,
+        ILookup<int, SnapshotCall> RecentCalls,
+        ILookup<int, int> TiersOf,
+        ILookup<int, SnapshotOrder> RecentOrders,
+        ILookup<int, UsualQuantity> Usual,
+        IReadOnlyDictionary<int, RepPosition> Positions,
+        IReadOnlyDictionary<int, SnapshotChain> Chains);
+}
