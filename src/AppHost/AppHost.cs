@@ -2,13 +2,11 @@
 //
 //   dotnet user-secrets set "Parameters:sql-password"            "<a strong SQL Server SA password>"
 //   dotnet user-secrets set "Parameters:seed-sysadmin-password"  "<a strong password>"
-// samples:begin
 //
 // Additional parameters for Samples:Enabled=true (the default):
 //   dotnet user-secrets set "Parameters:razor-client-secret"     "<a random secret string>"
 //   dotnet user-secrets set "Parameters:spa-bff-client-secret"   "<a random secret string>"
 //   dotnet user-secrets set "Parameters:seed-test-user-password" "<a strong password>"
-// samples:end
 
 using Microsoft.Extensions.Configuration;
 
@@ -54,15 +52,11 @@ var identityServer = builder.AddDotnetProject("identityserver", "../IdentityServ
     .WithEnvironment("Email__FromAddress", "accounts@example.com")
     .WithEnvironment("Accounts__AllowRegistration", "true");
 
-// samples:begin
 if (builder.Configuration.GetValue("Samples:Enabled", true))
     AddSalesSample();
 
-// samples:end
-
 builder.Build().Run();
 
-// samples:begin
 void AddSalesSample()
 {
     var razorClientSecret = builder.AddParameter("razor-client-secret", true);
@@ -123,4 +117,3 @@ void AddSalesSample()
         .WithEnvironment("Auth__ClientId", "sales-spa-bff")
         .WithEnvironment("Auth__ClientSecret", spaBffClientSecret);
 }
-// samples:end

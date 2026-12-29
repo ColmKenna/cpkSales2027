@@ -22,14 +22,12 @@ created in Development and add data, so run them against a local copy you don't 
    $env:E2E_ADMIN_PASSWORD = "<your seed-sysadmin-password>"
    ```
 
-<!-- samples:begin -->
    The sample applications also need the test user's password:
 
    ```pwsh
    $env:E2E_USER_PASSWORD = "<your seed-test-user-password>"
    ```
 
-<!-- samples:end -->
 4. Run them.
 
    ```pwsh
@@ -45,9 +43,8 @@ The addresses must be the default ones: `https://localhost:7201` for the identit
 |---|---|---|
 | `registration.spec.js` | Registering, resetting a password and turning on two-factor sign-in | Leaves one new user behind each time |
 | `identity-only.spec.js` | A new installation has one administrator and no clients | Needs an empty database, so run it before you add anything |
-| `starter.spec.js` | Signing in and out of the sample web app, viewing a user and placing an order | Leaves one new order behind each time <!-- samples:line --> |
+| `starter.spec.js` | Signing in and out of the sample web app, viewing a user and placing an order | Leaves one new order behind each time |
 
-<!-- samples:begin -->
 `npm test` runs `registration.spec.js` and `starter.spec.js`. If you started the application without the
 samples, run `identity-only.spec.js` in place of `starter.spec.js`:
 
@@ -56,6 +53,5 @@ $env:Samples__Enabled = "false"
 npm test
 ```
 
-<!-- samples:end -->
 To start again with an empty database, stop the application, find its volume with `docker volume ls`, and
 delete it with `docker volume rm <name>`. This deletes all of your local data for the project.

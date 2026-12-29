@@ -20,7 +20,6 @@ namespace Sales.Platform.IntegrationTests;
 /// <summary>Leads, Prospects and positions that a rep records on a tablet, and that the tablet's own code sends.</summary>
 public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<StaffSite>, IDisposable
 {
-    // rename-template.ps1 can't rename the namespace that the tablet's reading is in, so this never names its type.
     private static readonly PositionResult InTheShop = new(PositionStatus.Found, new(52.9339, -6.2244, 12.5));
     private readonly string _folder = Directory.CreateTempSubdirectory("tablet").FullName;
 
