@@ -28,9 +28,7 @@ $bundles = @(
     @{ Context = "ApplicationDbContext"; Name = "identity"; Project = $identityProject }
     @{ Context = "ConfigurationDbContext"; Name = "configuration"; Project = $identityProject }
     @{ Context = "PersistedGrantDbContext"; Name = "operational"; Project = $identityProject }
-    # samples:begin
     @{ Context = "OrderingDbContext"; Name = "ordering"; Project = Join-Path $repositoryRoot "src/Sales.Api/Sales.Api.csproj" }
-    # samples:end
 )
 
 foreach ($project in $bundles.Project | Select-Object -Unique) {
