@@ -122,6 +122,18 @@ internal sealed class RepPerformanceStore(
         return new Actuals(totalValue, totalUnits, unfulfilledValue, unfulfilledCount, locationActuals, productActuals);
     }
 
+    private sealed record RangeTargetRow(
+        int RangeId, string Name, bool IsArchived, decimal? ValueTarget, decimal? UnitsTarget);
+
+    private sealed record LocationRowInfo(
+        int Id,
+        string Name,
+        string Town,
+        string County,
+        string CustomerName,
+        int? MasterLocationId,
+        string? MasterName);
+
     public async Task<RepPerformanceView> ReadAsync(
         string repId,
         TargetPeriod? requestedPeriod,
@@ -135,35 +147,10 @@ internal sealed class RepPerformanceStore(
             .ToListAsync(cancellationToken);
 
         TargetPeriod period = requestedPeriod ?? await PickDefaultPeriodAsync(repId, ownedOpenIds, today, cancellationToken);
-        DateTimeOffset startUtc = BusinessCalendar.StartOf(period.StartsOn);
-        DateTimeOffset endUtc = BusinessCalendar.StartOf(period.EndsOn.AddDays(1));
-
-        // Project accepted orders attributed to this rep and aggregate all decimals in C# (SQLite limitation).
-        List<OrderFact> orders = await db.LocationOrders.AsNoTracking()
-            .Where(o => o.State == LocationOrderState.Accepted &&
-                o.AttributedRepId == repId &&
-                o.CapturedAtUtc >= startUtc &&
-                o.CapturedAtUtc < endUtc)
-            .Select(o => new OrderFact(
-                o.Id,
-                o.LocationId,
-                o.Despatched,
-                o.Lines.Select(l => new LineFact(l.ProductId, l.IsFree, l.IsReward, l.Quantity, l.UnitPrice ?? 0m)).ToList()))
-            .ToListAsync(cancellationToken);
-
-        Actuals actuals = AddUp(orders);
-
-        var repTarget = await db.RepTargets.AsNoTracking()
-            .Where(t => t.RepId == repId &&
-                t.PeriodKind == period.Kind &&
-                t.Year == period.Year &&
-                t.PeriodNumber == period.Number)
-            .Select(t => new StoredTarget(t.ValueTarget, t.UnitsTarget))
-            .SingleOrDefaultAsync(cancellationToken);
-
+        Actuals actuals = AddUp(await ReadAcceptedOrdersAsync(repId, period, cancellationToken));
+        StoredTarget? repTarget = await ReadRepTargetAsync(repId, period, cancellationToken);
         IReadOnlyList<RepRangePerformanceRow> rangeRows =
             await ReadRangeRowsAsync(repId, period, actuals.ProductActuals, cancellationToken);
-
         IReadOnlyList<RepLocationPerformanceRow> locationRows =
             await ReadLocationRowsAsync(period, ownedOpenIds, actuals.LocationActuals, cancellationToken);
 
@@ -182,6 +169,35 @@ internal sealed class RepPerformanceStore(
             locationRows);
     }
 
+    private Task<List<OrderFact>> ReadAcceptedOrdersAsync(
+        string repId, TargetPeriod period, CancellationToken cancellationToken)
+    {
+        DateTimeOffset startUtc = BusinessCalendar.StartOf(period.StartsOn);
+        DateTimeOffset endUtc = BusinessCalendar.StartOf(period.EndsOn.AddDays(1));
+        // Project accepted orders attributed to this rep and aggregate all decimals in C# (SQLite limitation).
+        return db.LocationOrders.AsNoTracking()
+            .Where(o => o.State == LocationOrderState.Accepted &&
+                o.AttributedRepId == repId &&
+                o.CapturedAtUtc >= startUtc &&
+                o.CapturedAtUtc < endUtc)
+            .Select(o => new OrderFact(
+                o.Id,
+                o.LocationId,
+                o.Despatched,
+                o.Lines.Select(l => new LineFact(l.ProductId, l.IsFree, l.IsReward, l.Quantity, l.UnitPrice ?? 0m)).ToList()))
+            .ToListAsync(cancellationToken);
+    }
+
+    private Task<StoredTarget?> ReadRepTargetAsync(
+        string repId, TargetPeriod period, CancellationToken cancellationToken) =>
+        db.RepTargets.AsNoTracking()
+            .Where(t => t.RepId == repId &&
+                t.PeriodKind == period.Kind &&
+                t.Year == period.Year &&
+                t.PeriodNumber == period.Number)
+            .Select(t => new StoredTarget(t.ValueTarget, t.UnitsTarget))
+            .SingleOrDefaultAsync(cancellationToken);
+
     private async Task<TargetPeriod> PickDefaultPeriodAsync(
         string repId, List<int> ownedOpenIds, DateOnly today, CancellationToken cancellationToken)
     {
@@ -190,30 +206,33 @@ internal sealed class RepPerformanceStore(
             return quarter;
 
         TargetPeriod month = TargetPeriod.CurrentMonth(today);
-        if (await HasAnyTargetAsync(repId, ownedOpenIds, month, cancellationToken))
-            return month;
-
-        return quarter;
+        return await HasAnyTargetAsync(repId, ownedOpenIds, month, cancellationToken) ? month : quarter;
     }
 
     private async Task<bool> HasAnyTargetAsync(
-        string repId, List<int> ownedOpenIds, TargetPeriod period, CancellationToken cancellationToken)
-    {
-        if (await db.RepTargets.AsNoTracking().AnyAsync(t =>
-                t.RepId == repId && t.PeriodKind == period.Kind && t.Year == period.Year && t.PeriodNumber == period.Number,
-                cancellationToken))
-            return true;
+        string repId, List<int> ownedOpenIds, TargetPeriod period, CancellationToken cancellationToken) =>
+        await HasRepTargetAsync(repId, period, cancellationToken) ||
+        await HasRepRangeTargetAsync(repId, period, cancellationToken) ||
+        await HasLocationTargetAsync(ownedOpenIds, period, cancellationToken);
 
-        if (await db.RepRangeTargets.AsNoTracking().AnyAsync(t =>
-                t.RepId == repId && t.PeriodKind == period.Kind && t.Year == period.Year && t.PeriodNumber == period.Number,
-                cancellationToken))
-            return true;
+    private Task<bool> HasRepTargetAsync(string repId, TargetPeriod period, CancellationToken cancellationToken) =>
+        db.RepTargets.AsNoTracking().AnyAsync(
+            t => t.RepId == repId && t.PeriodKind == period.Kind && t.Year == period.Year && t.PeriodNumber == period.Number,
+            cancellationToken);
 
-        return ownedOpenIds.Count > 0 &&
-            await db.LocationTargets.AsNoTracking().AnyAsync(t =>
-                ownedOpenIds.Contains(t.LocationId) && t.PeriodKind == period.Kind && t.Year == period.Year && t.PeriodNumber == period.Number,
+    private Task<bool> HasRepRangeTargetAsync(string repId, TargetPeriod period, CancellationToken cancellationToken) =>
+        db.RepRangeTargets.AsNoTracking().AnyAsync(
+            t => t.RepId == repId && t.PeriodKind == period.Kind && t.Year == period.Year && t.PeriodNumber == period.Number,
+            cancellationToken);
+
+    private Task<bool> HasLocationTargetAsync(
+        List<int> ownedOpenIds, TargetPeriod period, CancellationToken cancellationToken) =>
+        ownedOpenIds.Count == 0
+            ? Task.FromResult(false)
+            : db.LocationTargets.AsNoTracking().AnyAsync(
+                t => ownedOpenIds.Contains(t.LocationId) &&
+                    t.PeriodKind == period.Kind && t.Year == period.Year && t.PeriodNumber == period.Number,
                 cancellationToken);
-    }
 
     private async Task<IReadOnlyList<RepRangePerformanceRow>> ReadRangeRowsAsync(
         string repId,
@@ -222,56 +241,58 @@ internal sealed class RepPerformanceStore(
         CancellationToken cancellationToken)
     {
         IQueryable<ProductRange> nameable = products.NameableTo(repId);
-        var targets = await db.RepRangeTargets.AsNoTracking()
+        List<RangeTargetRow> targets = await db.RepRangeTargets.AsNoTracking()
             .Where(t => t.RepId == repId &&
                 t.PeriodKind == period.Kind &&
                 t.Year == period.Year &&
                 t.PeriodNumber == period.Number &&
                 nameable.Any(r => r.Id == t.RangeId))
-            .Select(t => new { t.RangeId, t.Range.Name, t.Range.IsArchived, t.ValueTarget, t.UnitsTarget })
+            .Select(t => new RangeTargetRow(t.RangeId, t.Range.Name, t.Range.IsArchived, t.ValueTarget, t.UnitsTarget))
             .ToListAsync(cancellationToken);
-
         if (targets.Count == 0)
             return [];
 
         int[] rangeIds = [.. targets.Select(t => t.RangeId)];
-        var links = await db.RangeProducts.AsNoTracking()
-            .Where(link => rangeIds.Contains(link.RangeId))
-            .Select(link => new { link.RangeId, link.ProductId })
-            .ToListAsync(cancellationToken);
-
-        ILookup<int, Guid> productsByRange = links.ToLookup(l => l.RangeId, l => l.ProductId);
+        ILookup<int, Guid> productsByRange = (await db.RangeProducts.AsNoTracking()
+                .Where(link => rangeIds.Contains(link.RangeId))
+                .Select(link => new { link.RangeId, link.ProductId })
+                .ToListAsync(cancellationToken))
+            .ToLookup(l => l.RangeId, l => l.ProductId);
 
         return
         [
             .. targets
-                .Select(t =>
-                {
-                    decimal value = 0m;
-                    decimal units = 0m;
-                    foreach (Guid productId in productsByRange[t.RangeId])
-                    {
-                        if (!productActuals.TryGetValue(productId, out (decimal Value, decimal Units) pa))
-                            continue;
-                        value += pa.Value;
-                        units += pa.Units;
-                    }
-
-                    return new RepRangePerformanceRow(
-                        t.RangeId,
-                        t.Name,
-                        t.IsArchived,
-                        value,
-                        t.ValueTarget,
-                        Percent(value, t.ValueTarget),
-                        units,
-                        t.UnitsTarget,
-                        Percent(units, t.UnitsTarget));
-                })
+                .Select(target => BuildRangeRow(target, productsByRange[target.RangeId], productActuals))
                 .OrderBy(r => r.ValuePercent ?? r.UnitsPercent ?? decimal.MaxValue)
                 .ThenBy(r => r.RangeName, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(r => r.RangeId)
         ];
+    }
+
+    private static RepRangePerformanceRow BuildRangeRow(
+        RangeTargetRow target,
+        IEnumerable<Guid> productIds,
+        Dictionary<Guid, (decimal Value, decimal Units)> productActuals)
+    {
+        decimal value = 0m;
+        decimal units = 0m;
+        foreach (Guid productId in productIds)
+            if (productActuals.TryGetValue(productId, out (decimal Value, decimal Units) pa))
+            {
+                value += pa.Value;
+                units += pa.Units;
+            }
+
+        return new RepRangePerformanceRow(
+            target.RangeId,
+            target.Name,
+            target.IsArchived,
+            value,
+            target.ValueTarget,
+            Percent(value, target.ValueTarget),
+            units,
+            target.UnitsTarget,
+            Percent(units, target.UnitsTarget));
     }
 
     private async Task<IReadOnlyList<RepLocationPerformanceRow>> ReadLocationRowsAsync(
@@ -285,20 +306,17 @@ internal sealed class RepPerformanceStore(
         if (candidateIds.Length == 0)
             return [];
 
-        var locations = await db.Locations.AsNoTracking()
+        List<LocationRowInfo> locations = await db.Locations.AsNoTracking()
             .Where(l => candidateIds.Contains(l.Id) && !l.Customer.IsProspect)
-            .Select(l => new
-            {
+            .Select(l => new LocationRowInfo(
                 l.Id,
                 l.Name,
-                Town = l.Town.Name,
-                County = l.Town.County.Name,
-                CustomerName = l.Customer.Name,
+                l.Town.Name,
+                l.Town.County.Name,
+                l.Customer.Name,
                 l.MasterLocationId,
-                MasterName = l.MasterLocation != null ? l.MasterLocation.Name : null
-            })
+                l.MasterLocation != null ? l.MasterLocation.Name : null))
             .ToListAsync(cancellationToken);
-
         Dictionary<int, StoredTarget> targetMap = await db.LocationTargets.AsNoTracking()
             .Where(t => candidateIds.Contains(t.LocationId) &&
                 t.PeriodKind == period.Kind &&
@@ -308,72 +326,79 @@ internal sealed class RepPerformanceStore(
                 t => t.LocationId,
                 t => new StoredTarget(t.ValueTarget, t.UnitsTarget),
                 cancellationToken);
-
         ILookup<int, int> branchesByMaster = locations
             .Where(l => l.MasterLocationId != null)
             .ToLookup(l => l.MasterLocationId!.Value, l => l.Id);
 
-        List<RepLocationPerformanceRow> rows =
-        [
-            .. locations.Select(loc =>
-            {
-                locationActuals.TryGetValue(loc.Id, out (decimal Value, decimal Units) actual);
-                targetMap.TryGetValue(loc.Id, out StoredTarget? target);
-
-                int[] ownedBranches = [.. branchesByMaster[loc.Id]];
-                decimal? chainActual = null;
-                decimal? chainTarget = null;
-                if (ownedBranches.Length > 0)
-                {
-                    decimal cv = actual.Value;
-                    decimal ct = target?.ValueTarget ?? 0m;
-                    bool hasChainTarget = target?.ValueTarget is not null;
-                    foreach (int branchId in ownedBranches)
-                    {
-                        if (locationActuals.TryGetValue(branchId, out (decimal Value, decimal Units) ba))
-                            cv += ba.Value;
-                        if (targetMap.TryGetValue(branchId, out StoredTarget? bt) && bt.ValueTarget is { } bvt)
-                        {
-                            ct += bvt;
-                            hasChainTarget = true;
-                        }
-                    }
-
-                    chainActual = cv;
-                    chainTarget = hasChainTarget ? ct : null;
-                }
-
-                return new RepLocationPerformanceRow(
-                    loc.Id,
-                    loc.Name,
-                    loc.Town,
-                    loc.County,
-                    loc.CustomerName,
-                    ownedSet.Contains(loc.Id),
-                    loc.MasterLocationId,
-                    loc.MasterName,
-                    actual.Value,
-                    target?.ValueTarget,
-                    Percent(actual.Value, target?.ValueTarget),
-                    actual.Units,
-                    target?.UnitsTarget,
-                    Percent(actual.Units, target?.UnitsTarget),
-                    ownedBranches.Length,
-                    chainActual,
-                    chainTarget,
-                    Percent(chainActual ?? 0m, chainTarget));
-            })
-        ];
-
         return
         [
-            .. rows
-                .OrderBy(r => (r.ValueTarget is null && r.UnitsTarget is null) ? 1 : 0)
+            .. locations
+                .Select(loc => BuildLocationRow(loc, ownedSet, branchesByMaster[loc.Id], locationActuals, targetMap))
+                .OrderBy(r => r.ValueTarget is null && r.UnitsTarget is null ? 1 : 0)
                 .ThenBy(r => r.ValuePercent ?? r.UnitsPercent ?? decimal.MaxValue)
                 .ThenByDescending(r => r.ValueTarget is { } vt ? vt - r.ActualValue : 0m)
                 .ThenBy(r => r.LocationName, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(r => r.LocationId)
         ];
+    }
+
+    private static RepLocationPerformanceRow BuildLocationRow(
+        LocationRowInfo loc,
+        HashSet<int> ownedSet,
+        IEnumerable<int> branchIds,
+        Dictionary<int, (decimal Value, decimal Units)> locationActuals,
+        Dictionary<int, StoredTarget> targetMap)
+    {
+        locationActuals.TryGetValue(loc.Id, out (decimal Value, decimal Units) actual);
+        targetMap.TryGetValue(loc.Id, out StoredTarget? target);
+        int[] ownedBranches = [.. branchIds];
+        (decimal? chainActual, decimal? chainTarget) = ownedBranches.Length == 0
+            ? (null, null)
+            : ComputeOwnedChainTotals(ownedBranches, actual.Value, target?.ValueTarget, locationActuals, targetMap);
+
+        return new RepLocationPerformanceRow(
+            loc.Id,
+            loc.Name,
+            loc.Town,
+            loc.County,
+            loc.CustomerName,
+            ownedSet.Contains(loc.Id),
+            loc.MasterLocationId,
+            loc.MasterName,
+            actual.Value,
+            target?.ValueTarget,
+            Percent(actual.Value, target?.ValueTarget),
+            actual.Units,
+            target?.UnitsTarget,
+            Percent(actual.Units, target?.UnitsTarget),
+            ownedBranches.Length,
+            chainActual,
+            chainTarget,
+            Percent(chainActual ?? 0m, chainTarget));
+    }
+
+    private static (decimal? ChainActual, decimal? ChainTarget) ComputeOwnedChainTotals(
+        int[] ownedBranches,
+        decimal ownValue,
+        decimal? ownTarget,
+        Dictionary<int, (decimal Value, decimal Units)> locationActuals,
+        Dictionary<int, StoredTarget> targetMap)
+    {
+        decimal totalValue = ownValue;
+        decimal totalTarget = ownTarget ?? 0m;
+        bool hasChainTarget = ownTarget is not null;
+        foreach (int branchId in ownedBranches)
+        {
+            if (locationActuals.TryGetValue(branchId, out (decimal Value, decimal Units) branchActual))
+                totalValue += branchActual.Value;
+            if (targetMap.TryGetValue(branchId, out StoredTarget? branchTarget) && branchTarget.ValueTarget is { } value)
+            {
+                totalTarget += value;
+                hasChainTarget = true;
+            }
+        }
+
+        return (totalValue, hasChainTarget ? totalTarget : null);
     }
 
     private static decimal? Percent(decimal actual, decimal? target) =>

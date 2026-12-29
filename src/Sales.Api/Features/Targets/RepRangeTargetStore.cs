@@ -78,51 +78,16 @@ internal sealed class RepRangeTargetStore(
             await repFilter.ReadScopeAsync(managerId, currentReps, everywhere, cancellationToken);
         string[] repIds = [.. reps.Select(rep => rep.Id)];
 
-        var rawRanges = await db.ProductRanges.AsNoTracking()
-            .Where(r => !r.IsArchived ||
-                r.Id == requestedRangeId ||
-                (repIds.Length > 0 && db.RepRangeTargets.Any(t =>
-                    t.RangeId == r.Id &&
-                    t.PeriodKind == period.Kind &&
-                    t.Year == period.Year &&
-                    t.PeriodNumber == period.Number &&
-                    repIds.Contains(t.RepId))))
-            .OrderBy(r => r.IsArchived)
-            .ThenBy(r => r.NormalizedName)
-            .ThenBy(r => r.Id)
-            .Select(r => new { r.Id, r.Name, ProductCount = r.Products.Count, r.IsArchived })
-            .ToListAsync(cancellationToken);
-
-        Dictionary<int, int> targetedCounts = repIds.Length == 0 || rawRanges.Count == 0
-            ? []
-            : await db.RepRangeTargets.AsNoTracking()
-                .Where(t => repIds.Contains(t.RepId) &&
-                    t.PeriodKind == period.Kind &&
-                    t.Year == period.Year &&
-                    t.PeriodNumber == period.Number)
-                .GroupBy(t => t.RangeId)
-                .Select(g => new { g.Key, Count = g.Count() })
-                .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken);
-
         List<TargetRangeOption> ranges =
-        [
-            .. rawRanges.Select(r => new TargetRangeOption(
-                r.Id, r.Name, r.ProductCount, r.IsArchived, targetedCounts.GetValueOrDefault(r.Id)))
-        ];
-
-        TargetRangeOption? selected = requestedRangeId is { } chosenId
-            ? ranges.SingleOrDefault(r => r.Id == chosenId)
-            : ranges.FirstOrDefault(r => !r.IsArchived) ?? ranges.FirstOrDefault();
-
+            await ReadRangeOptionsAsync(requestedRangeId, period, repIds, cancellationToken);
+        TargetRangeOption? selected = SelectRange(ranges, requestedRangeId);
         if (selected is null && requestedRangeId is not null)
             return null;
         if (selected is null)
-        {
             return new RepRangeTargetSheet(
                 TargetPeriodInfo.From(period, today), area, everywhere, ranges, null, [], false, 0, 0);
-        }
 
-        var targets = db.RepRangeTargets.AsNoTracking()
+        IQueryable<RepPeriodTarget> targets = db.RepRangeTargets.AsNoTracking()
             .Where(t => t.RangeId == selected.Id &&
                 repIds.Contains(t.RepId) &&
                 t.PeriodKind == period.Kind &&
@@ -142,6 +107,50 @@ internal sealed class RepRangeTargetStore(
             rows.PriorCount,
             rows.CurrentCount);
     }
+
+    private async Task<List<TargetRangeOption>> ReadRangeOptionsAsync(
+        int? requestedRangeId, TargetPeriod period, string[] repIds, CancellationToken cancellationToken)
+    {
+        var rawRanges = await db.ProductRanges.AsNoTracking()
+            .Where(r => !r.IsArchived ||
+                r.Id == requestedRangeId ||
+                (repIds.Length > 0 && db.RepRangeTargets.Any(t =>
+                    t.RangeId == r.Id &&
+                    t.PeriodKind == period.Kind &&
+                    t.Year == period.Year &&
+                    t.PeriodNumber == period.Number &&
+                    repIds.Contains(t.RepId))))
+            .OrderBy(r => r.IsArchived)
+            .ThenBy(r => r.NormalizedName)
+            .ThenBy(r => r.Id)
+            .Select(r => new { r.Id, r.Name, ProductCount = r.Products.Count, r.IsArchived })
+            .ToListAsync(cancellationToken);
+
+        Dictionary<int, int> targetedCounts = repIds.Length == 0 || rawRanges.Count == 0
+            ? []
+            : await ReadTargetedCountsAsync(period, repIds, cancellationToken);
+        return
+        [
+            .. rawRanges.Select(r => new TargetRangeOption(
+                r.Id, r.Name, r.ProductCount, r.IsArchived, targetedCounts.GetValueOrDefault(r.Id)))
+        ];
+    }
+
+    private Task<Dictionary<int, int>> ReadTargetedCountsAsync(
+        TargetPeriod period, string[] repIds, CancellationToken cancellationToken) =>
+        db.RepRangeTargets.AsNoTracking()
+            .Where(t => repIds.Contains(t.RepId) &&
+                t.PeriodKind == period.Kind &&
+                t.Year == period.Year &&
+                t.PeriodNumber == period.Number)
+            .GroupBy(t => t.RangeId)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.Key, g => g.Count, cancellationToken);
+
+    private static TargetRangeOption? SelectRange(List<TargetRangeOption> ranges, int? requestedRangeId) =>
+        requestedRangeId is { } chosenId
+            ? ranges.SingleOrDefault(r => r.Id == chosenId)
+            : ranges.FirstOrDefault(r => !r.IsArchived) ?? ranges.FirstOrDefault();
 
     public async Task<SaveRepRangeResult> SaveAsync(
         string managerId,

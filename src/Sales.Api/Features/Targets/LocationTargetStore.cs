@@ -124,6 +124,23 @@ internal sealed class LocationTargetStore(
 
     private sealed record StoredTarget(int LocationId, decimal? ValueTarget, decimal? UnitsTarget);
 
+    private sealed record LocationPageRow(
+        int Id,
+        string Name,
+        string Town,
+        string County,
+        int CustomerId,
+        string CustomerName,
+        int? MasterLocationId);
+
+    private sealed record OpenBranchRow(int Id, string Name, string Town, string County);
+
+    private sealed record ListLookups(
+        Dictionary<int, string> OwnerNames,
+        Dictionary<int, string> MasterNames,
+        ILookup<int, int> BranchesByMaster,
+        Dictionary<int, StoredTarget> Targets);
+
     public async Task<LocationTargetPage?> ListAsync(
         string managerId,
         TargetPeriod? requestedPeriod,
@@ -136,26 +153,11 @@ internal sealed class LocationTargetStore(
         DateOnly today = calendar.Today;
         TargetPeriod period = requestedPeriod ?? TargetPeriod.CurrentQuarter(today);
         IReadOnlyList<ScopeArea> area = await areas.ListAsync(managerId, cancellationToken);
-        bool isLimited = area.Count > 0 && !everywhere;
-
         IQueryable<Location> known = db.Locations.AsNoTracking()
             .Where(l => !l.Customer.IsProspect)
             .NotClosedForGood();
-        IQueryable<Location> scoped = known;
-        if (isLimited)
-        {
-            IQueryable<Location> inArea = areas.In(managerId, known);
-            scoped = known.Where(l =>
-                inArea.Any(a => a.Id == l.Id) ||
-                known.Any(b => b.MasterLocationId == l.Id && inArea.Any(a => a.Id == b.Id)));
-        }
-
         string? normalizedSearch = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
-        foreach (string word in SearchWords.Split(normalizedSearch))
-            scoped = scoped.Where(l =>
-                l.NormalizedName.Contains(word) ||
-                l.Town.NormalizedName.Contains(word) ||
-                l.Customer.NormalizedName.Contains(word));
+        IQueryable<Location> scoped = BuildScopedQuery(managerId, known, area.Count > 0 && !everywhere, normalizedSearch);
 
         int targetedCount = await scoped.CountAsync(
             l => db.LocationTargets.Any(t =>
@@ -164,113 +166,29 @@ internal sealed class LocationTargetStore(
                 t.Year == period.Year &&
                 t.PeriodNumber == period.Number),
             cancellationToken);
-
         if (onlyTargeted)
-        {
-            scoped = scoped.Where(l =>
-                db.LocationTargets.Any(t =>
-                    t.LocationId == l.Id &&
-                    t.PeriodKind == period.Kind &&
-                    t.Year == period.Year &&
-                    t.PeriodNumber == period.Number) ||
-                known.Any(b => b.MasterLocationId == l.Id &&
-                    db.LocationTargets.Any(t =>
-                        t.LocationId == b.Id &&
-                        t.PeriodKind == period.Kind &&
-                        t.Year == period.Year &&
-                        t.PeriodNumber == period.Number)));
-        }
+            scoped = FilterToTargeted(scoped, known, period);
 
         IQueryable<Location>? after = await scoped.AfterAsync(known, afterLocationId, cancellationToken);
         if (after is null)
             return null;
 
-        var pageRows = await after
+        List<LocationPageRow> pageRows = await after
             .InListOrder()
             .Take(PageLimit + 1)
-            .Select(l => new
-            {
+            .Select(l => new LocationPageRow(
                 l.Id,
                 l.Name,
-                Town = l.Town.Name,
-                County = l.Town.County.Name,
+                l.Town.Name,
+                l.Town.County.Name,
                 l.CustomerId,
-                CustomerName = l.Customer.Name,
-                l.MasterLocationId
-            })
+                l.Customer.Name,
+                l.MasterLocationId))
             .ToListAsync(cancellationToken);
 
-        bool hasMore = pageRows.Count > PageLimit;
-        if (hasMore)
-            pageRows.RemoveAt(PageLimit);
-
-        int[] pageIds = [.. pageRows.Select(r => r.Id)];
-        int[] masterIds = [.. pageRows.Where(r => r.MasterLocationId != null).Select(r => r.MasterLocationId!.Value).Distinct()];
-
-        Dictionary<int, string> ownerNames = pageIds.Length == 0
-            ? []
-            : await db.OwnersNow()
-                .Where(o => pageIds.Contains(o.Location.Id) && o.RepId != null)
-                .Join(db.Reps, o => o.RepId, r => r.Id, (o, r) => new { LocationId = o.Location.Id, r.Name })
-                .ToDictionaryAsync(x => x.LocationId, x => x.Name, cancellationToken);
-
-        Dictionary<int, string> masterNames = masterIds.Length == 0
-            ? []
-            : await db.Locations.AsNoTracking()
-                .Where(l => masterIds.Contains(l.Id))
-                .ToDictionaryAsync(l => l.Id, l => l.Name, cancellationToken);
-
-        var openBranches = pageIds.Length == 0
-            ? []
-            : await known
-                .Where(b => b.MasterLocationId != null && pageIds.Contains(b.MasterLocationId.Value))
-                .Select(b => new { b.Id, MasterId = b.MasterLocationId!.Value })
-                .ToListAsync(cancellationToken);
-
-        int[] allTargetIds = [.. pageIds.Concat(openBranches.Select(b => b.Id)).Distinct()];
-        Dictionary<int, StoredTarget> targetMap = allTargetIds.Length == 0
-            ? []
-            : await db.LocationTargets.AsNoTracking()
-                .Where(t => allTargetIds.Contains(t.LocationId) &&
-                    t.PeriodKind == period.Kind &&
-                    t.Year == period.Year &&
-                    t.PeriodNumber == period.Number)
-                .Select(t => new StoredTarget(t.LocationId, t.ValueTarget, t.UnitsTarget))
-                .ToDictionaryAsync(t => t.LocationId, cancellationToken);
-
-        ILookup<int, int> branchesByMaster = openBranches.ToLookup(b => b.MasterId, b => b.Id);
-
-        List<LocationTargetListItem> items =
-        [
-            .. pageRows.Select(row =>
-            {
-                targetMap.TryGetValue(row.Id, out StoredTarget? own);
-                int[] branches = [.. branchesByMaster[row.Id]];
-                var chain = RollUp(own, branches, 0, targetMap);
-                int targetedBranches = branches.Count(targetMap.ContainsKey);
-                decimal? chainValue = chain is not null && (own?.ValueTarget != null || chain.BranchesWithValue > 0)
-                    ? chain.ChainValueTotal : null;
-                decimal? chainUnits = chain is not null && (own?.UnitsTarget != null || chain.BranchesWithUnits > 0)
-                    ? chain.ChainUnitsTotal : null;
-
-                return new LocationTargetListItem(
-                    row.Id,
-                    row.Name,
-                    row.Town,
-                    row.County,
-                    row.CustomerId,
-                    row.CustomerName,
-                    ownerNames.GetValueOrDefault(row.Id),
-                    row.MasterLocationId,
-                    row.MasterLocationId is { } mid ? masterNames.GetValueOrDefault(mid) : null,
-                    branches.Length,
-                    targetedBranches,
-                    own?.ValueTarget,
-                    own?.UnitsTarget,
-                    chainValue,
-                    chainUnits);
-            })
-        ];
+        bool hasMore = CursorPagination.TrimLookahead(pageRows, PageLimit);
+        ListLookups lookups = await ReadListLookupsAsync(known, pageRows, period, cancellationToken);
+        List<LocationTargetListItem> items = [.. pageRows.Select(row => BuildListItem(row, lookups))];
 
         return new LocationTargetPage(
             TargetPeriodInfo.From(period, today),
@@ -309,75 +227,29 @@ internal sealed class LocationTargetStore(
                         l.MasterLocation!.Id, l.MasterLocation.Name, l.MasterLocation.Town.Name)
             })
             .SingleOrDefaultAsync(cancellationToken);
-
         if (location is null)
             return null;
 
         int closedBranchCount = await db.Locations.AsNoTracking()
             .CountAsync(b => b.MasterLocationId == locationId && !b.Customer.IsProspect &&
                 b.PermanentClosures.Any(c => c.ReopenedAtUtc == null), cancellationToken);
-
-        var openBranches = await db.Locations.AsNoTracking()
+        List<OpenBranchRow> openBranches = await db.Locations.AsNoTracking()
             .Where(b => b.MasterLocationId == locationId && !b.Customer.IsProspect)
             .NotClosedForGood()
             .InListOrder()
-            .Select(b => new
-            {
-                b.Id,
-                b.Name,
-                Town = b.Town.Name,
-                County = b.Town.County.Name
-            })
+            .Select(b => new OpenBranchRow(b.Id, b.Name, b.Town.Name, b.Town.County.Name))
             .ToListAsync(cancellationToken);
 
         int[] allIds = [locationId, .. openBranches.Select(b => b.Id)];
-
-        Dictionary<int, string> ownerNames = await db.OwnersNow()
-            .Where(o => allIds.Contains(o.Location.Id) && o.RepId != null)
-            .Join(db.Reps, o => o.RepId, r => r.Id, (o, r) => new { LocationId = o.Location.Id, r.Name })
-            .ToDictionaryAsync(x => x.LocationId, x => x.Name, cancellationToken);
-
-        var storedRows = await db.LocationTargets.AsNoTracking()
-            .Where(t => allIds.Contains(t.LocationId) && t.PeriodKind == period.Kind &&
-                ((t.Year == period.Year && t.PeriodNumber == period.Number) ||
-                 (prior != null && t.Year == prior.Value.Year && t.PeriodNumber == prior.Value.Number)))
-            .Select(t => new { t.LocationId, t.Year, t.PeriodNumber, t.ValueTarget, t.UnitsTarget })
-            .ToListAsync(cancellationToken);
-
-        Dictionary<int, StoredTarget> currentMap = [];
-        Dictionary<int, StoredTarget> priorMap = [];
-        foreach (var row in storedRows)
-        {
-            var entry = new StoredTarget(row.LocationId, row.ValueTarget, row.UnitsTarget);
-            if (row.Year == period.Year && row.PeriodNumber == period.Number)
-                currentMap[row.LocationId] = entry;
-            else
-                priorMap[row.LocationId] = entry;
-        }
+        Dictionary<int, string> ownerNames = await ReadOwnerNamesAsync(allIds, cancellationToken);
+        (Dictionary<int, StoredTarget> currentMap, Dictionary<int, StoredTarget> priorMap) =
+            await ReadDualPeriodTargetsAsync(allIds, period, prior, cancellationToken);
 
         currentMap.TryGetValue(locationId, out StoredTarget? ownCurrent);
         priorMap.TryGetValue(locationId, out StoredTarget? ownPrior);
-
-        List<LocationTargetBranchRow> branchRows =
-        [
-            .. openBranches.Select(b =>
-            {
-                currentMap.TryGetValue(b.Id, out StoredTarget? bc);
-                priorMap.TryGetValue(b.Id, out StoredTarget? bp);
-                return new LocationTargetBranchRow(
-                    b.Id,
-                    b.Name,
-                    b.Town,
-                    b.County,
-                    ownerNames.GetValueOrDefault(b.Id),
-                    bc?.ValueTarget,
-                    bc?.UnitsTarget,
-                    bp?.ValueTarget,
-                    bp?.UnitsTarget);
-            })
-        ];
-
-        var chain = RollUp(ownCurrent, [.. openBranches.Select(branch => branch.Id)], closedBranchCount, currentMap);
+        List<LocationTargetBranchRow> branchRows = BuildBranchRows(openBranches, ownerNames, currentMap, priorMap);
+        ChainRollUpSummary? chain = RollUp(
+            ownCurrent, [.. openBranches.Select(branch => branch.Id)], closedBranchCount, currentMap);
 
         return new LocationTargetDetails(
             TargetPeriodInfo.From(period, today),
@@ -400,6 +272,163 @@ internal sealed class LocationTargetStore(
             priorMap.Count,
             currentMap.Count);
     }
+
+    private IQueryable<Location> BuildScopedQuery(
+        string managerId, IQueryable<Location> known, bool isLimited, string? normalizedSearch)
+    {
+        IQueryable<Location> scoped = known;
+        if (isLimited)
+        {
+            IQueryable<Location> inArea = areas.In(managerId, known);
+            scoped = known.Where(l =>
+                inArea.Any(a => a.Id == l.Id) ||
+                known.Any(b => b.MasterLocationId == l.Id && inArea.Any(a => a.Id == b.Id)));
+        }
+
+        foreach (string word in SearchWords.Split(normalizedSearch))
+            scoped = scoped.Where(l =>
+                l.NormalizedName.Contains(word) ||
+                l.Town.NormalizedName.Contains(word) ||
+                l.Customer.NormalizedName.Contains(word));
+        return scoped;
+    }
+
+    private IQueryable<Location> FilterToTargeted(
+        IQueryable<Location> scoped, IQueryable<Location> known, TargetPeriod period) =>
+        scoped.Where(l =>
+            db.LocationTargets.Any(t =>
+                t.LocationId == l.Id &&
+                t.PeriodKind == period.Kind &&
+                t.Year == period.Year &&
+                t.PeriodNumber == period.Number) ||
+            known.Any(b => b.MasterLocationId == l.Id &&
+                db.LocationTargets.Any(t =>
+                    t.LocationId == b.Id &&
+                    t.PeriodKind == period.Kind &&
+                    t.Year == period.Year &&
+                    t.PeriodNumber == period.Number)));
+
+    private async Task<ListLookups> ReadListLookupsAsync(
+        IQueryable<Location> known,
+        List<LocationPageRow> pageRows,
+        TargetPeriod period,
+        CancellationToken cancellationToken)
+    {
+        int[] pageIds = [.. pageRows.Select(r => r.Id)];
+        int[] masterIds =
+        [
+            .. pageRows.Where(r => r.MasterLocationId != null).Select(r => r.MasterLocationId!.Value).Distinct()
+        ];
+        Dictionary<int, string> ownerNames = await ReadOwnerNamesAsync(pageIds, cancellationToken);
+        Dictionary<int, string> masterNames = masterIds.Length == 0
+            ? []
+            : await db.Locations.AsNoTracking()
+                .Where(l => masterIds.Contains(l.Id))
+                .ToDictionaryAsync(l => l.Id, l => l.Name, cancellationToken);
+        var openBranches = pageIds.Length == 0
+            ? []
+            : await known
+                .Where(b => b.MasterLocationId != null && pageIds.Contains(b.MasterLocationId.Value))
+                .Select(b => new { b.Id, MasterId = b.MasterLocationId!.Value })
+                .ToListAsync(cancellationToken);
+        int[] allTargetIds = [.. pageIds.Concat(openBranches.Select(b => b.Id)).Distinct()];
+        Dictionary<int, StoredTarget> targetMap = allTargetIds.Length == 0
+            ? []
+            : await db.LocationTargets.AsNoTracking()
+                .Where(t => allTargetIds.Contains(t.LocationId) &&
+                    t.PeriodKind == period.Kind &&
+                    t.Year == period.Year &&
+                    t.PeriodNumber == period.Number)
+                .Select(t => new StoredTarget(t.LocationId, t.ValueTarget, t.UnitsTarget))
+                .ToDictionaryAsync(t => t.LocationId, cancellationToken);
+        return new ListLookups(
+            ownerNames, masterNames, openBranches.ToLookup(b => b.MasterId, b => b.Id), targetMap);
+    }
+
+    private Task<Dictionary<int, string>> ReadOwnerNamesAsync(int[] locationIds, CancellationToken cancellationToken) =>
+        locationIds.Length == 0
+            ? Task.FromResult<Dictionary<int, string>>([])
+            : db.OwnersNow()
+                .Where(o => locationIds.Contains(o.Location.Id) && o.RepId != null)
+                .Join(db.Reps, o => o.RepId, r => r.Id, (o, r) => new { LocationId = o.Location.Id, r.Name })
+                .ToDictionaryAsync(x => x.LocationId, x => x.Name, cancellationToken);
+
+    private static LocationTargetListItem BuildListItem(LocationPageRow row, ListLookups lookups)
+    {
+        lookups.Targets.TryGetValue(row.Id, out StoredTarget? own);
+        int[] branches = [.. lookups.BranchesByMaster[row.Id]];
+        ChainRollUpSummary? chain = RollUp(own, branches, 0, lookups.Targets);
+        int targetedBranches = branches.Count(lookups.Targets.ContainsKey);
+        decimal? chainValue = chain is not null && (own?.ValueTarget != null || chain.BranchesWithValue > 0)
+            ? chain.ChainValueTotal : null;
+        decimal? chainUnits = chain is not null && (own?.UnitsTarget != null || chain.BranchesWithUnits > 0)
+            ? chain.ChainUnitsTotal : null;
+
+        return new LocationTargetListItem(
+            row.Id,
+            row.Name,
+            row.Town,
+            row.County,
+            row.CustomerId,
+            row.CustomerName,
+            lookups.OwnerNames.GetValueOrDefault(row.Id),
+            row.MasterLocationId,
+            row.MasterLocationId is { } mid ? lookups.MasterNames.GetValueOrDefault(mid) : null,
+            branches.Length,
+            targetedBranches,
+            own?.ValueTarget,
+            own?.UnitsTarget,
+            chainValue,
+            chainUnits);
+    }
+
+    private async Task<(Dictionary<int, StoredTarget> Current, Dictionary<int, StoredTarget> Prior)>
+        ReadDualPeriodTargetsAsync(
+            int[] locationIds, TargetPeriod period, TargetPeriod? prior, CancellationToken cancellationToken)
+    {
+        var storedRows = await db.LocationTargets.AsNoTracking()
+            .Where(t => locationIds.Contains(t.LocationId) && t.PeriodKind == period.Kind &&
+                ((t.Year == period.Year && t.PeriodNumber == period.Number) ||
+                 (prior != null && t.Year == prior.Value.Year && t.PeriodNumber == prior.Value.Number)))
+            .Select(t => new { t.LocationId, t.Year, t.PeriodNumber, t.ValueTarget, t.UnitsTarget })
+            .ToListAsync(cancellationToken);
+
+        Dictionary<int, StoredTarget> currentMap = [];
+        Dictionary<int, StoredTarget> priorMap = [];
+        foreach (var row in storedRows)
+        {
+            var entry = new StoredTarget(row.LocationId, row.ValueTarget, row.UnitsTarget);
+            if (row.Year == period.Year && row.PeriodNumber == period.Number)
+                currentMap[row.LocationId] = entry;
+            else
+                priorMap[row.LocationId] = entry;
+        }
+
+        return (currentMap, priorMap);
+    }
+
+    private static List<LocationTargetBranchRow> BuildBranchRows(
+        List<OpenBranchRow> openBranches,
+        Dictionary<int, string> ownerNames,
+        Dictionary<int, StoredTarget> currentMap,
+        Dictionary<int, StoredTarget> priorMap) =>
+    [
+        .. openBranches.Select(b =>
+        {
+            currentMap.TryGetValue(b.Id, out StoredTarget? current);
+            priorMap.TryGetValue(b.Id, out StoredTarget? previous);
+            return new LocationTargetBranchRow(
+                b.Id,
+                b.Name,
+                b.Town,
+                b.County,
+                ownerNames.GetValueOrDefault(b.Id),
+                current?.ValueTarget,
+                current?.UnitsTarget,
+                previous?.ValueTarget,
+                previous?.UnitsTarget);
+        })
+    ];
 
     private static ChainRollUpSummary? RollUp(StoredTarget? own, int[] open, int closed,
         IReadOnlyDictionary<int, StoredTarget> targets)
