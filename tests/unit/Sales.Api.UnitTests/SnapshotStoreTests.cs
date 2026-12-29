@@ -1,0 +1,184 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using Sales.Api.Auth;
+using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
+using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.Tablet;
+using Sales.Api.Features.Visits;
+using Sales.Platform.IntegrationTests;
+
+namespace Sales.Api.UnitTests;
+
+public sealed class SnapshotStoreTests : IAsyncLifetime
+{
+    private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
+    private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
+
+    private readonly FakeTimeProvider _clock = new(Morning);
+    private OrderingTestDatabase _database = null!;
+    private OrderingDbContext _db = null!;
+    private BusinessCalendar _calendar = null!;
+    private GeographyStore _geography = null!;
+    private RepStore _reps = null!;
+    private CoverageStore _coverage = null!;
+    private RepProductStore _repProducts = null!;
+    private DraftOrderStore _orders = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await OrderingTestDatabase.CreateAsync();
+        _db = _database.CreateContext();
+        _calendar = new BusinessCalendar(_clock);
+        _geography = new GeographyStore(_db);
+        _reps = new RepStore(_db);
+        _coverage = new CoverageStore(_db, _geography, _reps, _clock);
+        _repProducts = new RepProductStore(_db, _clock);
+        _orders = new DraftOrderStore(_db, _coverage, _repProducts, TestCutOff.At(17, _clock), _clock);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        await _database.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Should_PersistSnapshotWithLocationsHistoryLowStockProfilesChainsAndReplacements_When_TakingSnapshot()
+    {
+        int region = (await _geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await _geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await _geography.AddAsync("Arklow", region, county)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int master = (await customers.AddLocationAsync(customer, "Master HQ", town)).Location!.Id;
+        int branchOne = (await customers.AddLocationAsync(customer, "Branch 1", town)).Location!.Id;
+        int branchTwo = (await customers.AddLocationAsync(customer, "Branch 2", town)).Location!.Id;
+        int shopA = (await customers.AddLocationAsync(customer, "Shop A", town)).Location!.Id;
+        int shopB = (await customers.AddLocationAsync(customer, "Shop B", town)).Location!.Id;
+        int shopC = (await customers.AddLocationAsync(customer, "Shop C", town)).Location!.Id;
+
+        await _db.Locations.Where(l => l.Id == branchOne || l.Id == branchTwo)
+            .ExecuteUpdateAsync(l => l.SetProperty(row => row.MasterLocationId, master));
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Town, town), Colm, "manager", [new ExpectedMove(null, 6)]));
+
+        var catalog = new CatalogStore(_db, _clock);
+        var productStore = new ProductStore(_db, _clock);
+        Guid leaving = (await catalog.TryAddAsync("OLD-1", "Old Balm", 10m)).Item!.Id;
+        Guid replacement = (await catalog.TryAddAsync("NEW-1", "New Balm", 10m)).Item!.Id;
+        Guid restricted = (await catalog.TryAddAsync("RES-1", "Restricted Balm", 10m)).Item!.Id;
+        await _db.CatalogItems.Where(item => item.Id == leaving)
+            .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, ProductAvailability.Discontinuing));
+        var group = new RestrictionGroup { Name = "Private", NormalizedName = "PRIVATE" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        await productStore.SetRestrictionGroupAsync(restricted, group.Id);
+
+        _db.ProductReplacements.AddRange(
+            new ProductReplacement { ProductId = leaving, ReplacementId = replacement },
+            new ProductReplacement { ProductId = leaving, ReplacementId = restricted });
+
+        int rangeId = (await new ProductRangeStore(_db)
+            .CreateAsync("Core Range", new HashSet<Guid> { replacement, restricted })).Range!.Id;
+        _db.AgreedRanges.Add(new AgreedRange { MasterLocationId = master, RangeId = rangeId, AgreedAtUtc = Morning });
+        _db.MultiBranchOrders.Add(new MultiBranchOrder
+        {
+            MasterLocationId = master, RepId = Colm.Id, StartedAtUtc = Morning
+        });
+
+        var profiles = new LocationProfileStore(_db);
+        int sharedProfile = (await profiles.AddAsync("Standard"))!.Id;
+        int otherProfile = (await profiles.AddAsync("Express"))!.Id;
+        _db.LocationProfileLinks.AddRange(
+            new LocationProfileLink { LocationId = shopA, ProfileId = sharedProfile },
+            new LocationProfileLink { LocationId = shopB, ProfileId = sharedProfile },
+            new LocationProfileLink { LocationId = shopC, ProfileId = otherProfile });
+
+        DateOnly today = _calendar.Today;
+        _db.VisitDues.Add(new VisitDue
+        {
+            LocationId = shopA, StartsOn = today.AddDays(-1), EndsOn = today.AddDays(5),
+            State = VisitDueState.Open, InheritedFromId = Colm.Id
+        });
+
+        for (int i = 0; i < 4; i++)
+            _db.Calls.Add(new Call
+            {
+                SubmissionId = Guid.NewGuid(), LocationId = shopA, RepId = Colm.Id,
+                Channel = CallChannel.InPerson, CapturedAtUtc = Morning.AddMinutes(i)
+            });
+
+        for (int i = 0; i < 6; i++)
+            _db.LocationOrders.Add(new LocationOrder
+            {
+                LocationId = shopA, RepId = Colm.Id, State = LocationOrderState.Pending,
+                CapturedAtUtc = Morning.AddMinutes(i), SubmittedAtUtc = Morning.AddMinutes(i),
+                Lines = [new LocationOrderLine { ProductId = replacement, Quantity = 1m, UnitPrice = 10m }]
+            });
+
+        await _db.SaveChangesAsync();
+
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+
+        RepSnapshot persisted = await _db.RepSnapshots.AsNoTracking().SingleAsync(s => s.Id == content.Id);
+        Assert.Equal(Colm.Id, persisted.RepId);
+        Assert.NotNull(persisted.Prices);
+        Assert.Equal(content.Locations.Select(location => location.Match.Id), persisted.LocationIds);
+
+        Dictionary<int, SnapshotLocation> byId = content.Locations.ToDictionary(location => location.Match.Id);
+        SnapshotLocation locA = byId[shopA];
+        Assert.Equal(SnapshotStore.RecentCalls, locA.RecentCalls.Count);
+        Assert.Equal(SnapshotStore.RecentOrders, locA.RecentOrders.Count);
+        Assert.Single(locA.VisitsDue);
+
+        Assert.NotNull(locA.LowStock);
+        Assert.Equal(locA.LowStock, byId[shopB].LowStock);
+        Assert.NotEqual(locA.LowStock, byId[shopC].LowStock);
+
+        SnapshotChain chain = byId[master].Chain!;
+        Assert.Equal(2, chain.Branches.Count);
+        Assert.True(chain.IsOrderStarted);
+        SnapshotRange range = Assert.Single(chain.AgreedRanges);
+        Assert.Equal([replacement], range.ProductIds);
+
+        ReplacedProduct keptReplacement = Assert.Single(content.Replacements);
+        Assert.Equal((leaving, replacement), (keptReplacement.ProductId, keptReplacement.ReplacementId));
+    }
+
+    private SnapshotStore CreateSnapshotStore()
+    {
+        var setups = new LocationSetupStore(_db);
+        var positions = new LocationPositionStore(_db, _coverage, _clock);
+        var chains = new ChainStore(_db, _coverage, _repProducts, _calendar);
+        var locations = new RepLocationStore(
+            _db, _coverage, positions, new TemporaryClosureStore(_db, _coverage, _clock), _repProducts, chains, _calendar);
+        var calls = new CallStore(_db, _coverage, _repProducts, _clock);
+        var pricing = new SnapshotPricingStore(_db, _orders, _calendar);
+        var leads = new LeadStore(_db, _clock, Options.Create(new LeadOptions()));
+        var planner = new PlannerStore(_db, setups, new RepWorkingDayStore(_db, _reps), _calendar);
+        var conflicts = new ScheduleConflictStore(_db, new ManagedAreaStore(_db), _clock);
+        return new SnapshotStore(
+            _db,
+            _reps,
+            new RepHomeStore(_db, _calendar),
+            locations,
+            _repProducts,
+            calls,
+            new StockSuggestionStore(_db, _coverage, _repProducts),
+            setups,
+            pricing,
+            _orders,
+            positions,
+            leads,
+            _geography,
+            planner,
+            conflicts,
+            chains,
+            Options.Create(new SyncReminderOptions()),
+            _calendar);
+    }
+}
