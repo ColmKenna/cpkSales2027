@@ -57,6 +57,7 @@ public sealed class TabletDay(
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
     private readonly SemaphoreSlim _connection = new(1, 1);
     private bool _isExchangeWaiting;
+    private DateOnly _lastCheckedDay;
 
     // The latest ones, because a page asks for them each time that it is drawn.
     private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given,
@@ -162,6 +163,9 @@ public sealed class TabletDay(
 
     public DateOnly Today => DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
 
+    internal bool WindowExpired => State is DayState.Open or DayState.Download &&
+        !Session!.IsOpen(timeProvider.GetUtcNow());
+
     /// <summary>Whether the last Sync was before today, so that its visits for today are another day's.</summary>
     public bool IsEarlierDay => Snapshot is { } snapshot && snapshot.Today.Date < Today;
 
@@ -247,12 +251,22 @@ public sealed class TabletDay(
         }
     }
 
-    /// <summary>Closes the day when the rep signed in too long ago. The app calls this whenever it shows something else.</summary>
+    /// <summary>Checks on navigation, resume, Sync and when the calendar day or sign-in window ends.</summary>
     public async Task CheckWindowAsync()
     {
-        if (State is DayState.Open or DayState.Download && Progress is null &&
-            !Session!.IsOpen(timeProvider.GetUtcNow()))
-            await LockAsync(WindowPassed);
+        if (WindowExpired)
+        {
+            // Hide the screens now. An upload in flight must keep its receipt before the books close.
+            if (Progress is null)
+                await LockAsync(WindowPassed);
+            else
+                Changed?.Invoke();
+        }
+        else if (State == DayState.Open && _lastCheckedDay != Today)
+        {
+            _lastCheckedDay = Today;
+            Changed?.Invoke();
+        }
     }
 
     /// <summary>
@@ -330,7 +344,10 @@ public sealed class TabletDay(
         {
             Progress = null;
             _connection.Release();
-            Changed?.Invoke();
+            if (WindowExpired)
+                await LockAsync(WindowPassed);
+            else
+                Changed?.Invoke();
         }
     }
 
@@ -373,7 +390,7 @@ public sealed class TabletDay(
             foreach (CapturedWork work in invitations.WorkToSend.ToArray())
             {
                 // A Sync that has begun to wait sends the others.
-                if (Progress is not null || Session != renewed || State != DayState.Open)
+                if (Progress is not null || Session != renewed || State != DayState.Open || WindowExpired)
                     return;
                 if (work.State != WorkState.Ready)
                     continue;
@@ -383,7 +400,8 @@ public sealed class TabletDay(
                     return;
             }
 
-            await ReadRequestsAsync(renewed);
+            if (!WindowExpired)
+                await ReadRequestsAsync(renewed);
         }
         finally
         {
@@ -471,7 +489,7 @@ public sealed class TabletDay(
         if (!await RenewAsync())
             return;
         await DownloadAsync(sent);
-        if (State == DayState.SignIn)
+        if (State == DayState.SignIn || WindowExpired)
             return;
         await ReadRequestsAsync(Session!);
 
@@ -502,6 +520,9 @@ public sealed class TabletDay(
 
         async Task<bool> RenewAsync()
         {
+            if (WindowExpired)
+                return false;
+
             SignInResult renewed = await signIn.RenewAsync(Session!);
             if (renewed.Session is null)
             {
@@ -522,7 +543,7 @@ public sealed class TabletDay(
                 await sessions.SaveAsync(Session);
             }
 
-            return true;
+            return !WindowExpired;
         }
     }
 
@@ -608,6 +629,7 @@ public sealed class TabletDay(
             await book.OpenAsync(session.RepId);
         Snapshot = await files.ReadAsync(session.RepId);
         Requests = await requests.ReadAsync(session.RepId);
+        _lastCheckedDay = Today;
         State = Snapshot is null ? DayState.Download : DayState.Open;
     }
 

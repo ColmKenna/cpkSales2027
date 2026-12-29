@@ -70,9 +70,17 @@
         return Day.SignOutAsync();
     }
 
-    protected override void OnInitialized() => Day.WorkChanged += Refresh;
+    protected override void OnInitialized()
+    {
+        Day.Changed += Refresh;
+        Day.WorkChanged += Refresh;
+    }
 
-    public void Dispose() => Day.WorkChanged -= Refresh;
+    public void Dispose()
+    {
+        Day.Changed -= Refresh;
+        Day.WorkChanged -= Refresh;
+    }
 
     private void Refresh() => _ = InvokeAsync(StateHasChanged);
 

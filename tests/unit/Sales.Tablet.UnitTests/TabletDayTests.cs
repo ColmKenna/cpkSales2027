@@ -87,7 +87,8 @@ public sealed class TabletDayTests : IDisposable
         IRenderedComponent<App> screen = app.Render<App>();
         await SignInAsync(screen);
 
-        _tablet.Clock.Advance(TimeSpan.FromHours(24));
+        // Navigation must check even if the device slept through the timer.
+        _tablet.Clock.AdjustTime(_tablet.Clock.GetUtcNow().AddHours(24));
         await screen.InvokeAsync(() => app.Services.GetRequiredService<NavigationManager>().NavigateTo("locations"));
 
         screen.WaitForAssertion(() => Assert.Equal("Sign in", screen.Find("h1").TextContent));

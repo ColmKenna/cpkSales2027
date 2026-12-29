@@ -284,16 +284,64 @@ public sealed class SignOutTests : IAsyncLifetime
 
         Assert.Empty(_screen.FindAll("#closes-today"));
         _tablet.IsOnline = false;
+        await GoAsync("locations");
         _tablet.Clock.Advance(TimeSpan.FromHours(16));
+        Assert.Equal(DayState.Open, Day.State);
+        Assert.NotEmpty(_screen.FindAll("header button"));
         await RestartAsync("header button");
         Assert.Equal("Home", _screen.Find("h1").TextContent);
+    }
+
+    [Fact]
+    public async Task Should_LockAnIdleCallAt24Hours_AndKeepItOnlyForTheRepWhoStartedIt()
+    {
+        _tablet.IsOnline = false;
+        await StartCallAsync("Still writing");
+        _tablet.Clock.Advance(TabletSession.Window - TimeSpan.FromSeconds(1));
+        _screen.WaitForAssertion(() => Assert.Contains("As of 28 December sync.", _screen.Markup));
+        Assert.Contains("Your day closes at 08:00", _screen.Find("#closes-today").TextContent);
+        Assert.Equal("Still writing", _screen.Find("#pitch-notes").GetAttribute("value"));
+
+        _tablet.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Contains("1 Call", _screen.WaitForElement("#left-here").TextContent);
+        Assert.Equal("Sign in", _screen.Find("h1").TextContent);
+        Assert.DoesNotContain("Still writing", _screen.Markup);
+        Assert.DoesNotContain("Murphy", _screen.Markup);
+        Assert.Empty(Day.Work);
+        Assert.Empty(_tablet.CallsSent);
+        (_tablet.IsOnline, _tablet.Rep) = (true, "aoife");
+        await ClickAsync("Sign in");
+        Assert.Empty(Day.Work);
+        await ClickAsync("Sign out");
+        _tablet.Rep = "colm";
+        await ClickAsync("Sign in");
+        Assert.Equal("Still writing", Assert.Single(Calls.Unsent).PitchNotes);
+        Assert.Empty(_tablet.CallsSent);
+    }
+
+    [Fact]
+    public async Task Should_StopBeforeTheNextUpload_When_TheWindowExpiresDuringSync()
+    {
+        await SaveCallAsync("First");
+        await SaveCallAsync("Second");
+        _tablet.AfterCall = () => _tablet.Clock.Advance(TabletSession.Window);
+
+        await ClickAsync("Sync");
+
+        Assert.Contains("1 Call", _screen.WaitForElement("#left-here").TextContent);
+        Assert.Single(_tablet.CallsSent);
+        _tablet.AfterCall = () => { };
+        await ClickAsync("Sign in");
+        Assert.Equal(["First", "Second"], _tablet.CallsSent.Select(item => item.Call.GetProperty("pitchNotes").GetString()));
     }
 
     [Fact]
     public async Task Should_AskToSignInAndSendNothing_When_TheRepSyncsAfterTheWindowPassed()
     {
         await SaveCallAsync("Call 1");
-        _tablet.Clock.Advance(TimeSpan.FromHours(24));
+        // Simulate a clock jump without a timer tick. Sync must also enforce the deadline itself.
+        _tablet.Clock.AdjustTime(_tablet.Clock.GetUtcNow() + TabletSession.Window);
 
         await ClickAsync("Sync");
         Assert.Contains("more than 24 hours ago", _screen.Markup);

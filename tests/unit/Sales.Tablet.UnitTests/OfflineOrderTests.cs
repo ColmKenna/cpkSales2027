@@ -306,8 +306,10 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Contains("More ordered than there is left: Hand Cream. It stays on the Order.", Text("main"));
     }
 
-    [Fact]
-    public async Task Should_ShowTheOrderAgain_When_AnOfferEndsBeforeItIsSaved()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_ShowTheOrderAgain_When_AnOfferEndsBeforeItIsSaved(bool midnightTimerRan)
     {
         _tablet.Clock.SetUtcNow(new DateTimeOffset(2026, 12, 28, 23, 50, 0, TimeSpan.Zero));
         await SignInAsync(day => day.With(TwoForFifteen, promotion => promotion with
@@ -321,10 +323,18 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Contains("Two for 15", Text("#agreed"));
         Assert.Contains("Total without tax: €15.00", Text("#agreed"));
 
-        // Without a connection, nothing draws the page again before the rep saves.
         _tablet.IsOnline = false;
-        _tablet.Clock.Advance(TimeSpan.FromMinutes(20));
-        await ClickAsync("Save Order");
+        if (midnightTimerRan)
+        {
+            _tablet.Clock.Advance(TimeSpan.FromMinutes(20));
+            _screen.WaitForElement("[role=alert]");
+        }
+        else
+        {
+            // If the device slept through midnight, Save must still show the new total first.
+            _tablet.Clock.AdjustTime(_tablet.Clock.GetUtcNow().AddMinutes(20));
+            await ClickAsync("Save Order");
+        }
 
         Assert.Contains("Prices or offers have changed since you checked this Order.", Text("[role=alert]"));
         Assert.Contains("Total without tax: €20.00", Text("#agreed"));
@@ -412,6 +422,8 @@ public sealed class OfflineOrderTests : IAsyncLifetime
     [Fact]
     public async Task Should_TakeFreeGoodsOffTheAllowance_When_AnotherOrderGivesThem()
     {
+        // Cross the month boundary inside the same 24-hour session.
+        _tablet.Clock.SetUtcNow(new DateTimeOffset(2026, 12, 31, 23, 30, 0, TimeSpan.Zero));
         await SignInAsync(day => day.With(Days.Cream, product => product with { Availability = AvailabilityNames.Discontinuing }));
         await StartOrderAsync();
         await _screen.Find("#product-search").InputAsync("cream");

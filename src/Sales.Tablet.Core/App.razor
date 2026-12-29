@@ -1,11 +1,15 @@
 @* The whole app: signing in, downloading the day, or the day itself. *@
 @using Sales.Tablet.Core.Pages
 @inherits DayView
+@inject TimeProvider Clock
 
 @switch (Day.State)
 {
     case DayState.Starting:
         <main class="container main-content"><p role="status">Opening your day…</p></main>
+        break;
+    case DayState.Open or DayState.Download when Day.WindowExpired:
+        <main class="container main-content"><p role="status">Your day has closed. Sign in again to continue.</p></main>
         break;
     case DayState.Open:
         <Router AppAssembly="typeof(App).Assembly" OnNavigateAsync="_ => Day.CheckWindowAsync()">
@@ -21,9 +25,46 @@
 }
 
 @code {
+    private ITimer? _timer;
+
     protected override async Task OnInitializedAsync()
     {
         if (Day.State == DayState.Starting)
             await Day.StartAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (Day.State is not (DayState.Open or DayState.Download) || (Day.WindowExpired && Day.Progress is not null))
+        {
+            _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            return;
+        }
+
+        // The snapshot becomes stale at local midnight. The sign-in window is always 24 elapsed hours.
+        DateTimeOffset now = Clock.GetLocalNow();
+        DateTime tomorrow = now.Date.AddDays(1);
+        DateTimeOffset midnight = new(tomorrow, Clock.LocalTimeZone.GetUtcOffset(tomorrow));
+        DateTimeOffset expires = Day.Session!.SignedInAt + TabletSession.Window;
+        DateTimeOffset next = expires < midnight ? expires : midnight;
+        TimeSpan delay = Day.WindowExpired ? TimeSpan.Zero : next - now;
+        _timer ??= Clock.CreateTimer(_ => CheckTime(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _timer.Change(delay, Timeout.InfiniteTimeSpan);
+    }
+
+    private void CheckTime() => _ = InvokeAsync(async () =>
+    {
+        if (_timer is null)
+            return;
+
+        await Day.CheckWindowAsync();
+        StateHasChanged();
+    });
+
+    public override void Dispose()
+    {
+        _timer?.Dispose();
+        _timer = null;
+        base.Dispose();
     }
 }

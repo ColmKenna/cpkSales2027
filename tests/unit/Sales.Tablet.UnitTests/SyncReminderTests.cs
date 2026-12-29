@@ -228,15 +228,17 @@ public sealed class SyncReminderTests : IAsyncLifetime
     [Fact]
     public async Task Should_StayQuietUntilTheFirstSyncOfTheDay_When_WorkIsLeftFromYesterday()
     {
-        // The rep signs in at 20:00, so that the day is still open the next afternoon.
-        _tablet.Clock.Advance(TimeSpan.FromHours(12));
         await ClickAsync("Sign out");
+        // Skip to 20:00 while signed out so Home doesn't render once for every minute of the setup.
+        _tablet.Clock.Advance(TimeSpan.FromHours(12));
         await ClickAsync("Sign in");
         await SaveCallAsync(2);
         await GoAsync("");
         Assert.Contains("alert", Counter.ClassList);
 
-        _tablet.Clock.Advance(TimeSpan.FromHours(20.5));
+        // Let the next Home timer tick see the following afternoon without replaying the night.
+        _tablet.Clock.AdjustTime(_tablet.Clock.GetUtcNow().AddHours(20.5).AddMinutes(-1));
+        _tablet.Clock.Advance(TimeSpan.FromMinutes(1));
         ReconnectAfter(TimeSpan.Zero);
 
         AssertNoReminder();
