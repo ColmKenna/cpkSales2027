@@ -2990,7 +2990,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             DraftOrderStore orders = StoreOn(own);
             return i % 2 == 0
                 ? await orders.SubmitAsync(location, "rep-a", draft, reviewed)
-                : await orders.SetLineAsync(location, "rep-a", draft, new OrderEntry(product.Id, 9));
+                : await orders.SetLineAsync(new SetLineRequest(location, "rep-a", draft, new OrderEntry(product.Id, 9)));
         }));
         LocationOrder settled = await db.LocationOrders.AsNoTracking().Include(order => order.Lines).SingleAsync();
         LocationOrderLine only = Assert.Single(settled.Lines);
@@ -3009,7 +3009,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             return i % 2 == 0
                 ? await StoreOn(own).CancelAsync(location, "rep-a", pending)
                 : await StoreOn(own).SetLineAsync(
-                    location, "rep-a", pending, new OrderEntry(product.Id, 10 + i), LocationOrderState.Pending);
+                    new SetLineRequest(location, "rep-a", pending, new OrderEntry(product.Id, 10 + i), LocationOrderState.Pending));
         }));
         Assert.All(endings.Where((_, i) => i % 2 == 0), ending => Assert.Equal(DraftOrderStatus.Done, ending.Status));
         Assert.Equal(LocationOrderState.Cancelled,
@@ -3912,7 +3912,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int order = Assert.Single(starts.Select(start => start.OrderId).OfType<int>().Distinct());
         foreach (Guid product in products)
             Assert.Equal(DraftOrderStatus.Done,
-                (await RunAsync((store, taker) => store.SetLineAsync(location, taker, order, new OrderEntry(product, 3m)))).Status);
+                (await RunAsync((store, taker) => store.SetLineAsync(
+                    new SetLineRequest(location, taker, order, new OrderEntry(product, 3m))))).Status);
 
         ReviewedLine[] reviewed = [.. products.Select(product => new ReviewedLine(product, 3m, 2m))];
         DraftOrderResult[] placed = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => RunAsync((store, taker) =>
@@ -4202,7 +4203,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             [new(spf30, 1m, UnitOfMeasure.Each), new(aftersun, 1m, UnitOfMeasure.Each)])).Id!.Value;
         int second = (await Store(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(spf30, 2m))).OrderId!.Value;
         Assert.Empty((await Store(db).ReadAsync(location, "rep-a", second)).Order!.Offers);
-        await Store(db).SetLineAsync(location, "rep-a", second, new OrderEntry(aftersun, 2m));
+        await Store(db).SetLineAsync(new SetLineRequest(location, "rep-a", second, new OrderEntry(aftersun, 2m)));
         DraftOrderOffer applied = Assert.Single((await Store(db).ReadAsync(location, "rep-a", second)).Order!.Offers);
         Assert.Equal((bundle, 2m, 6m), (applied.PromotionId, applied.Quantity, applied.Discount));
         Assert.Equal(DraftOrderStatus.Done, (await Store(db).SubmitAsync(
@@ -4214,13 +4215,13 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, category));
         int mix = (await promotions.AddMixAndMatchAsync(new NewMixAndMatch("Any 3", 3, 18m, null, category, []))).Id!.Value;
         int third = (await Store(db).StartAsync(location, "rep-a", Guid.NewGuid(), new OrderEntry(aftersun, 3m))).OrderId!.Value;
-        await Store(db).SetLineAsync(location, "rep-a", third, new OrderEntry(spf30, 1m));
+        await Store(db).SetLineAsync(new SetLineRequest(location, "rep-a", third, new OrderEntry(spf30, 1m)));
         applied = Assert.Single((await Store(db).ReadAsync(location, "rep-a", third)).Order!.Offers);
         Assert.Equal((mix, 1m, 8m), (applied.PromotionId, applied.Quantity, applied.Discount));
         Assert.Equal(DraftOrderStatus.Done, (await Store(db).SubmitAsync(
             location, "rep-a", third, [new(spf30, 1m, 10m), new(aftersun, 3m, 8m)], [new(mix, 1m, 8m)])).Status);
         Assert.Equal(DraftOrderStatus.Done, (await Store(db).SetLineAsync(
-            location, "rep-a", third, new OrderEntry(spf30, 2m), LocationOrderState.Pending)).Status);
+            new SetLineRequest(location, "rep-a", third, new OrderEntry(spf30, 2m), LocationOrderState.Pending))).Status);
         Assert.Equal([1m, 2m], await db.Set<OfferMatch>().Select(match => match.Quantity).OrderBy(q => q).ToListAsync());
 
         await db.CatalogItems.Where(item => item.Id == aftersun)
@@ -4315,7 +4316,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             var coverage = new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System);
             return await new DraftOrderStore(
                     own, coverage, new RepProductStore(own, TimeProvider.System), TestCutOff.FarAway(), TimeProvider.System)
-                .SetLineAsync(location, "rep-a", order, new OrderEntry(product, 10 + i), LocationOrderState.Pending);
+                .SetLineAsync(new SetLineRequest(location, "rep-a", order, new OrderEntry(product, 10 + i), LocationOrderState.Pending));
         }));
 
         Assert.Equal(3, (await Task.WhenAll(acceptances)).Sum());

@@ -166,13 +166,14 @@ internal static class BuyerPlacedOrders
             }
 
             return await store.SetLineAsync(
-                locationId,
-                buyer,
-                orderId,
-                new OrderEntry(productId, request.Quantity, request.Unit),
-                LocationOrderState.Pending,
-                price,
-                cancellationToken: token);
+                new SetLineRequest(
+                    locationId,
+                    buyer,
+                    orderId,
+                    new OrderEntry(productId, request.Quantity, request.Unit),
+                    LocationOrderState.Pending,
+                    price),
+                token);
         }, token);
 
     private static Task<IResult> RemoveLineAsync(HttpContext http, int orderId, Guid productId, OrderingDbContext db,

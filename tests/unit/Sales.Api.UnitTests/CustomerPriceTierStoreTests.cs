@@ -128,7 +128,7 @@ public sealed class CustomerPriceTierStoreTests : IAsyncLifetime
         Assert.Equal([9m, 8.50m], (await ReadAsync(draft)).Lines.Select(line => line.UnitPrice!.Value));
 
         Task<DraftOrderResult> AddAsync(decimal seen) =>
-            _orders.SetLineAsync(_shop, Colm, draft, Entry(_balm, 1), LocationOrderState.Pending, seen);
+            _orders.SetLineAsync(new SetLineRequest(_shop, Colm, draft, Entry(_balm, 1), LocationOrderState.Pending, seen));
     }
 
     [Fact]

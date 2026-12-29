@@ -200,7 +200,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         // A product does not replace itself, or one that does not exist.
         foreach (Guid replaced in new[] { _gauze, Guid.NewGuid(), _plasters })
             Assert.Equal(DraftOrderStatus.Done, (await _store.SetLineAsync(
-                _shop, Colm, order, new OrderEntry(_gauze, 4), replaces: replaced)).Status);
+                new SetLineRequest(_shop, Colm, order, new OrderEntry(_gauze, 4), Replaces: replaced))).Status);
         Assert.Equal([_gauze], await ReadReplacementsAsync());
         Assert.Equal(1, await _db.OrderReplacements.CountAsync());
         await _store.DeleteAsync(_shop, Colm, order);
@@ -291,7 +291,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         Assert.Equal(DraftOrderStatus.NotFound, (await _store.ReadAsync(_shop, Aoife, order)).Status);
         Assert.Equal(DraftOrderStatus.NotFound, (await _store.ReadAsync(_otherShop, Colm, order)).Status);
         Assert.Equal(DraftOrderStatus.NotFound, (await _store.SetLineAsync(
-            _shop, Aoife, order, new OrderEntry(_plasters, 1))).Status);
+            new SetLineRequest(_shop, Aoife, order, new OrderEntry(_plasters, 1)))).Status);
         Assert.Equal(DraftOrderStatus.Closed, (await _store.ReadAsync(_shop, Aoife, null)).Status);
 
         // Once the location is someone else's, the draft can only be deleted.
@@ -360,7 +360,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         Assert.Equal(DraftOrderStatus.NotFound, (await _store.ReadAsync(_shop, Aoife, order)).Status);
         Assert.Equal(DraftOrderStatus.NotFound, (await _store.CancelAsync(_shop, Aoife, order)).Status);
         Assert.Equal(DraftOrderStatus.NotFound, (await _store.SetLineAsync(
-            _shop, Aoife, order, new OrderEntry(_plasters, 1), LocationOrderState.Pending)).Status);
+            new SetLineRequest(_shop, Aoife, order, new OrderEntry(_plasters, 1), LocationOrderState.Pending))).Status);
 
         // The other rep's call is not Colm's to see.
         Assert.Null((await ReadAsync(order)).Low);
@@ -381,7 +381,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         foreach (LocationOrderState seen in Enum.GetValues<LocationOrderState>())
         {
             Assert.Equal(DraftOrderStatus.Closed, (await _store.SetLineAsync(
-                _shop, Colm, order, new OrderEntry(_plasters, 9), seen, 2m)).Status);
+                new SetLineRequest(_shop, Colm, order, new OrderEntry(_plasters, 9), seen, 2m))).Status);
             Assert.Equal(DraftOrderStatus.Closed,
                 (await _store.RemoveLineAsync(_shop, Colm, order, _plasters, seen)).Status);
         }
@@ -406,7 +406,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
             new BeforeSaveInterceptor(() => SetStateAsync(order, LocationOrderState.Accepted)));
 
         DraftOrderResult result = await StoreOn(db).SetLineAsync(
-            _shop, Colm, order, new OrderEntry(_plasters, 9), LocationOrderState.Pending);
+            new SetLineRequest(_shop, Colm, order, new OrderEntry(_plasters, 9), LocationOrderState.Pending));
 
         Assert.Equal(DraftOrderStatus.Closed, result.Status);
         LocationOrder stored = await ReadStoredAsync(order);
@@ -615,7 +615,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private async Task<DraftOrderStatus> SetKilogramsAsync(
         int order, decimal quantity, LocationOrderState state = LocationOrderState.Draft) =>
         (await _store.SetLineAsync(
-            _shop, Colm, order, new OrderEntry(_gauze, quantity, UnitOfMeasure.Kilogram), state)).Status;
+            new SetLineRequest(_shop, Colm, order, new OrderEntry(_gauze, quantity, UnitOfMeasure.Kilogram), state))).Status;
 
     private DraftOrderStore StoreOn(OrderingDbContext db) => new(
         db,
@@ -632,7 +632,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     }
 
     private async Task<DraftOrderStatus> SetAsync(int order, Guid product, int quantity) =>
-        (await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(product, quantity))).Status;
+        (await _store.SetLineAsync(new SetLineRequest(_shop, Colm, order, new OrderEntry(product, quantity)))).Status;
 
     private async Task<int> SubmitPlastersAsync()
     {
@@ -643,7 +643,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
 
     private async Task<DraftOrderStatus> SetPendingAsync(int order, Guid product, int quantity, decimal? seenPrice) =>
         (await _store.SetLineAsync(
-            _shop, Colm, order, new OrderEntry(product, quantity), LocationOrderState.Pending, seenPrice)).Status;
+            new SetLineRequest(_shop, Colm, order, new OrderEntry(product, quantity), LocationOrderState.Pending, seenPrice))).Status;
 
     private async Task<DraftOrderStatus> RemovePendingAsync(int order, Guid product) =>
         (await _store.RemoveLineAsync(_shop, Colm, order, product, LocationOrderState.Pending)).Status;
@@ -672,18 +672,18 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
 
         // Flag draft with trimmed note, then clear by unflagging.
         Assert.Equal(DraftOrderStatus.Done,
-            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "  Urgent delivery  ")).Status);
+            (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Colm, order, true, "  Urgent delivery  "))).Status);
         DraftOrder flagged = await ReadAsync(order);
         Assert.True(flagged.IsFlagged);
         Assert.Equal("Urgent delivery", flagged.FlagNote);
 
         Assert.Equal(DraftOrderStatus.NotFound,
-            (await _store.SetFlagAsync(_shop, Aoife, order, isFlagged: false, null)).Status);
+            (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Aoife, order, false, null))).Status);
         Assert.Equal(DraftOrderStatus.Closed,
-            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "Wrong state", LocationOrderState.Pending)).Status);
+            (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Colm, order, true, "Wrong state", LocationOrderState.Pending))).Status);
 
         Assert.Equal(DraftOrderStatus.Done,
-            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, "Ignored")).Status);
+            (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Colm, order, false, "Ignored"))).Status);
         DraftOrder unflagged = await ReadAsync(order);
         Assert.False(unflagged.IsFlagged);
         Assert.Null(unflagged.FlagNote);
@@ -691,20 +691,20 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         // Flag pending order and update note to blank.
         Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(order, [new(_plasters, 6, 2m)]));
         Assert.Equal(DraftOrderStatus.Done,
-            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "Check credit", LocationOrderState.Pending)).Status);
+            (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Colm, order, true, "Check credit", LocationOrderState.Pending))).Status);
         DraftOrder pendingFlagged = await ReadAsync(order);
         Assert.True(pendingFlagged.IsFlagged);
         Assert.Equal("Check credit", pendingFlagged.FlagNote);
 
         Assert.Equal(DraftOrderStatus.Done,
-            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: true, "   ", LocationOrderState.Pending)).Status);
+            (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Colm, order, true, "   ", LocationOrderState.Pending))).Status);
         Assert.Null((await ReadAsync(order)).FlagNote);
 
         // Once accepted (or past cut-off), flagging is refused.
         await _db.LocationOrders.Where(o => o.Id == order)
             .ExecuteUpdateAsync(o => o.SetProperty(x => x.State, LocationOrderState.Accepted));
         Assert.Equal(DraftOrderStatus.Closed,
-            (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, null, LocationOrderState.Pending)).Status);
+            (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Colm, order, false, null, LocationOrderState.Pending))).Status);
     }
 
     [Fact]
@@ -756,7 +756,7 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         Assert.Equal(DraftOrderStatus.Done, (await _store.RemoveLineAsync(_shop, Colm, order, _gauze)).Status);
         Assert.Equal(initialRevision, (await ReadStoredAsync(order)).Revision);
 
-        Assert.Equal(DraftOrderStatus.Done, (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, null)).Status);
+        Assert.Equal(DraftOrderStatus.Done, (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Colm, order, false, null))).Status);
         Assert.Equal(initialRevision, (await ReadStoredAsync(order)).Revision);
     }
 

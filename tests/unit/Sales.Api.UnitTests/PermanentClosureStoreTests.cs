@@ -109,7 +109,7 @@ public sealed class PermanentClosureStoreTests : IAsyncLifetime
         // The submitted order can still be changed, and is accepted at its cut-off.
         Assert.True((await _orders.ReadAsync(_shop, Colm, pending)).Order!.CanEdit);
         Assert.Equal(DraftOrderStatus.Done, (await _orders.SetLineAsync(
-            _shop, Colm, pending, new OrderEntry(_plasters, 7), LocationOrderState.Pending)).Status);
+            new SetLineRequest(_shop, Colm, pending, new OrderEntry(_plasters, 7), LocationOrderState.Pending))).Status);
         _clock.Advance(TimeSpan.FromDays(2));
         await new OrderAcceptanceStore(_db, TestCutOff.At(17, _clock), _clock).AcceptDueAsync();
         Assert.Equal(

@@ -172,7 +172,7 @@ public sealed class QuantityBreakStoreTests : IAsyncLifetime
 
         Task<DraftOrderResult> SetAsync(Guid product, decimal quantity, LocationOrderState state, decimal? seen = null) =>
             _orders.SetLineAsync(
-                _shop, Colm, order, new OrderEntry(product, quantity, UnitOfMeasure.Each), state, seen);
+                new SetLineRequest(_shop, Colm, order, new OrderEntry(product, quantity, UnitOfMeasure.Each), state, seen));
     }
 
     [Fact]

@@ -103,13 +103,14 @@ internal static class DraftOrderEndpoints
         DraftOrderStore store,
         CancellationToken cancellationToken) =>
         Describe(await store.SetLineAsync(
-            locationId,
-            user.FindFirstValue("sub")!,
-            orderId,
-            new OrderEntry(productId, request.Quantity, request.Unit),
-            request.State,
-            request.UnitPrice,
-            request.Replaces,
+            new SetLineRequest(
+                locationId,
+                user.FindFirstValue("sub")!,
+                orderId,
+                new OrderEntry(productId, request.Quantity, request.Unit),
+                request.State,
+                request.UnitPrice,
+                request.Replaces),
             cancellationToken));
 
     private static async Task<IResult> RemoveLineAsync(
@@ -139,13 +140,14 @@ internal static class DraftOrderEndpoints
             return ValidationProblems.SingleField(
                 nameof(OverridePrice.Reason), $"Give a reason of up to {CallLimits.MaxOverrideReasonLength} characters.");
         return Describe(await store.OverridePriceAsync(
-            locationId,
-            user.FindFirstValue("sub")!,
-            orderId,
-            productId,
-            request.Price,
-            reason,
-            request.State,
+            new PriceOverrideRequest(
+                locationId,
+                user.FindFirstValue("sub")!,
+                orderId,
+                productId,
+                request.Price,
+                reason,
+                request.State),
             cancellationToken));
     }
 
@@ -201,7 +203,8 @@ internal static class DraftOrderEndpoints
                 nameof(SetFlag.Note), $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
 
         return Describe(await store.SetFlagAsync(
-            locationId, user.FindFirstValue("sub")!, orderId, request.IsFlagged, note, request.State, cancellationToken));
+            new OrderFlagRequest(locationId, user.FindFirstValue("sub")!, orderId, request.IsFlagged, note, request.State),
+            cancellationToken));
     }
 
     private static async Task<IResult> SubmitAsync(

@@ -192,7 +192,7 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
         Assert.Equal((LocationOrderState.Pending, 5), (stored.State, Assert.Single(stored.Lines).Quantity));
 
         async Task<DraftOrderStatus> SetAsync(int quantity) => (await store.SetLineAsync(
-            _shop, Colm, order, new OrderEntry(_product, quantity), LocationOrderState.Pending)).Status;
+            new SetLineRequest(_shop, Colm, order, new OrderEntry(_product, quantity), LocationOrderState.Pending))).Status;
     }
 
     [Fact]

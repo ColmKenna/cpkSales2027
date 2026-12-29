@@ -266,7 +266,7 @@ public sealed class MultiBranchOrderStoreTests : IAsyncLifetime
         var more = new OrderEntry(balm, 6m, UnitOfMeasure.Each);
 
         await AssertDraftAsync(canEdit: true, canOpenMaster: true);
-        Assert.Equal(DraftOrderStatus.Done, (await orders.SetLineAsync(bray, Colm, id, more)).Status);
+        Assert.Equal(DraftOrderStatus.Done, (await orders.SetLineAsync(new SetLineRequest(bray, Colm, id, more))).Status);
 
         // That is only for this order. Another one there, and the branch's own rep, follow the usual rules.
         Assert.Equal(DraftOrderStatus.Closed, (await orders.ReadAsync(bray, Colm, null)).Status);
@@ -276,7 +276,7 @@ public sealed class MultiBranchOrderStoreTests : IAsyncLifetime
         // It ends when the branch leaves the chain, closes, or the rep loses the Master Location.
         await SetMasterAsync(null);
         await AssertDraftAsync(canEdit: false, canOpenMaster: true);
-        Assert.Equal(DraftOrderStatus.Closed, (await orders.SetLineAsync(bray, Colm, id, more)).Status);
+        Assert.Equal(DraftOrderStatus.Closed, (await orders.SetLineAsync(new SetLineRequest(bray, Colm, id, more))).Status);
         await SetMasterAsync(_master);
         var closures = new PermanentClosureStore(_db, _clock);
         await closures.SetAsync(_customer, bray, true, "office");

@@ -1137,7 +1137,7 @@ public sealed class PromotionTests : IAsyncLifetime
         Assert.Single((await _store.RemoveLineAsync(_shop, Colm, order, _spf30, state)).LostOffers!);
 
         Task<DraftOrderResult> ChangeAsync(decimal quantity) =>
-            _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_spf30, quantity), state);
+            _store.SetLineAsync(new SetLineRequest(_shop, Colm, order, new OrderEntry(_spf30, quantity), state));
     }
 
     [Fact]
@@ -1150,9 +1150,9 @@ public sealed class PromotionTests : IAsyncLifetime
         await SetAsync(order, _aftersun, 2m);
 
         // The larger threshold replaces the smaller one, and the other way round the larger one is lost.
-        DraftOrderResult result = await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_spf30, 21m));
+        DraftOrderResult result = await _store.SetLineAsync(new SetLineRequest(_shop, Colm, order, new OrderEntry(_spf30, 21m)));
         Assert.Null(result.LostOffers);
-        result = await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_spf30, 11m));
+        result = await _store.SetLineAsync(new SetLineRequest(_shop, Colm, order, new OrderEntry(_spf30, 11m)));
         Assert.Equal("Spend 200", Assert.Single(result.LostOffers!).Terms!.Name);
 
         result = await _store.RemoveLineAsync(_shop, Colm, order, _aftersun);
@@ -1282,11 +1282,12 @@ public sealed class PromotionTests : IAsyncLifetime
     private async Task SetAsync(
         int order, Guid product, decimal quantity, LocationOrderState state = LocationOrderState.Draft) =>
         Assert.Equal(DraftOrderStatus.Done, (await _store.SetLineAsync(
-            _shop, Colm, order, new OrderEntry(product, quantity), state)).Status);
+            new SetLineRequest(_shop, Colm, order, new OrderEntry(product, quantity), state))).Status);
 
     private async Task<DraftOrderStatus> OverrideAsync(
         int order, decimal price, LocationOrderState state = LocationOrderState.Draft) =>
-        (await _store.OverridePriceAsync(_shop, Colm, order, _spf30, price, "Loyal customer", state)).Status;
+        (await _store.OverridePriceAsync(
+            new PriceOverrideRequest(_shop, Colm, order, _spf30, price, "Loyal customer", state))).Status;
 
     private async Task<DraftOrderStatus> SubmitAsync(
         int order, IReadOnlyCollection<ReviewedLine> lines, params ReviewedOffer[] offers) =>

@@ -10,50 +10,48 @@ internal sealed partial class DraftOrderStore
     ///     Starts an order without a call, with a product that the rep gives free of charge. Starting it again with the
     ///     same submission id changes that line on the first one instead.
     /// </summary>
-    public async Task<DraftOrderResult> StartFreeAsync(
+    public Task<DraftOrderResult> StartFreeAsync(
         int locationId,
         string repId,
         Guid submissionId,
         OrderEntry entry,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunWithRetryAsync(canRetry => TryStartFreeOnceAsync(
+            locationId, repId, submissionId, entry, canRetry, cancellationToken));
+
+    private async Task<DraftOrderResult?> TryStartFreeOnceAsync(
+        int locationId,
+        string repId,
+        Guid submissionId,
+        OrderEntry entry,
+        bool canRetry,
+        CancellationToken cancellationToken)
     {
-        for (int attempt = 1; ; attempt++)
+        if (await FindStartedOrderAsync(repId, submissionId, cancellationToken) is { } started)
+            return await SetFreeLineAsync(locationId, repId, started, entry, cancellationToken: cancellationToken);
+        if (!await CanDraftAsync(locationId, repId, cancellationToken))
+            return new DraftOrderResult(DraftOrderStatus.Closed);
+
+        var order = new LocationOrder
         {
-            db.ChangeTracker.Clear();
-            if (await FindStartedOrderAsync(repId, submissionId, cancellationToken) is { } started)
-                return await SetFreeLineAsync(
-                    locationId, repId, started, entry, cancellationToken: cancellationToken);
-            if (!await CanDraftAsync(locationId, repId, cancellationToken))
-                return new DraftOrderResult(DraftOrderStatus.Closed);
+            LocationId = locationId,
+            RepId = repId,
+            State = LocationOrderState.Draft,
+            CapturedAtUtc = timeProvider.GetUtcNow(),
+            SubmissionId = submissionId
+        };
+        DraftOrderStatus status = await GiveAsync(order, entry, cancellationToken);
 
-            var order = new LocationOrder
-            {
-                LocationId = locationId,
-                RepId = repId,
-                State = LocationOrderState.Draft,
-                CapturedAtUtc = timeProvider.GetUtcNow(),
-                SubmissionId = submissionId
-            };
-            DraftOrderStatus status = await GiveAsync(order, entry, cancellationToken);
+        // A copy of this request can have started the order since, and used up the allowance with it.
+        if (status == DraftOrderStatus.OverFreeAllowance && canRetry &&
+            await FindStartedOrderAsync(repId, submissionId, cancellationToken) is not null)
+            return null;
+        if (status != DraftOrderStatus.Done)
+            return new DraftOrderResult(status);
 
-            // A copy of this request can have started the order since, and used up the allowance with it.
-            if (status == DraftOrderStatus.OverFreeAllowance && attempt < MaxAttempts &&
-                await FindStartedOrderAsync(repId, submissionId, cancellationToken) is not null)
-                continue;
-            if (status != DraftOrderStatus.Done)
-                return new DraftOrderResult(status);
-
-            db.Add(order);
-            try
-            {
-                await db.SaveChangesAsync(cancellationToken);
-                return new DraftOrderResult(DraftOrderStatus.Done, order.Id);
-            }
-            catch (DbUpdateException) when (attempt < MaxAttempts)
-            {
-                // Another order of the rep's took from the allowance first, or it was a copy of this request.
-            }
-        }
+        db.Add(order);
+        await db.SaveChangesAsync(cancellationToken);
+        return new DraftOrderResult(DraftOrderStatus.Done, order.Id);
     }
 
     /// <summary>
@@ -70,7 +68,9 @@ internal sealed partial class DraftOrderStore
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
         ChangeAsync(
-            locationId, repId, orderId, state, (order, _) => GiveAsync(order, entry, cancellationToken), cancellationToken);
+            new OrderChangeOptions(locationId, repId, orderId, state),
+            (order, _) => GiveAsync(order, entry, cancellationToken),
+            cancellationToken);
 
     /// <summary>
     ///     Takes back what the rep gives of a product free of charge, which they can give again at once. Doing it again
@@ -84,7 +84,7 @@ internal sealed partial class DraftOrderStore
         Guid productId,
         LocationOrderState state = LocationOrderState.Draft,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, repId, orderId, state, (order, _) =>
+        ChangeAsync(new OrderChangeOptions(locationId, repId, orderId, state), (order, _) =>
         {
             if (FindLine(order, productId, isFree: true) is { } line)
             {
@@ -106,34 +106,55 @@ internal sealed partial class DraftOrderStore
         if (await FindVisibleAsync(order.LocationId, order.RepId, entry.ProductId, cancellationToken) is not { } product)
             return DraftOrderStatus.ProductUnavailable;
 
-        bool isSubmitted = order.State == LocationOrderState.Pending;
         LocationOrderLine? line = FindLine(order, entry.ProductId, isFree: true);
         bool givesMore = line is null || entry.Unit != line.Unit || entry.Quantity > line.Quantity;
+        if (ValidateFreeLine(order, line, product, entry, givesMore) is { } refusal)
+            return refusal;
+
+        DateOnly? givenOn = line?.GivenOn;
+        if (givesMore)
+        {
+            if (!await ReserveFreeAllowanceAsync(order, entry, cancellationToken))
+                return DraftOrderStatus.OverFreeAllowance;
+            givenOn = Today;
+        }
+
+        UpsertFreeLine(order, line, entry, givenOn);
+        return DraftOrderStatus.Done;
+    }
+
+    private static DraftOrderStatus? ValidateFreeLine(
+        LocationOrder order, LocationOrderLine? line, RepProduct product, OrderEntry entry, bool givesMore)
+    {
         if (givesMore && product.Availability != ProductAvailability.Discontinuing)
             return DraftOrderStatus.NotDiscontinuing;
 
+        bool isSubmitted = order.State == LocationOrderState.Pending;
         ProductMeasure measure = isSubmitted && line is not null ? MeasureOf(line, product) : product.Measure;
         if (CheckQuantity(entry, measure) is { } refusal)
             return refusal;
         if (line is null && CountLines(order) >= CallLimits.MaxOrderLines)
             return DraftOrderStatus.Full;
-        if (line is null && isSubmitted && HasOtherUnit(order, entry))
-            return DraftOrderStatus.Changed;
+        return line is null && isSubmitted && HasOtherUnit(order, entry) ? DraftOrderStatus.Changed : null;
+    }
 
-        DateOnly? givenOn = line?.GivenOn;
-        if (givesMore)
-        {
-            // Loading the rep before adding up makes saving fail when another order takes from the allowance meanwhile.
-            Rep rep = await db.Reps.SingleAsync(r => r.Id == order.RepId, cancellationToken);
-            decimal onOthers = await FreeThisMonth(order.RepId!)
-                .Where(l => l.OrderId != order.Id || l.ProductId != entry.ProductId)
-                .SumAsync(l => l.Quantity, cancellationToken);
-            if (entry.Quantity > rep.FreePerMonth - onOthers)
-                return DraftOrderStatus.OverFreeAllowance;
-            rep.FreeRevision++;
-            givenOn = Today;
-        }
+    private async Task<bool> ReserveFreeAllowanceAsync(
+        LocationOrder order, OrderEntry entry, CancellationToken cancellationToken)
+    {
+        // Loading the rep before adding up makes saving fail when another order takes from the allowance meanwhile.
+        Rep rep = await db.Reps.SingleAsync(r => r.Id == order.RepId, cancellationToken);
+        decimal onOthers = await FreeThisMonth(order.RepId!)
+            .Where(l => l.OrderId != order.Id || l.ProductId != entry.ProductId)
+            .SumAsync(l => l.Quantity, cancellationToken);
+        if (entry.Quantity > rep.FreePerMonth - onOthers)
+            return false;
+        rep.FreeRevision++;
+        return true;
+    }
 
+    private static void UpsertFreeLine(
+        LocationOrder order, LocationOrderLine? line, OrderEntry entry, DateOnly? givenOn)
+    {
         if (line is not null)
             (line.Quantity, line.Unit, line.GivenOn) = (entry.Quantity, entry.Unit, givenOn);
         else
@@ -144,9 +165,8 @@ internal sealed partial class DraftOrderStore
                 GivenOn = givenOn,
                 Quantity = entry.Quantity,
                 Unit = entry.Unit,
-                UnitPrice = isSubmitted ? 0m : null
+                UnitPrice = order.State == LocationOrderState.Pending ? 0m : null
             });
-        return DraftOrderStatus.Done;
     }
 
     private DateOnly Today => new BusinessCalendar(timeProvider).Today;

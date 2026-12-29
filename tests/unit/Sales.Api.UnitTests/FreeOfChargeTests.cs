@@ -71,12 +71,12 @@ public sealed class FreeOfChargeTests : IAsyncLifetime
         int revision = await ReadRevisionAsync(order);
         Assert.Equal(DraftOrderStatus.Done, await GiveAsync(order, 4m));
         Assert.Equal(revision, await ReadRevisionAsync(order));
-        await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_spf30, 7m));
+        await _store.SetLineAsync(new SetLineRequest(_shop, Colm, order, new OrderEntry(_spf30, 7m)));
         Assert.Equal([7m, 4m], (await ReadAsync(order)).Lines.Select(line => line.Quantity));
         await _store.RemoveLineAsync(_shop, Colm, order, _spf30);
         Assert.True(Assert.Single((await ReadAsync(order)).Lines).IsFree);
         Assert.Equal(DraftOrderStatus.Changed, (await _store.OverridePriceAsync(
-            _shop, Colm, order, _spf30, 1m, "Nothing to lower")).Status);
+            new PriceOverrideRequest(_shop, Colm, order, _spf30, 1m, "Nothing to lower"))).Status);
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public sealed class FreeOfChargeTests : IAsyncLifetime
     {
         int order = await StartAsync(6m);
         await GiveAsync(order, 4m);
-        await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_balm, 1m));
+        await _store.SetLineAsync(new SetLineRequest(_shop, Colm, order, new OrderEntry(_balm, 1m)));
         await SubmitAsync(order, new(_spf30, 6m, 10m), new(_spf30, 4m, 0m), new(_balm, 1m, 4m));
         await MarkAsync(_spf30, ProductAvailability.Unavailable);
 

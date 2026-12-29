@@ -18,13 +18,21 @@ internal sealed partial class DraftOrderStore
         IReadOnlyCollection<ReviewedLine> reviewed,
         IReadOnlyCollection<ReviewedOffer>? reviewedOffers = null,
         CancellationToken cancellationToken = default) =>
-        ChangeAsync(locationId, taker, orderId, LocationOrderState.Draft, (order, _) => FixAsync(
-            order,
-            taker,
-            (lines, offers) => reviewed.ToHashSet().SetEquals(lines) && (reviewedOffers ?? []).ToHashSet().SetEquals(offers),
-            cancellationToken), cancellationToken, order => order.State != LocationOrderState.Cancelled && reviewed.ToHashSet().SetEquals(order.Lines
-            .Where(line => line is { UnitPrice: not null, IsReward: false })
-            .Select(line => new ReviewedLine(line.ProductId, line.Quantity, line.UnitPrice!.Value))));
+        ChangeAsync(
+            new OrderChangeOptions(
+                locationId,
+                taker,
+                orderId,
+                LocationOrderState.Draft,
+                IsDoneAlready: order => order.State != LocationOrderState.Cancelled && reviewed.ToHashSet().SetEquals(order.Lines
+                    .Where(line => line is { UnitPrice: not null, IsReward: false })
+                    .Select(line => new ReviewedLine(line.ProductId, line.Quantity, line.UnitPrice!.Value)))),
+            (order, _) => FixAsync(
+                order,
+                taker,
+                (lines, offers) => reviewed.ToHashSet().SetEquals(lines) && (reviewedOffers ?? []).ToHashSet().SetEquals(offers),
+                cancellationToken),
+            cancellationToken);
 
     /// <summary>
     ///     Submits a draft without saving it: fixes its prices, units and offers and makes it pending. Unless it is Done,
@@ -89,25 +97,53 @@ internal sealed partial class DraftOrderStore
             return DraftOrderStatus.Changed;
 
         IReadOnlyList<OrderOffer> offers = [.. found.Where(offer => offer.Applies)];
+        ClearOfferLineOverrides(order, offers);
+        if (!MatchesReviewedSubmission(order, sold, offers, discountPercent, isReviewed))
+            return DraftOrderStatus.Changed;
 
-        // An offer takes no other discount, so a lower price from the rep ends here.
+        FixLinePrices(order, sold);
+        FixOffers(order, offers);
+        order.State = LocationOrderState.Pending;
+        order.SubmittedAtUtc = now;
+        return DraftOrderStatus.Done;
+    }
+
+    private static decimal ResolveLinePrice(LocationOrderLine line, IReadOnlyDictionary<Guid, RepProduct> sold) =>
+        line.IsFree ? 0m : sold[line.ProductId].PriceAt(line.Quantity);
+
+    // An offer takes no other discount, so a lower price from the rep ends here.
+    private static void ClearOfferLineOverrides(LocationOrder order, IReadOnlyList<OrderOffer> offers)
+    {
         HashSet<Guid> inOffer = [.. offers.SelectMany(offer => offer.ProductIds)];
         foreach (LocationOrderLine line in order.Lines.Where(line => IsPaid(line) && inOffer.Contains(line.ProductId)))
             ClearOverride(line);
+    }
 
-        if (order.Lines.Any(line => line.OverridePrice < DiscountAllowance.FloorFor(Resolve(line), discountPercent)))
-            return DraftOrderStatus.Changed;
-        if (!isReviewed(
-                [
-                    .. order.Lines.Select(line => new ReviewedLine(
-                        line.ProductId, line.Quantity, LowerOf(line.OverridePrice, Resolve(line))!.Value))
-                ],
-                [.. offers.Select(offer => new ReviewedOffer(offer.Promotion.Id, offer.Quantity, offer.Discount))]))
-            return DraftOrderStatus.Changed;
+    private static bool MatchesReviewedSubmission(
+        LocationOrder order,
+        IReadOnlyDictionary<Guid, RepProduct> sold,
+        IReadOnlyList<OrderOffer> offers,
+        decimal discountPercent,
+        Func<IReadOnlyList<ReviewedLine>, IReadOnlyList<ReviewedOffer>, bool> isReviewed)
+    {
+        if (order.Lines.Any(line =>
+                line.OverridePrice < DiscountAllowance.FloorFor(ResolveLinePrice(line, sold), discountPercent)))
+            return false;
+        ReviewedLine[] lines =
+        [
+            .. order.Lines.Select(line => new ReviewedLine(
+                line.ProductId, line.Quantity, LowerOf(line.OverridePrice, ResolveLinePrice(line, sold))!.Value))
+        ];
+        ReviewedOffer[] reviewedOffers =
+            [.. offers.Select(offer => new ReviewedOffer(offer.Promotion.Id, offer.Quantity, offer.Discount))];
+        return isReviewed(lines, reviewedOffers);
+    }
 
+    private static void FixLinePrices(LocationOrder order, IReadOnlyDictionary<Guid, RepProduct> sold)
+    {
         foreach (LocationOrderLine line in order.Lines)
         {
-            decimal price = Resolve(line);
+            decimal price = ResolveLinePrice(line, sold);
             if (line.OverridePrice < price)
                 (line.UnitPrice, line.PriceBeforeOverride) = (line.OverridePrice, price);
             else
@@ -116,12 +152,5 @@ internal sealed partial class DraftOrderStore
                 ClearOverride(line);
             }
         }
-
-        FixOffers(order, offers);
-        order.State = LocationOrderState.Pending;
-        order.SubmittedAtUtc = now;
-        return DraftOrderStatus.Done;
-
-        decimal Resolve(LocationOrderLine line) => line.IsFree ? 0m : sold[line.ProductId].PriceAt(line.Quantity);
     }
 }

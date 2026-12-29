@@ -92,9 +92,9 @@ public sealed class PriceOverrideTests : IAsyncLifetime
 
         Assert.Equal(DraftOrderStatus.BelowFloor, await OverrideAsync(order, 9.99m));
         Assert.Equal(DraftOrderStatus.Changed, (await _store.OverridePriceAsync(
-            _shop, Colm, order, _balm, 3m, "Not on the order")).Status);
+            new PriceOverrideRequest(_shop, Colm, order, _balm, 3m, "Not on the order"))).Status);
         Assert.Equal(DraftOrderStatus.NotFound, (await _store.OverridePriceAsync(
-            _shop, "rep-aoife", order, _spf30, 9.99m, "Another rep's")).Status);
+            new PriceOverrideRequest(_shop, "rep-aoife", order, _spf30, 9.99m, "Another rep's"))).Status);
     }
 
     [Fact]
@@ -117,7 +117,7 @@ public sealed class PriceOverrideTests : IAsyncLifetime
         Assert.Equal(DraftOrderStatus.Done, await OverrideAsync(order, 9.50m, pending));
         Assert.Equal((9.50m, 10m), ((await ReadStoredAsync(order)).UnitPrice, (await ReadStoredAsync(order)).PriceBeforeOverride));
         Assert.Equal(DraftOrderStatus.Done, (await _store.SetLineAsync(
-            _shop, Colm, order, new OrderEntry(_spf30, 8m), pending)).Status);
+            new SetLineRequest(_shop, Colm, order, new OrderEntry(_spf30, 8m), pending))).Status);
         Assert.Equal((9.50m, 8m), ((await ReadStoredAsync(order)).UnitPrice, (await ReadStoredAsync(order)).Quantity));
 
         // A smaller allowance leaves what is agreed already.
@@ -249,7 +249,8 @@ public sealed class PriceOverrideTests : IAsyncLifetime
 
     private async Task<DraftOrderStatus> OverrideAsync(
         int order, decimal price, LocationOrderState state = LocationOrderState.Draft) =>
-        (await _store.OverridePriceAsync(_shop, Colm, order, _spf30, price, "Match local competitor", state)).Status;
+        (await _store.OverridePriceAsync(
+            new PriceOverrideRequest(_shop, Colm, order, _spf30, price, "Match local competitor", state))).Status;
 
     private async Task<DraftOrderStatus> RemoveAsync(int order, LocationOrderState state = LocationOrderState.Draft) =>
         (await _store.RemoveOverrideAsync(_shop, Colm, order, _spf30, state)).Status;
@@ -259,7 +260,7 @@ public sealed class PriceOverrideTests : IAsyncLifetime
 
     private async Task SetQuantityAsync(int order, decimal quantity, UnitOfMeasure unit) => Assert.Equal(
         DraftOrderStatus.Done,
-        (await _store.SetLineAsync(_shop, Colm, order, new OrderEntry(_spf30, quantity, unit))).Status);
+        (await _store.SetLineAsync(new SetLineRequest(_shop, Colm, order, new OrderEntry(_spf30, quantity, unit)))).Status);
 
     private async Task<DraftOrderLine> ReadLineAsync(int order) =>
         Assert.Single((await _store.ReadAsync(_shop, Colm, order)).Order!.Lines);
