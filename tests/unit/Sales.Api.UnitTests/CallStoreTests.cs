@@ -504,6 +504,28 @@ public sealed class CallStoreTests : IAsyncLifetime
         Assert.Equal(changes, await _store.ReadChangesAsync(result.CallId!.Value, Colm));
     }
 
+    [Fact]
+    public async Task Should_KeepOnlyVisibleReplacements_When_SavingCallWithReplacedProducts()
+    {
+        Guid replacement = (await new CatalogStore(_db, TimeProvider.System).TryAddAsync("REP-1", "Replacement", 2m)).Item!.Id;
+        CallSubmission submission = PhoneCall() with
+        {
+            Order = [new OrderEntry(_plasters, 2)],
+            Replaced =
+            [
+                new ReplacedProduct(_plasters, replacement),
+                new ReplacedProduct(_plasters, replacement),
+                new ReplacedProduct(_codeine, replacement)
+            ]
+        };
+
+        SaveCallResult result = await SaveAsync(submission);
+
+        Assert.Equal(SaveCallStatus.Saved, result.Status);
+        OrderReplacement kept = Assert.Single(await _db.OrderReplacements.AsNoTracking().ToListAsync());
+        Assert.Equal((_plasters, replacement), (kept.ProductId, kept.ReplacementId));
+    }
+
     /// <summary>A phone Call that Colm recorded on a tablet, whose snapshot has only his shop.</summary>
     private async Task<CallSubmission> CapturedAsync(DateTimeOffset at, Guid[] stock, DateTimeOffset? takenAt = null)
     {
