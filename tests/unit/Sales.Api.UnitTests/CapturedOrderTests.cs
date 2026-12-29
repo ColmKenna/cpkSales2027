@@ -6,6 +6,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
@@ -224,6 +225,100 @@ public sealed class CapturedOrderTests : IAsyncLifetime
         Assert.Null(acceptedOutcome.CutOffAt);
         Assert.Empty(acceptedOutcome.OffSaleIds);
         Assert.Empty(acceptedOutcome.OversoldIds);
+    }
+
+    [Theory]
+    [InlineData(2026, 7, 15, 2026, 7, 1, 0)]
+    [InlineData(2026, 6, 30, 2026, 7, 1, 0)]
+    [InlineData(2025, 12, 31, 2026, 1, 15, 0)]
+    [InlineData(2026, 8, 1, 2026, 7, 31, 5)]
+    [InlineData(2027, 1, 1, 2026, 12, 31, 5)]
+    public void Should_ResetFreeAllowanceOnlyInLaterMonth_When_EvaluatingSnapshotPricesFreeOn(
+        int dayYear, int dayMonth, int dayDay, int takenYear, int takenMonth, int takenDay, int expected)
+    {
+        var day = new DateOnly(dayYear, dayMonth, dayDay);
+        var takenAt = new DateTimeOffset(takenYear, takenMonth, takenDay, 10, 0, 0, TimeSpan.Zero);
+
+        Assert.Equal((decimal)expected, SnapshotPrices.FreeOn(day, takenAt, remaining: 0m, perMonth: 5));
+    }
+
+    [Fact]
+    public async Task Should_ClampPastMonthTimestampForFreeAllowanceAndGivenOn_When_SavingCapturedOrder()
+    {
+        SnapshotContent initial = await CreateSnapshotStore().TakeAsync(Colm);
+        CapturedOrder backdated = NewOrder(
+            Guid.NewGuid(),
+            initial.Id,
+            initial.TakenAt.AddMonths(-1),
+            null,
+            [new CapturedLine(_freeDiscontinuing, 5m, UnitOfMeasure.Each, 0m, IsFree: true)]);
+
+        CapturedOrderResult saved = await _capturedOrders.SaveAsync(_shop, Colm.Id, backdated);
+        Assert.Equal(CapturedOrderStatus.Saved, saved.Status);
+
+        DateOnly? givenOn = await _db.LocationOrderLines
+            .Where(line => line.OrderId == saved.OrderId && line.IsFree)
+            .Select(line => line.GivenOn)
+            .SingleAsync();
+        Assert.Equal<DateOnly?>(new DateOnly(2026, 7, 1), givenOn);
+
+        SnapshotContent exhausted = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.Equal(0m, exhausted.Pricing.FreeRemaining);
+
+        CapturedOrder bypass = NewOrder(
+            Guid.NewGuid(),
+            exhausted.Id,
+            exhausted.TakenAt.AddMonths(-1),
+            null,
+            [new CapturedLine(_freeDiscontinuing, 1m, UnitOfMeasure.Each, 0m, IsFree: true)]);
+        Assert.Equal(CapturedOrderStatus.DoesNotAddUp,
+            (await _capturedOrders.SaveAsync(_shop, Colm.Id, bypass)).Status);
+    }
+
+    [Fact]
+    public async Task Should_RejectFuturePromotionBeforeMidnight_And_AllowLegitimatePostMidnightOrder()
+    {
+        int customer = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.CustomerId).SingleAsync();
+        var promotion = new SpendThresholdPromotion
+        {
+            Name = "Starts tomorrow",
+            NormalizedName = "STARTS TOMORROW",
+            StartsOn = new DateOnly(2026, 7, 2),
+            MinimumSpend = 50m,
+            OrderDiscount = 5m,
+            CreatedAtUtc = Morning,
+            Customers = { new PromotionCustomer { CustomerId = customer } }
+        };
+        _db.Promotions.Add(promotion);
+        await _db.SaveChangesAsync();
+
+        // 22:00 UTC is 23:00 Ireland time on 2026-07-01.
+        _clock.SetUtcNow(new DateTimeOffset(2026, 7, 1, 22, 0, 0, TimeSpan.Zero));
+        SnapshotContent snapshot = await CreateSnapshotStore().TakeAsync(Colm);
+
+        // Before midnight (23:30 Ireland time), a future timestamp cannot claim tomorrow's promotion.
+        _clock.SetUtcNow(new DateTimeOffset(2026, 7, 1, 22, 30, 0, TimeSpan.Zero));
+        CapturedOrder early = new(
+            Guid.NewGuid(),
+            new OfflineCapture(snapshot.Id, new DateTimeOffset(2026, 7, 2, 1, 0, 0, TimeSpan.Zero)),
+            null,
+            [new CapturedLine(_paid, 6m, UnitOfMeasure.Each, 10m)],
+            [new ReviewedOffer(promotion.Id, 1m, 5m)],
+            [],
+            IsFlagged: false,
+            FlagNote: null);
+        Assert.Equal(CapturedOrderStatus.DoesNotAddUp,
+            (await _capturedOrders.SaveAsync(_shop, Colm.Id, early)).Status);
+
+        // After midnight (02:00 Ireland time on 2026-07-02), a legitimate post-midnight order succeeds.
+        _clock.SetUtcNow(new DateTimeOffset(2026, 7, 2, 1, 0, 0, TimeSpan.Zero));
+        CapturedOrder afterMidnight = early with
+        {
+            SubmissionId = Guid.NewGuid(),
+            Captured = new OfflineCapture(snapshot.Id, new DateTimeOffset(2026, 7, 2, 0, 30, 0, TimeSpan.Zero))
+        };
+        Assert.Equal(CapturedOrderStatus.Saved,
+            (await _capturedOrders.SaveAsync(_shop, Colm.Id, afterMidnight)).Status);
     }
 
     private SnapshotStore CreateSnapshotStore()
