@@ -95,7 +95,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
     [BindProperty] public string? Channel { get; set; }
 
     // The browser counts a line break as one character but sends two.
-    [BindProperty] public string? PitchNotes { get; set => field = value?.ReplaceLineEndings("\n"); }
+    [BindProperty] public string? PitchNotes { get; set => field = CallFormHelpers.NormalizeLineEndings(value); }
 
     [BindProperty] public List<StockLine> Stock { get; set; } = [];
 
@@ -228,29 +228,8 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             return await ShowAsync(cancellationToken);
         }
 
-        ApiCallResult<SavedCallDto> result = await ReadAccessAsync(api.SaveCallAsync(
-            LocationId,
-            new SaveCallDto(
-                SubmissionId,
-                Channel!,
-                PitchNotes,
-                [.. Recorded.Select(line => new StockEntryDto(
-                    line.ProductId, ReadCount(line), line.IsLow, line.CountUnit))],
-                [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Amount, line.Unit))],
-                NoteEntries,
-                FollowUpOf,
-                [.. Order.SelectMany(line => line.Replaces.Distinct()
-                    .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))],
-                [.. ChosenOutcomes],
-                OneOffId)
-            {
-                RangeChanges =
-                [
-                    .. AddedRanges.Distinct().Select(id => new RangeChangeDto(id, RangeChangeKinds.Assign)),
-                    .. RemovedRanges.Distinct().Select(id => new RangeChangeDto(id, RangeChangeKinds.Remove))
-                ]
-            },
-            cancellationToken));
+        ApiCallResult<SavedCallDto> result = await ReadAccessAsync(
+            api.SaveCallAsync(LocationId, BuildSaveCallDto(), cancellationToken));
         if (result.Value is { } saved)
         {
             StatusMessage = $"{RecordedActivityDto.DescribeCall(saved.Channel, FollowUpOf is not null)} saved." +
@@ -259,10 +238,36 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             return RedirectToPage(thenBranches ? "./MultiBranchOrder" : "./LocationHub", new { LocationId });
         }
 
-        switch (result.StatusCode)
+        return await HandleSaveFailureAsync(result.StatusCode, cancellationToken);
+    }
+
+    private SaveCallDto BuildSaveCallDto() => new(
+        SubmissionId,
+        Channel!,
+        PitchNotes,
+        [.. Recorded.Select(line => new StockEntryDto(line.ProductId, ReadCount(line), line.IsLow, line.CountUnit))],
+        [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Amount, line.Unit))],
+        NoteEntries,
+        FollowUpOf,
+        [.. Order.SelectMany(line => line.Replaces.Distinct()
+            .Select(replaced => new ReplacedProductDto(replaced, line.ProductId)))],
+        [.. ChosenOutcomes],
+        OneOffId)
+    {
+        RangeChanges =
+        [
+            .. AddedRanges.Distinct().Select(id => new RangeChangeDto(id, RangeChangeKinds.Assign)),
+            .. RemovedRanges.Distinct().Select(id => new RangeChangeDto(id, RangeChangeKinds.Remove))
+        ]
+    };
+
+    private async Task<IActionResult> HandleSaveFailureAsync(
+        HttpStatusCode? statusCode, CancellationToken cancellationToken)
+    {
+        switch (statusCode)
         {
             case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest:
-                return StaffAccessFilter.Failure(result.StatusCode);
+                return StaffAccessFilter.Failure(statusCode);
             case HttpStatusCode.NotFound or HttpStatusCode.Gone:
                 // Showing the page again says that the location is no longer the rep's, or closed.
                 break;
@@ -291,43 +296,53 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
     private async Task<IActionResult> ShowWithoutClosedChoicesAsync(CancellationToken cancellationToken)
     {
         IActionResult page = await ShowAsync(cancellationToken);
-        if (ChosenOneOff is { IsWaiting: false } made)
-        {
-            VisitFor = null;
-            OneOffs = [.. OneOffs.Except([made])];
-            ErrorMessage = "The Call is not saved yet. The one-off visit that you chose was made or cancelled since." +
-                (OneOffs.Length > 0 ? " Choose again what this Call is for." : " Save the Call again as the usual visit.");
+        if (TryHandleClosedOneOff() || TryHandleClosedRanges())
             return page;
-        }
 
         CallCampaignDto[] closed = [.. Campaigns.Where(campaign => !campaign.IsWaiting)];
         foreach (CallCampaignDto campaign in closed)
             Outcomes.Remove(campaign.Campaign.Id);
         Campaigns = [.. Campaigns.Except(closed)];
-        int[] closedRanges = closed.Length > 0
-            ? []
-            :
-            [
-                .. AddedRanges.Where(id => FindRange(id) is not { CanAdd: true, IsWaiting: false }),
-                .. RemovedRanges.Where(id => FindRange(id) is not { IsAgreed: true, IsWaiting: false })
-            ];
-        if (closedRanges.Length > 0)
-        {
-            AddedRanges.RemoveAll(closedRanges.Contains);
-            RemovedRanges.RemoveAll(closedRanges.Contains);
-            ErrorMessage = "The Call is not saved yet. These Range changes can't be proposed any more, so they were taken off: " +
-                string.Join(", ", closedRanges.Select(DescribeRange)) +
-                ". Someone else proposed or decided one for the same Range, or the Range or the chain has changed. " +
-                "Save the Call again without them.";
-            return page;
-        }
-
         ErrorMessage = closed.Length == 0
             ? "The Call is not saved yet, because what you can choose here has changed. Check your choices and save it again."
             : "The Call is not saved yet. The visit for " +
               string.Join(" and ", closed.Select(campaign => $"\"{campaign.Campaign.Name}\"")) +
               " was made or cancelled since you chose an outcome, so that outcome was taken off. Save the Call again without it.";
         return page;
+    }
+
+    private bool TryHandleClosedOneOff()
+    {
+        if (ChosenOneOff is not { IsWaiting: false } made)
+            return false;
+
+        VisitFor = null;
+        OneOffs = [.. OneOffs.Except([made])];
+        ErrorMessage = "The Call is not saved yet. The one-off visit that you chose was made or cancelled since." +
+            (OneOffs.Length > 0 ? " Choose again what this Call is for." : " Save the Call again as the usual visit.");
+        return true;
+    }
+
+    private bool TryHandleClosedRanges()
+    {
+        if (Campaigns.Any(campaign => !campaign.IsWaiting))
+            return false;
+
+        int[] closedRanges =
+        [
+            .. AddedRanges.Where(id => FindRange(id) is not { CanAdd: true, IsWaiting: false }),
+            .. RemovedRanges.Where(id => FindRange(id) is not { IsAgreed: true, IsWaiting: false })
+        ];
+        if (closedRanges.Length == 0)
+            return false;
+
+        AddedRanges.RemoveAll(closedRanges.Contains);
+        RemovedRanges.RemoveAll(closedRanges.Contains);
+        ErrorMessage = "The Call is not saved yet. These Range changes can't be proposed any more, so they were taken off: " +
+            string.Join(", ", closedRanges.Select(DescribeRange)) +
+            ". Someone else proposed or decided one for the same Range, or the Range or the chain has changed. " +
+            "Save the Call again without them.";
+        return true;
     }
 
     /// <summary>Shows the form again: to search for products, or to change a call after its summary.</summary>
@@ -405,21 +420,27 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         if (Ordering is not { Measure: var measure } ordered)
             return page;
 
-        string? problem = (OrderUnit ?? Units.Each) == measure.Unit
-            ? measure.FindProblem(Units.Read(OrderQuantity))
-            : "How this product is sold has just changed. Check the quantity";
-        if (problem is not null)
+        if (ValidateOrderQuantity(measure) is { } problem)
         {
             ModelState.AddModelError(nameof(OrderQuantity), problem);
             return page;
         }
 
+        UpsertOrderLine(productId, ordered, measure.Unit, Units.Read(OrderQuantity)!.Value);
+        Ordering = null;
+        return page;
+    }
+
+    private string? ValidateOrderQuantity(MeasureDto measure) =>
+        (OrderUnit ?? Units.Each) == measure.Unit
+            ? measure.FindProblem(Units.Read(OrderQuantity))
+            : "How this product is sold has just changed. Check the quantity";
+
+    private void UpsertOrderLine(Guid productId, RepProductDto ordered, string unit, decimal quantity)
+    {
         OrderLine? line = FindOrdered(productId);
         if (line is null && !MakeRoomFor(productId))
-        {
-            Ordering = null;
-            return page;
-        }
+            return;
 
         // A Replacement may be new to the call, so the page has not read it on its own.
         Products.TryAdd(productId, ordered);
@@ -427,10 +448,8 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             Order.Add(line = new OrderLine { ProductId = productId });
         if (Replacing is { } original && !line.Replaces.Contains(original.Id))
             line.Replaces.Add(original.Id);
-        line.Quantity = Units.Format(Units.Read(OrderQuantity)!.Value);
-        line.Unit = measure.Unit;
-        Ordering = null;
-        return page;
+        line.Quantity = Units.Format(quantity);
+        line.Unit = unit;
     }
 
     public Task<IActionResult> OnPostRemoveOrderAsync(Guid productId, CancellationToken cancellationToken)
@@ -522,7 +541,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
     private IEnumerable<Guid> ProductIds =>
         Stock.Select(line => line.ProductId).Union(Order.Select(line => line.ProductId));
 
-    internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
+    internal static string CountField(int index) => CallFormHelpers.CountField(index);
 
     internal static string ReplacesField(int index) => $"{nameof(Order)}[{index}].{nameof(OrderLine.Replaces)}";
 
@@ -536,8 +555,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         if (AsksVisitFor && Channel == InPerson && OneOffId is null && VisitFor != UsualVisit)
             ModelState.AddModelError(nameof(VisitFor), "Choose what this Call is for.");
 
-        if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 && !ChosenOutcomes.Any() && !HasRangeChanges &&
-                 (Channel == InPerson ? Stock.All(line => line.IsBlank) : !Recorded.Any()))
+        if (!HasRecordedContent())
             ModelState.AddModelError(
                 nameof(PitchNotes),
                 (Channel == InPerson
@@ -550,13 +568,18 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
                 nameof(AddRangeId), $"Propose up to {CallLimits.MaxRangeChanges} Range changes on one Call.");
 
         for (int i = 0; i < Stock.Count; i++)
-        {
             if (FindCountProblem(Stock[i]) is { } problem)
                 ModelState.AddModelError(CountField(i), problem);
-        }
 
         ValidateNotes();
     }
+
+    private bool HasRecordedContent() =>
+        !string.IsNullOrWhiteSpace(PitchNotes) ||
+        CompetitorNotes.Count > 0 ||
+        ChosenOutcomes.Any() ||
+        HasRangeChanges ||
+        (Channel == InPerson ? Stock.Any(line => !line.IsBlank) : Recorded.Any());
 
     private string? FindCountProblem(StockLine line) =>
         CallValidation.CountProblem(line.Count, line.CountUnit,
@@ -564,14 +587,48 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
 
     internal static decimal? ReadCount(StockLine line) => Units.ReadCount(line.Count, line.CountUnit);
 
+    private sealed record Wave1Reads(
+        Task<ApiCallResult<RepLocationDto>> Hub,
+        Task<ApiCallResult<RepProductDto[]>>? Products,
+        Task<ApiCallResult<LowStockLevelDto[]>>? Levels,
+        Task<ApiCallResult<RepProductDto[]>>? Linked,
+        Task<ApiCallResult<RepCategoryDto[]>>? Categories,
+        Task<ApiCallResult<RepProductMatchesDto>>? Found);
+
     /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
     /// <param name="replacesId">The product that the rep orders that one instead of, if any.</param>
     private async Task<IActionResult> ShowAsync(
         CancellationToken cancellationToken, Guid? orderingId = null, Guid? replacesId = null)
     {
         bool isGet = HttpMethods.IsGet(Request.Method);
-        Task<ApiCallResult<RepLocationDto>> hubTask = api.GetRepLocationAsync(LocationId, cancellationToken);
+        Wave1Reads wave1 = StartWave1Tasks(isGet, cancellationToken);
+        await AwaitAllAsync(wave1.Hub, wave1.Products, wave1.Levels, wave1.Linked, wave1.Categories, wave1.Found);
 
+        (RepLocationDto? hub, IActionResult? hubFailure) = await ReadOrFailAsync(wave1.Hub);
+        if (hubFailure is not null)
+            return hubFailure;
+        Hub = hub!;
+
+        if (Hub.IsAssigned && await LoadAssignedAsync(cancellationToken) is { } assignedFailure)
+            return assignedFailure;
+
+        (Task<ApiCallResult<RepProductDto[]>>? productsTask, Task<ApiCallResult<LowStockLevelDto[]>>? levelsTask) =
+            isGet ? await LoadGetProductsAndLevelsAsync(cancellationToken) : (wave1.Products, wave1.Levels);
+        if (await ApplyWave1ResultsAsync(wave1, productsTask, levelsTask) is { } failure)
+            return failure;
+
+        SyncStockUnits();
+        ApplyOrderingPopover(orderingId, replacesId);
+        if (!IsReview)
+            ClearMissingCategories();
+
+        ForgetSentValues();
+        return Page();
+    }
+
+    private Wave1Reads StartWave1Tasks(bool isGet, CancellationToken cancellationToken)
+    {
+        Task<ApiCallResult<RepLocationDto>> hubTask = api.GetRepLocationAsync(LocationId, cancellationToken);
         Guid[] productIds = isGet ? [] : [.. ProductIds];
         Task<ApiCallResult<RepProductDto[]>>? productsTask = productIds.Length > 0
             ? api.GetRepProductsAsync(LocationId, productIds, cancellationToken)
@@ -579,119 +636,92 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         Task<ApiCallResult<LowStockLevelDto[]>>? levelsTask = !isGet && !IsReview && Stock.Count > 0
             ? api.GetLowStockLevelsAsync(LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken)
             : null;
-        Guid[] linkedIds = isGet
-            ? []
-            : [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(productIds)];
-        Task<ApiCallResult<RepProductDto[]>>? linkedTask = linkedIds.Length > 0
-            ? api.GetRepProductsAsync(LocationId, linkedIds, cancellationToken)
-            : null;
+        Task<ApiCallResult<RepProductDto[]>>? linkedTask = isGet
+            ? null
+            : StartNoteProductsTask(productIds, cancellationToken);
         Task<ApiCallResult<RepCategoryDto[]>>? categoriesTask =
             !IsReview || CompetitorNotes.Any(note => note.CategoryId is not null)
-                ? api.GetRepCategoriesAsync(cancellationToken)
+                ? StartCategoriesTask(cancellationToken)
                 : null;
         Task<ApiCallResult<RepProductMatchesDto>>? foundTask =
             !IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null)
                 ? api.FindRepProductsAsync(LocationId, ProductSearch, ProductCategoryId, null, ProductCursor, cancellationToken)
                 : null;
+        return new Wave1Reads(hubTask, productsTask, levelsTask, linkedTask, categoriesTask, foundTask);
+    }
 
-        List<Task> wave1 = [hubTask];
-        if (productsTask is not null)
-            wave1.Add(productsTask);
-        if (levelsTask is not null)
-            wave1.Add(levelsTask);
-        if (linkedTask is not null)
-            wave1.Add(linkedTask);
-        if (categoriesTask is not null)
-            wave1.Add(categoriesTask);
-        if (foundTask is not null)
-            wave1.Add(foundTask);
-        if (wave1.Count > 1)
-            await Task.WhenAll(wave1);
+    private async Task<(Task<ApiCallResult<RepProductDto[]>>? Products, Task<ApiCallResult<LowStockLevelDto[]>>? Levels)>
+        LoadGetProductsAndLevelsAsync(CancellationToken cancellationToken)
+    {
+        Guid[] productIds = [.. ProductIds];
+        Task<ApiCallResult<RepProductDto[]>>? productsTask = productIds.Length > 0
+            ? api.GetRepProductsAsync(LocationId, productIds, cancellationToken)
+            : null;
+        Task<ApiCallResult<LowStockLevelDto[]>>? levelsTask = !IsReview && Stock.Count > 0
+            ? api.GetLowStockLevelsAsync(LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken)
+            : null;
+        await AwaitAllAsync(productsTask, levelsTask);
+        return (productsTask, levelsTask);
+    }
 
-        ApiCallResult<RepLocationDto> hub = RecordAccess(await hubTask);
-        if (hub.Value is null)
-            return StaffAccessFilter.Failure(hub.StatusCode);
-        Hub = hub.Value;
-
-        if (Hub.IsAssigned && await LoadAssignedAsync(cancellationToken) is { } failure)
-            return failure;
-
-        if (isGet)
-        {
-            productIds = [.. ProductIds];
-            if (productIds.Length > 0)
-                productsTask = api.GetRepProductsAsync(LocationId, productIds, cancellationToken);
-            if (!IsReview && Stock.Count > 0)
-                levelsTask = api.GetLowStockLevelsAsync(
-                    LocationId, Stock.Select(line => line.ProductId).Distinct(), cancellationToken);
-            if (productsTask is not null && levelsTask is not null)
-                await Task.WhenAll(productsTask, levelsTask);
-        }
-
+    private async Task<IActionResult?> ApplyWave1ResultsAsync(
+        Wave1Reads wave1,
+        Task<ApiCallResult<RepProductDto[]>>? productsTask,
+        Task<ApiCallResult<LowStockLevelDto[]>>? levelsTask)
+    {
         if (productsTask is not null)
         {
-            ApiCallResult<RepProductDto[]> products = RecordAccess(await productsTask);
-            if (products.Value is null)
-                return StaffAccessFilter.Failure(products.StatusCode);
-            Products = products.Value.ToDictionary(product => product.Id);
+            (RepProductDto[]? products, IActionResult? failure) = await ReadOrFailAsync(productsTask);
+            if (failure is not null)
+                return failure;
+            Products = products!.ToDictionary(product => product.Id);
         }
 
         if (levelsTask is not null)
+            LowStockLevels = CallFormHelpers.ToLowStockMap(await levelsTask);
+
+        if (await ApplyNoteProductsAsync(wave1.Linked) is { } linkedFailure)
+            return linkedFailure;
+        if (await ApplyCategoriesAsync(wave1.Categories) is { } categoriesFailure)
+            return categoriesFailure;
+
+        if (wave1.Found is not null)
         {
-            // The hint is only a help, so the rep can carry on without it.
-            ApiCallResult<LowStockLevelDto[]> levels = await levelsTask;
-            LowStockLevels = (levels.Value ?? []).ToDictionary(level => level.ProductId);
+            (RepProductMatchesDto? found, IActionResult? failure) = await ReadOrFailAsync(wave1.Found);
+            if (failure is not null)
+                return failure;
+            Found = found;
         }
 
-        if (linkedTask is not null)
-        {
-            ApiCallResult<RepProductDto[]> linked = RecordAccess(await linkedTask);
-            if (linked.Value is null)
-                return StaffAccessFilter.Failure(linked.StatusCode);
-            foreach (RepProductDto product in linked.Value)
-                Products[product.Id] = product;
-        }
+        return null;
+    }
 
-        // A count stays in the unit that the rep entered it in, even if the product's changes before the call is saved.
+    // A count stays in the unit that the rep entered it in, even if the product's changes before the call is saved.
+    private void SyncStockUnits()
+    {
         foreach (StockLine line in Stock)
-        {
             if (line.Unit is null || string.IsNullOrWhiteSpace(line.Count))
                 line.Unit = Products.GetValueOrDefault(line.ProductId)?.Measure.Unit ?? line.Unit;
-        }
+    }
 
-        // A product that the rep may no longer see or order has no popover. Its line says why.
-        if (orderingId is { } id)
-        {
-            Replacing = replacesId is { } originalId ? Products.GetValueOrDefault(originalId) : null;
-            RepProductDto? wanted = Products.GetValueOrDefault(id) ?? Replacing?.FindReplacement(id);
-            if (wanted is { IsOrderable: true })
-                Ordering = wanted;
-            else if (replacesId is not null)
-                ErrorMessage = "Nothing was added to the Draft Order, because that Replacement can no longer be ordered here.";
-        }
+    // A product that the rep may no longer see or order has no popover. Its line says why.
+    private void ApplyOrderingPopover(Guid? orderingId, Guid? replacesId)
+    {
+        if (orderingId is not { } id)
+            return;
 
-        if (categoriesTask is not null)
-        {
-            ApiCallResult<RepCategoryDto[]> categories = RecordAccess(await categoriesTask);
-            if (categories.Value is null)
-                return StaffAccessFilter.Failure(categories.StatusCode);
-            Categories = categories.Value;
-        }
+        Replacing = replacesId is { } originalId ? Products.GetValueOrDefault(originalId) : null;
+        RepProductDto? wanted = Products.GetValueOrDefault(id) ?? Replacing?.FindReplacement(id);
+        if (wanted is { IsOrderable: true })
+            Ordering = wanted;
+        else if (replacesId is not null)
+            ErrorMessage = "Nothing was added to the Draft Order, because that Replacement can no longer be ordered here.";
+    }
 
-        if (!IsReview)
-            ClearMissingCategories();
-
-        if (foundTask is not null)
-        {
-            ApiCallResult<RepProductMatchesDto> found = RecordAccess(await foundTask);
-            if (found.Value is null)
-                return StaffAccessFilter.Failure(found.StatusCode);
-            Found = found.Value;
-        }
-
-        ForgetSentValues();
-
-        return Page();
+    private static Task AwaitAllAsync(params Task?[] tasks)
+    {
+        Task[] pending = [.. tasks.OfType<Task>()];
+        return pending.Length > 1 ? Task.WhenAll(pending) : Task.CompletedTask;
     }
 
     private async Task<IActionResult?> LoadAssignedAsync(CancellationToken cancellationToken)
@@ -709,49 +739,41 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         Task<ApiCallResult<SuggestedStockDto>>? suggestedTask = FollowUpOf is null && !IsReview
             ? api.GetSuggestedStockAsync(LocationId, cancellationToken)
             : null;
+        await AwaitAllAsync(campaignsTask, oneOffsTask, rangesTask, startTask, suggestedTask);
 
-        List<Task> reads = [campaignsTask, oneOffsTask];
-        if (rangesTask is not null)
-            reads.Add(rangesTask);
-        if (startTask is not null)
-            reads.Add(startTask);
-        if (suggestedTask is not null)
-            reads.Add(suggestedTask);
-        await Task.WhenAll(reads);
+        (CallCampaignDto[]? campaigns, IActionResult? campaignsFailure) = await ReadOrFailAsync(campaignsTask);
+        if (campaignsFailure is not null)
+            return campaignsFailure;
+        Campaigns = campaigns!;
 
-        ApiCallResult<CallCampaignDto[]> campaigns = RecordAccess(await campaignsTask);
-        if (campaigns.Value is null)
-            return StaffAccessFilter.Failure(campaigns.StatusCode);
-        Campaigns = campaigns.Value;
-
-        ApiCallResult<CallOneOffDto[]> oneOffs = RecordAccess(await oneOffsTask);
-        if (oneOffs.Value is null)
-            return StaffAccessFilter.Failure(oneOffs.StatusCode);
-        OneOffs = oneOffs.Value;
+        (CallOneOffDto[]? oneOffs, IActionResult? oneOffsFailure) = await ReadOrFailAsync(oneOffsTask);
+        if (oneOffsFailure is not null)
+            return oneOffsFailure;
+        OneOffs = oneOffs!;
 
         if (rangesTask is not null)
         {
-            ApiCallResult<ReviewedRangeDto[]> ranges = RecordAccess(await rangesTask);
-            if (ranges.Value is null)
-                return StaffAccessFilter.Failure(ranges.StatusCode);
-            Ranges = ranges.Value;
+            (ReviewedRangeDto[]? ranges, IActionResult? rangesFailure) = await ReadOrFailAsync(rangesTask);
+            if (rangesFailure is not null)
+                return rangesFailure;
+            Ranges = ranges!;
         }
 
         if (startTask is not null)
         {
-            ApiCallResult<FollowUpStartDto> start = RecordAccess(await startTask);
-            if (start.Value is null)
-                return StaffAccessFilter.Failure(start.StatusCode);
-            Original = start.Value.Original;
-            SuggestOnNewForm(start.Value.NotChecked);
+            (FollowUpStartDto? start, IActionResult? startFailure) = await ReadOrFailAsync(startTask);
+            if (startFailure is not null)
+                return startFailure;
+            Original = start!.Original;
+            SuggestOnNewForm(start.NotChecked);
         }
         else if (suggestedTask is not null)
         {
-            ApiCallResult<SuggestedStockDto> suggested = RecordAccess(await suggestedTask);
-            if (suggested.Value is null)
-                return StaffAccessFilter.Failure(suggested.StatusCode);
-            LastCheckedAt = suggested.Value.LastCheckedAt;
-            SuggestOnNewForm(suggested.Value.Items);
+            (SuggestedStockDto? suggested, IActionResult? suggestedFailure) = await ReadOrFailAsync(suggestedTask);
+            if (suggestedFailure is not null)
+                return suggestedFailure;
+            LastCheckedAt = suggested!.LastCheckedAt;
+            SuggestOnNewForm(suggested.Items);
         }
 
         return null;

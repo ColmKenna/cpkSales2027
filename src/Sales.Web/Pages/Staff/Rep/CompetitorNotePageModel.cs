@@ -21,7 +21,7 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
     public sealed class CompetitorNote
     {
         // The browser counts a line break as one character but sends two.
-        public string? Text { get; set => field = value?.ReplaceLineEndings("\n"); }
+        public string? Text { get; set => field = CallFormHelpers.NormalizeLineEndings(value); }
 
         public CompetitorNoteLink Link { get; set; }
         public List<Guid> ProductIds { get; set; } = [];
@@ -170,34 +170,53 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
         }
     }
 
-    /// <summary>
-    ///     Reads the notes' products that <see cref="Products" /> does not have yet. Returns what to answer instead of
-    ///     the page when that fails.
-    /// </summary>
-    private protected async Task<IActionResult?> LoadNoteProductsAsync(CancellationToken cancellationToken)
+    private protected Task<ApiCallResult<RepProductDto[]>>? StartNoteProductsTask(
+        IEnumerable<Guid> alreadyLoadedIds, CancellationToken cancellationToken)
     {
-        Guid[] linkedIds = [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(Products.Keys)];
-        if (linkedIds.Length == 0)
+        Guid[] linkedIds = [.. CompetitorNotes.SelectMany(note => note.ProductIds).Distinct().Except(alreadyLoadedIds)];
+        return linkedIds.Length == 0 ? null : Api.GetRepProductsAsync(PricedLocationId, linkedIds, cancellationToken);
+    }
+
+    private protected async Task<IActionResult?> ApplyNoteProductsAsync(Task<ApiCallResult<RepProductDto[]>>? task)
+    {
+        if (task is null)
             return null;
 
-        ApiCallResult<RepProductDto[]> linked = await Api.GetRepProductsAsync(PricedLocationId, linkedIds, cancellationToken);
-        if (linked.Value is null)
-            return StaffAccessFilter.Failure(linked.StatusCode);
-        foreach (RepProductDto product in linked.Value)
+        (RepProductDto[]? linked, IActionResult? failure) = await ReadOrFailAsync(task);
+        if (failure is not null)
+            return failure;
+
+        foreach (RepProductDto product in linked!)
             Products[product.Id] = product;
         return null;
     }
 
-    /// <summary>Returns what to answer instead of the page when reading them fails.</summary>
-    private protected async Task<IActionResult?> LoadCategoriesAsync(CancellationToken cancellationToken)
+    private protected Task<ApiCallResult<RepCategoryDto[]>> StartCategoriesTask(CancellationToken cancellationToken) =>
+        Api.GetRepCategoriesAsync(cancellationToken);
+
+    private protected async Task<IActionResult?> ApplyCategoriesAsync(Task<ApiCallResult<RepCategoryDto[]>>? task)
     {
-        ApiCallResult<RepCategoryDto[]> categories = await ReadAccessAsync(
-            Api.GetRepCategoriesAsync(cancellationToken));
-        if (categories.Value is null)
-            return StaffAccessFilter.Failure(categories.StatusCode);
-        Categories = categories.Value;
+        if (task is null)
+            return null;
+
+        (RepCategoryDto[]? categories, IActionResult? failure) = await ReadOrFailAsync(task);
+        if (failure is not null)
+            return failure;
+
+        Categories = categories!;
         return null;
     }
+
+    /// <summary>
+    ///     Reads the notes' products that <see cref="Products" /> does not have yet. Returns what to answer instead of
+    ///     the page when that fails.
+    /// </summary>
+    private protected Task<IActionResult?> LoadNoteProductsAsync(CancellationToken cancellationToken) =>
+        ApplyNoteProductsAsync(StartNoteProductsTask(Products.Keys, cancellationToken));
+
+    /// <summary>Returns what to answer instead of the page when reading them fails.</summary>
+    private protected Task<IActionResult?> LoadCategoriesAsync(CancellationToken cancellationToken) =>
+        ApplyCategoriesAsync(StartCategoriesTask(cancellationToken));
 
     /// <summary>The list cannot show a category that is archived, empty or restricted now, so the rep is told instead.</summary>
     private protected void ClearMissingCategories()

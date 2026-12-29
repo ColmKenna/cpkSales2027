@@ -29,7 +29,7 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
         public int Number { get; set; }
 
         // The browser counts a line break as one character but sends two.
-        public string? Text { get; set => field = value?.ReplaceLineEndings("\n"); }
+        public string? Text { get; set => field = CallFormHelpers.NormalizeLineEndings(value); }
 
         public bool Remove { get; set; }
     }
@@ -43,7 +43,7 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
     [BindProperty] public string? Channel { get; set; }
 
     // The browser counts a line break as one character but sends two.
-    [BindProperty] public string? PitchNotes { get; set => field = value?.ReplaceLineEndings("\n"); }
+    [BindProperty] public string? PitchNotes { get; set => field = CallFormHelpers.NormalizeLineEndings(value); }
 
     [BindProperty] public List<StockLine> Stock { get; set; } = [];
 
@@ -92,29 +92,38 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
             return Page();
         }
 
-        ApiCallResult<SavedCallDto> result = await ReadAccessAsync(api.CorrectCallAsync(
-            LocationId,
-            CallId,
-            new CorrectCallDto(Revision, Channel!, PitchNotes, [.. Kept.Select(ToEntry)],
-                [.. KeptNotes.Select(note => new CompetitorNoteTextDto(note.Number, note.Text))],
-                [.. Outcomes.Values.OfType<int>()],
-                [.. KeptRanges]),
-            cancellationToken));
+        ApiCallResult<SavedCallDto> result = await ReadAccessAsync(
+            api.CorrectCallAsync(LocationId, CallId, BuildCorrectCallDto(), cancellationToken));
         if (result.Value is not null)
         {
             StatusMessage = "Your changes to this Call are saved.";
             return RedirectToPage("./SavedCall", new { LocationId, CallId });
         }
 
+        return await HandleSaveFailureAsync(result.StatusCode, cancellationToken);
+    }
+
+    private CorrectCallDto BuildCorrectCallDto() => new(
+        Revision,
+        Channel!,
+        PitchNotes,
+        [.. Kept.Select(ToEntry)],
+        [.. KeptNotes.Select(note => new CompetitorNoteTextDto(note.Number, note.Text))],
+        [.. Outcomes.Values.OfType<int>()],
+        [.. KeptRanges]);
+
+    private async Task<IActionResult> HandleSaveFailureAsync(
+        HttpStatusCode? statusCode, CancellationToken cancellationToken)
+    {
         // The form can only show lines that are still on the call.
-        if (Revision != Call.Revision && result.StatusCode is null or >= HttpStatusCode.InternalServerError)
+        if (Revision != Call.Revision && statusCode is null or >= HttpStatusCode.InternalServerError)
             return ShowChanged();
 
-        switch (result.StatusCode)
+        switch (statusCode)
         {
             case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound
                 or HttpStatusCode.BadRequest:
-                return StaffAccessFilter.Failure(result.StatusCode);
+                return StaffAccessFilter.Failure(statusCode);
             case HttpStatusCode.Conflict:
                 return await LoadCallAsync(cancellationToken) ?? ShowChanged();
             case HttpStatusCode.UnprocessableEntity:
@@ -132,9 +141,9 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
         }
     }
 
-    internal static string CountField(int index) => $"{nameof(Stock)}[{index}].{nameof(StockLine.Count)}";
+    internal static string CountField(int index) => CallFormHelpers.CountField(index);
 
-    internal static string NoteField(int index) => $"{nameof(CompetitorNotes)}[{index}].{nameof(CompetitorNote.Text)}";
+    internal static string NoteField(int index) => CallFormHelpers.NoteTextField(index);
 
     /// <summary>The note as it is saved now, or null when it was removed after the form was made.</summary>
     internal SavedCompetitorNoteDto? FindSaved(CompetitorNote note) =>
@@ -154,9 +163,11 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
     ///     The lines that saving would keep. A phone call has no products that were not checked. One that is gone
     ///     already, because this form was saved before, counts as not checked when nothing was sent about it.
     /// </summary>
-    private IEnumerable<StockLine> Kept => Stock.Where(line => !line.Remove &&
+    private bool IsKept(StockLine line) => !line.Remove &&
         !(Channel == RecordCallModel.Phone &&
-            (FindSaved(line)?.IsNotChecked ?? (!line.IsLow && string.IsNullOrWhiteSpace(line.Count)))));
+            (FindSaved(line)?.IsNotChecked ?? (!line.IsLow && string.IsNullOrWhiteSpace(line.Count))));
+
+    private IEnumerable<StockLine> Kept => Stock.Where(IsKept);
 
     private IEnumerable<CompetitorNote> KeptNotes => CompetitorNotes.Where(note => !note.Remove);
 
@@ -175,12 +186,12 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
     private void Validate()
     {
         CallValidation.CheckDetails(ModelState, Channel, PitchNotes);
-
-        StockLine[] kept = [.. Kept];
-        foreach (StockLine line in kept)
+        for (int i = 0; i < Stock.Count; i++)
         {
-            if (FindSaved(line) is { } saved && CanChange(saved) && FindCountProblem(line, saved.Unit) is { } problem)
-                ModelState.AddModelError(CountField(Stock.IndexOf(line)), problem);
+            StockLine line = Stock[i];
+            if (IsKept(line) && FindSaved(line) is { } saved && CanChange(saved) &&
+                FindCountProblem(line, saved.Unit) is { } problem)
+                ModelState.AddModelError(CountField(i), problem);
         }
 
         for (int i = 0; i < CompetitorNotes.Count; i++)
@@ -190,15 +201,20 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
                 ModelState.AddModelError(NoteField(i), problem);
         }
 
-        // Calls from before their contents were recorded have nothing to lose.
-        bool hadSomething = Call.PitchNotes is not null || Call.CompetitorNotes.Length > 0 ||
-            Call.Outcomes.Length > 0 || Call.RangeReview is not null || Call.Stock.Any(line => !line.IsNotChecked);
-        if (ModelState.IsValid && hadSomething && string.IsNullOrWhiteSpace(PitchNotes) && !KeptNotes.Any() &&
-            !Outcomes.Values.OfType<int>().Any() && !KeptRanges.Any() &&
-            kept.Select(ToEntry).All(entry => entry is { Count: null, IsLow: false }))
+        if (ModelState.IsValid && HasOriginalContent() && !HasKeptContent())
             ErrorMessage = "Nothing is saved yet. A saved Call cannot be deleted, so keep at least one thing that " +
                 "you recorded: pitch notes, a competitor note, a campaign outcome, a Range change, a count or a Low mark.";
     }
+
+    // Calls from before their contents were recorded have nothing to lose.
+    private bool HasOriginalContent() =>
+        Call.PitchNotes is not null || Call.CompetitorNotes.Length > 0 ||
+        Call.Outcomes.Length > 0 || Call.RangeReview is not null || Call.Stock.Any(line => !line.IsNotChecked);
+
+    private bool HasKeptContent() =>
+        !string.IsNullOrWhiteSpace(PitchNotes) || KeptNotes.Any() ||
+        Outcomes.Values.OfType<int>().Any() || KeptRanges.Any() ||
+        Kept.Select(ToEntry).Any(entry => entry is not { Count: null, IsLow: false });
 
     private string? FindCountProblem(StockLine line, string unit) =>
         CallValidation.CountProblem(line.Count, unit,
@@ -207,23 +223,17 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
     /// <summary>Reads the call. Returns where to go instead when the rep cannot correct it.</summary>
     private async Task<IActionResult?> LoadCallAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<SavedCallRecordDto> result = await ReadAccessAsync(
+        (SavedCallRecordDto? call, IActionResult? failure) = await ReadOrFailAsync(
             api.GetSavedCallAsync(LocationId, CallId, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
+        if (failure is not null)
+            return failure;
 
-        Call = result.Value;
+        Call = call!;
         if (!Call.CanEdit)
             return RedirectToPage("./SavedCall", new { LocationId, CallId });
 
-        if (Call.Stock.Any(CanChange))
-        {
-            // The hint is only a help, so the rep can carry on without it.
-            ApiCallResult<LowStockLevelDto[]> levels = await api.GetLowStockLevelsAsync(
-                LocationId, Call.Stock.Where(CanChange).Select(line => line.ProductId), cancellationToken);
-            LowStockLevels = (levels.Value ?? []).ToDictionary(level => level.ProductId);
-        }
-
+        LowStockLevels = await CallFormHelpers.LoadLowStockLevelsAsync(
+            api, LocationId, Call.Stock.Where(CanChange).Select(line => line.ProductId), cancellationToken);
         return null;
     }
 
