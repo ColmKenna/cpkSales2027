@@ -42,6 +42,12 @@ internal static class ProductAvailabilityQueries
             (db.ProductRanges.Any(range => !range.IsArchived && range.Products.Any(link => link.ProductId == item.Id)) ||
              (!item.HasLeftRange && !db.RangeProducts.Any(link => link.ProductId == item.Id))));
 
+    /// <summary>Maps an off-sale product's availability state to the reason its order line cannot be supplied.</summary>
+    public static NotSuppliedReason ToNotSuppliedReason(this ProductAvailability availability) =>
+        availability == ProductAvailability.Unavailable
+            ? NotSuppliedReason.Retired
+            : NotSuppliedReason.NoActiveRange;
+
     /// <summary>
     ///     What is left of each product in run-out: the quantity that Head Office entered, less what has been ordered
     ///     since on pending and accepted orders and by customers in the public catalogue. It is worked out each time, so

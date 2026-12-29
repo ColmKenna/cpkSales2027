@@ -117,69 +117,24 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
         while (true)
         {
             db.ChangeTracker.Clear();
-            LocationOrder? order = await db.LocationOrders
-                .Include(o => o.Lines).ThenInclude(line => line.Product)
-                .Include(o => o.Replacements)
-                .Include(o => o.Offers).ThenInclude(offer => offer.Promotion)
-                .ThenInclude(promotion => ((BundlePromotion)promotion).Items)
-                .Include(o => o.Offers).ThenInclude(offer => offer.Matches)
-                .AsSplitQuery()
-                .SingleOrDefaultAsync(
-                    o => o.Id == orderId && o.State == expectedState, cancellationToken);
+            LocationOrder? order = await LoadOrderForAcceptanceAsync(orderId, expectedState, cancellationToken);
             if (order is null || (expectedRevision is { } seen && order.Revision != seen))
                 return false;
 
-            Guid[] productIds = [.. order.Lines.Select(line => line.ProductId)];
-            HashSet<Guid> kept = await db.KeptItems()
-                .Where(item => productIds.Contains(item.Id))
-                .Select(item => item.Id)
-                .ToHashSetAsync(cancellationToken);
+            HashSet<Guid> kept = await ReadKeptProductIdsAsync(order, cancellationToken);
             Dictionary<Guid, decimal> prices = order.Lines
                 .Where(line => line is { IsFree: false, IsReward: false })
                 .ToDictionary(line => line.ProductId, line => line.UnitPrice!.Value);
-            decimal spent = Spend();
-            foreach (LocationOrderLine line in order.Lines.Where(line => !kept.Contains(line.ProductId)).ToArray())
-                Remove(line, line.Product.MarkedAs == ProductAvailability.Unavailable
-                    ? NotSuppliedReason.Retired
-                    : NotSuppliedReason.NoActiveRange);
-            if (order.Lines.All(line => line.IsReward))
-                foreach (LocationOrderLine line in order.Lines.ToArray())
-                    Remove(line, NotSuppliedReason.OnlyRewardLeft);
+            decimal spentBeforeRemoval = CalculateSpend(order);
 
-            // What an offer takes off the total must not outlast the lines that it takes it off.
-            // A spend threshold comes last, because it counts what the others take off.
-            foreach (LocationOrderOffer offer in
-                     order.Offers.OrderBy(offer => offer.Promotion is SpendThresholdPromotion).ToArray())
-            {
-                bool isLeft;
-                if (offer.Promotion is BuyXGetYPromotion { RewardProductId: var rewardId })
-                    isLeft = order.Lines.Any(line => line.ProductId == rewardId);
-                else if (offer.Promotion is SpendThresholdPromotion threshold)
-                {
-                    decimal left = Spend();
-                    if (left < threshold.MinimumSpend)
-                        offer.Discount = decimal.Round(offer.Discount * left / spent, 2, MidpointRounding.AwayFromZero);
-                    offer.Discount = Math.Min(offer.Discount, Payable());
-                    isLeft = offer.Discount > 0m;
-                }
-                else
-                {
-                    offer.Discount = ShareOf(offer.Discount, UsedBy(offer));
-                    isLeft = offer.Discount > 0m;
-                }
-
-                if (!isLeft)
-                    order.Offers.Remove(offer);
-            }
+            RemoveUnavailableLines(order, kept, now);
+            AdjustOffers(order, kept, prices, spentBeforeRemoval);
 
             bool isAccepted = order.Lines.Count > 0;
             order.State = isAccepted ? LocationOrderState.Accepted : LocationOrderState.Cancelled;
             order.AcceptedAtUtc = isAccepted ? now : null;
             order.AttributedRepId = isAccepted
-                ? await db.OwnersNow()
-                    .Where(owner => owner.Location.Id == order.LocationId)
-                    .Select(owner => owner.RepId)
-                    .SingleOrDefaultAsync(cancellationToken)
+                ? await ReadAttributedRepIdAsync(order.LocationId, cancellationToken)
                 : null;
             int revision = order.Revision++;
             try
@@ -196,53 +151,133 @@ internal sealed class OrderAcceptanceStore(OrderingDbContext db, OrderCutOff cut
                 if (expectedRevision is not null)
                     return false;
             }
-
-            // What the order comes to before the rep lowered any price, and then what the customer pays, both without
-            // what a spend threshold takes off.
-            decimal Spend() =>
-                order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.PriceBeforeOverride ?? line.UnitPrice!.Value)) - SavedByOthers();
-
-            decimal Payable() => order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice!.Value)) - SavedByOthers();
-
-            decimal SavedByOthers() =>
-                order.Offers.Where(offer => offer.Promotion is not SpendThresholdPromotion).Sum(offer => offer.Discount);
-
-            static MatchedLine[] UsedBy(LocationOrderOffer offer) => offer.Promotion is BundlePromotion bundle
-                ? [.. bundle.Items.Select(item => new MatchedLine(item.ProductId, offer.Quantity * item.Quantity))]
-                : [.. offer.Matches.Select(match => new MatchedLine(match.ProductId, match.Quantity))];
-
-            decimal ShareOf(decimal discount, MatchedLine[] used)
-            {
-                decimal whole = CostOf(used), left = CostOf(used.Where(line => kept.Contains(line.ProductId)));
-                return left == whole
-                    ? discount
-                    : decimal.Round(discount * left / whole, 2, MidpointRounding.AwayFromZero);
-
-                decimal CostOf(IEnumerable<MatchedLine> lines) =>
-                    lines.Sum(line => Quantities.Cost(line.Quantity, prices[line.ProductId]));
-            }
-
-            void Remove(LocationOrderLine line, NotSuppliedReason reason)
-            {
-                order.Lines.Remove(line);
-                order.NotSuppliedLines.Add(new NotSuppliedLine
-                {
-                    ProductId = line.ProductId,
-                    IsFree = line.IsFree,
-                    IsReward = line.IsReward,
-                    Quantity = line.Quantity,
-                    Unit = line.Unit,
-
-                    // Submitting an order fixes the price of every line.
-                    UnitPrice = line.UnitPrice!.Value,
-                    Reason = reason,
-                    RemovedAtUtc = now
-                });
-                foreach (OrderReplacement replacement in
-                         order.Replacements.Where(r => r.ReplacementId == line.ProductId).ToArray())
-                    order.Replacements.Remove(replacement);
-            }
         }
+    }
+
+    private Task<LocationOrder?> LoadOrderForAcceptanceAsync(
+        int orderId, LocationOrderState expectedState, CancellationToken cancellationToken) =>
+        db.LocationOrders
+            .Include(o => o.Lines).ThenInclude(line => line.Product)
+            .Include(o => o.Replacements)
+            .Include(o => o.Offers).ThenInclude(offer => offer.Promotion)
+            .ThenInclude(promotion => ((BundlePromotion)promotion).Items)
+            .Include(o => o.Offers).ThenInclude(offer => offer.Matches)
+            .AsSplitQuery()
+            .SingleOrDefaultAsync(
+                o => o.Id == orderId && o.State == expectedState, cancellationToken);
+
+    private Task<HashSet<Guid>> ReadKeptProductIdsAsync(LocationOrder order, CancellationToken cancellationToken)
+    {
+        Guid[] productIds = [.. order.Lines.Select(line => line.ProductId)];
+        return db.KeptItems()
+            .Where(item => productIds.Contains(item.Id))
+            .Select(item => item.Id)
+            .ToHashSetAsync(cancellationToken);
+    }
+
+    private Task<string?> ReadAttributedRepIdAsync(int locationId, CancellationToken cancellationToken) =>
+        db.OwnersNow()
+            .Where(owner => owner.Location.Id == locationId)
+            .Select(owner => owner.RepId)
+            .SingleOrDefaultAsync(cancellationToken);
+
+    private static void RemoveUnavailableLines(LocationOrder order, HashSet<Guid> kept, DateTimeOffset now)
+    {
+        foreach (LocationOrderLine line in order.Lines.Where(line => !kept.Contains(line.ProductId)).ToArray())
+            RemoveOrderLine(order, line, line.Product.MarkedAs.ToNotSuppliedReason(), now);
+        if (order.Lines.All(line => line.IsReward))
+            foreach (LocationOrderLine line in order.Lines.ToArray())
+                RemoveOrderLine(order, line, NotSuppliedReason.OnlyRewardLeft, now);
+    }
+
+    private static void RemoveOrderLine(
+        LocationOrder order, LocationOrderLine line, NotSuppliedReason reason, DateTimeOffset now)
+    {
+        order.Lines.Remove(line);
+        order.NotSuppliedLines.Add(new NotSuppliedLine
+        {
+            ProductId = line.ProductId,
+            IsFree = line.IsFree,
+            IsReward = line.IsReward,
+            Quantity = line.Quantity,
+            Unit = line.Unit,
+
+            // Submitting an order fixes the price of every line.
+            UnitPrice = line.UnitPrice!.Value,
+            Reason = reason,
+            RemovedAtUtc = now
+        });
+        foreach (OrderReplacement replacement in
+                 order.Replacements.Where(r => r.ReplacementId == line.ProductId).ToArray())
+            order.Replacements.Remove(replacement);
+    }
+
+    private static void AdjustOffers(
+        LocationOrder order,
+        HashSet<Guid> kept,
+        Dictionary<Guid, decimal> prices,
+        decimal spentBeforeRemoval)
+    {
+        // What an offer takes off the total must not outlast the lines that it takes it off.
+        // A spend threshold comes last, because it counts what the others take off.
+        foreach (LocationOrderOffer offer in
+                 order.Offers.OrderBy(offer => offer.Promotion is SpendThresholdPromotion).ToArray())
+            if (!ShouldKeepOffer(order, offer, kept, prices, spentBeforeRemoval))
+                order.Offers.Remove(offer);
+    }
+
+    private static bool ShouldKeepOffer(
+        LocationOrder order,
+        LocationOrderOffer offer,
+        HashSet<Guid> kept,
+        Dictionary<Guid, decimal> prices,
+        decimal spentBeforeRemoval)
+    {
+        if (offer.Promotion is BuyXGetYPromotion { RewardProductId: var rewardId })
+            return order.Lines.Any(line => line.ProductId == rewardId);
+
+        if (offer.Promotion is SpendThresholdPromotion threshold)
+        {
+            decimal left = CalculateSpend(order);
+            if (left < threshold.MinimumSpend)
+                offer.Discount = decimal.Round(
+                    offer.Discount * left / spentBeforeRemoval, 2, MidpointRounding.AwayFromZero);
+            offer.Discount = Math.Min(offer.Discount, CalculatePayable(order));
+            return offer.Discount > 0m;
+        }
+
+        offer.Discount = CalculateDiscountShare(offer.Discount, GetMatchedLines(offer), kept, prices);
+        return offer.Discount > 0m;
+    }
+
+    // What the order comes to before the rep lowered any price, and then what the customer pays, both without
+    // what a spend threshold takes off.
+    private static decimal CalculateSpend(LocationOrder order) =>
+        order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.PriceBeforeOverride ?? line.UnitPrice!.Value)) -
+        CalculateOtherOfferSavings(order);
+
+    private static decimal CalculatePayable(LocationOrder order) =>
+        order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice!.Value)) -
+        CalculateOtherOfferSavings(order);
+
+    private static decimal CalculateOtherOfferSavings(LocationOrder order) =>
+        order.Offers.Where(offer => offer.Promotion is not SpendThresholdPromotion).Sum(offer => offer.Discount);
+
+    private static MatchedLine[] GetMatchedLines(LocationOrderOffer offer) => offer.Promotion is BundlePromotion bundle
+        ? [.. bundle.Items.Select(item => new MatchedLine(item.ProductId, offer.Quantity * item.Quantity))]
+        : [.. offer.Matches.Select(match => new MatchedLine(match.ProductId, match.Quantity))];
+
+    private static decimal CalculateDiscountShare(
+        decimal discount, MatchedLine[] used, HashSet<Guid> kept, Dictionary<Guid, decimal> prices)
+    {
+        decimal whole = CostOf(used);
+        decimal left = CostOf(used.Where(line => kept.Contains(line.ProductId)));
+        return left == whole
+            ? discount
+            : decimal.Round(discount * left / whole, 2, MidpointRounding.AwayFromZero);
+
+        decimal CostOf(IEnumerable<MatchedLine> lines) =>
+            lines.Sum(line => Quantities.Cost(line.Quantity, prices[line.ProductId]));
     }
 }
 

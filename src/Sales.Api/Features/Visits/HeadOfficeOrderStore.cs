@@ -152,42 +152,10 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
     public async Task<HeadOfficeOrderList?> ListAsync(
         LocationOrderState state, int? after, CancellationToken cancellationToken = default)
     {
-        IQueryable<LocationOrder> orders = Submitted().Where(order => order.State == state);
-        if (state == LocationOrderState.Held)
-        {
-            if (after is not null)
-            {
-                DateTimeOffset? lastHeld = await Submitted()
-                    .Where(order => order.Id == after)
-                    .Select(order => order.HeldAtUtc)
-                    .SingleOrDefaultAsync(cancellationToken);
-                if (lastHeld is null)
-                    return null;
-
-                orders = orders.Where(order =>
-                    order.HeldAtUtc > lastHeld || (order.HeldAtUtc == lastHeld && order.Id > after));
-            }
-
-            orders = orders.OrderBy(order => order.HeldAtUtc).ThenBy(order => order.Id);
-        }
-        else
-        {
-            if (after is not null)
-            {
-                // The order can have changed state since the last page, and still marks the place.
-                DateTimeOffset? last = await Submitted()
-                    .Where(order => order.Id == after)
-                    .Select(order => order.SubmittedAtUtc)
-                    .SingleOrDefaultAsync(cancellationToken);
-                if (last is null)
-                    return null;
-
-                orders = orders.Where(order =>
-                    order.SubmittedAtUtc < last || (order.SubmittedAtUtc == last && order.Id < after));
-            }
-
-            orders = orders.OrderByDescending(order => order.SubmittedAtUtc).ThenByDescending(order => order.Id);
-        }
+        IQueryable<LocationOrder>? orders = await ApplyCursorAsync(
+            Submitted().Where(order => order.State == state), state, after, cancellationToken);
+        if (orders is null)
+            return null;
 
         var rows = await orders
             .Take(PageLimit + 1)
@@ -223,9 +191,9 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 LargeAnnotation = DescribeLarge(baselines.GetValueOrDefault(row.Id)),
                 IsProspect = row.IsProspect,
                 Revision = row.Revision,
-                HeldAt = row.HeldAtUtc is { } held ? BusinessCalendar.ToLocal(held) : null,
+                HeldAt = ToLocalOrNull(row.HeldAtUtc),
                 HoldNote = row.HoldNote,
-                RejectedAt = row.RejectedAtUtc is { } rejected ? BusinessCalendar.ToLocal(rejected) : null,
+                RejectedAt = ToLocalOrNull(row.RejectedAtUtc),
                 RejectionReason = row.RejectionReason
             }),
             next);
@@ -242,15 +210,91 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
     /// <summary>Reads an order, or returns null when there is none or it is a draft.</summary>
     public async Task<HeadOfficeOrderDetails?> FindAsync(int orderId, CancellationToken cancellationToken = default)
     {
-        var order = await Submitted()
+        OrderSnapshot? order = await ReadOrderSnapshotAsync(orderId, cancellationToken);
+        if (order is null)
+            return null;
+
+        // The order was read first, so a despatch recorded since then makes its revision out of date.
+        ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
+        List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, orderId, cancellationToken);
+        bool isNewLocation = await IsNewLocationAsync(order, orderId, cancellationToken);
+        IReadOnlyList<UnavailableOrderProduct> unavailableLines = await ReadUnavailableLinesAsync(order, cancellationToken);
+        IReadOnlyList<OversoldOrderProduct> oversoldProducts = await ReadOversoldProductsAsync(order, cancellationToken);
+        IReadOnlyList<StockShortfallProduct> stockShortfalls =
+            await ReadStockShortfallsAsync(order, orderId, despatches, cancellationToken);
+        IReadOnlyList<ReleasedOrderProduct> warehouseReleases =
+            await ReadWarehouseReleasesAsync(order, orderId, despatches, cancellationToken);
+        Dictionary<int, LargeBaseline> baselines = await _baselines.ReadAsync([orderId], cancellationToken);
+
+        return BuildOrderDetails(
+            orderId,
+            order,
+            new OrderEnrichments(
+                despatches,
+                offers,
+                isNewLocation,
+                unavailableLines,
+                oversoldProducts,
+                stockShortfalls,
+                warehouseReleases,
+                DescribeLarge(baselines.GetValueOrDefault(orderId))));
+    }
+
+    private Task<IQueryable<LocationOrder>?> ApplyCursorAsync(
+        IQueryable<LocationOrder> orders, LocationOrderState state, int? after, CancellationToken cancellationToken) =>
+        state == LocationOrderState.Held
+            ? ApplyHeldCursorAsync(orders, after, cancellationToken)
+            : ApplySubmittedCursorAsync(orders, after, cancellationToken);
+
+    private async Task<IQueryable<LocationOrder>?> ApplyHeldCursorAsync(
+        IQueryable<LocationOrder> orders, int? after, CancellationToken cancellationToken)
+    {
+        if (after is not null)
+        {
+            DateTimeOffset? lastHeld = await Submitted()
+                .Where(order => order.Id == after)
+                .Select(order => order.HeldAtUtc)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (lastHeld is null)
+                return null;
+
+            orders = orders.Where(order =>
+                order.HeldAtUtc > lastHeld || (order.HeldAtUtc == lastHeld && order.Id > after));
+        }
+
+        return orders.OrderBy(order => order.HeldAtUtc).ThenBy(order => order.Id);
+    }
+
+    private async Task<IQueryable<LocationOrder>?> ApplySubmittedCursorAsync(
+        IQueryable<LocationOrder> orders, int? after, CancellationToken cancellationToken)
+    {
+        if (after is not null)
+        {
+            // The order can have changed state since the last page, and still marks the place.
+            DateTimeOffset? last = await Submitted()
+                .Where(order => order.Id == after)
+                .Select(order => order.SubmittedAtUtc)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (last is null)
+                return null;
+
+            orders = orders.Where(order =>
+                order.SubmittedAtUtc < last || (order.SubmittedAtUtc == last && order.Id < after));
+        }
+
+        return orders.OrderByDescending(order => order.SubmittedAtUtc).ThenByDescending(order => order.Id);
+    }
+
+    private Task<OrderSnapshot?> ReadOrderSnapshotAsync(int orderId, CancellationToken cancellationToken) =>
+        Submitted()
             .Where(o => o.Id == orderId)
-            .Select(o => new
+            .Select(o => new OrderSnapshot
             {
-                o.Revision,
-                o.State,
-                o.Despatched,
-                o.IsFlagged,
-                o.FlagNote,
+                Revision = o.Revision,
+                State = o.State,
+                Despatched = o.Despatched,
+                IsFlagged = o.IsFlagged,
+                FlagNote = o.FlagNote,
                 IsProspectCustomer = o.Location.Customer.IsProspect,
                 Customer = new CustomerSummary(o.Location.CustomerId, o.Location.Customer.Name),
                 Location = new LocationSummary(
@@ -264,21 +308,25 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     o.Location.PermanentClosures.Any(c => c.ReopenedAtUtc == null)),
                 RepName = o.Rep != null ? o.Rep.Name : o.CustomerContact!.Name + " (online)",
                 OrderedBy = o.OrderedBy == null ? null : o.OrderedBy.Name + ", " + o.OrderedBy.Town.Name,
-                o.CapturedAtUtc,
-                o.SubmittedAtUtc,
-                o.AcceptedAtUtc,
-                o.HeldAtUtc,
-                o.HoldNote,
-                o.RejectedAtUtc,
-                o.RejectionReason,
+                CapturedAtUtc = o.CapturedAtUtc,
+                SubmittedAtUtc = o.SubmittedAtUtc,
+                AcceptedAtUtc = o.AcceptedAtUtc,
+                HeldAtUtc = o.HeldAtUtc,
+                HoldNote = o.HoldNote,
+                RejectedAtUtc = o.RejectedAtUtc,
+                RejectionReason = o.RejectionReason,
                 Prospect = db.Prospects.Where(p => p.LocationId == o.LocationId)
-                    .Select(p => new
+                    .Select(p => new ProspectSnapshot
                     {
-                        p.Address, p.MainContact, LocationType = p.LocationType!.Name, p.ConvertedAtUtc, p.ConvertedByOrderId
+                        Address = p.Address,
+                        MainContact = p.MainContact,
+                        LocationType = p.LocationType!.Name,
+                        ConvertedAtUtc = p.ConvertedAtUtc,
+                        ConvertedByOrderId = p.ConvertedByOrderId
                     })
                     .FirstOrDefault(),
                 Lines = o.Lines
-                    .Select(line => new
+                    .Select(line => new OrderLineSnapshot
                     {
                         Ordered = new OrderedLine(
                             line.ProductId,
@@ -288,13 +336,13 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                             line.UnitPrice,
                             line.PriceBeforeOverride,
                             line.OverrideReason) { IsReward = line.IsReward },
-                        line.Product.Sku,
-                        line.Product.Name,
-                        line.Product.IsWatched,
-                        line.Product.WatchedNote,
-                        line.Product.MarkedAs,
+                        Sku = line.Product.Sku,
+                        Name = line.Product.Name,
+                        IsWatched = line.Product.IsWatched,
+                        WatchedNote = line.Product.WatchedNote,
+                        MarkedAs = line.Product.MarkedAs,
                         ProductUnit = line.Product.Unit,
-                        line.QuantityBeforeRunOut
+                        QuantityBeforeRunOut = line.QuantityBeforeRunOut
                     })
                     .ToList(),
                 NotSupplied = o.NotSuppliedLines
@@ -308,83 +356,75 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             })
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
-        if (order is null)
-            return null;
 
-        // The order was read first, so a despatch recorded since then makes its revision out of date.
-        ILookup<Guid, LineDespatch> despatches = await DespatchStore.ReadAsync(db, orderId, cancellationToken);
-        List<LocationOrderOffer> offers = await SavedOffer.ReadAsync(db, orderId, cancellationToken);
+    private async Task<bool> IsNewLocationAsync(
+        OrderSnapshot order, int orderId, CancellationToken cancellationToken) =>
+        !order.IsProspectCustomer &&
+        order.Prospect?.ConvertedByOrderId != orderId &&
+        !await db.LocationOrders.AnyAsync(
+            other => other.LocationId == order.Location.Id &&
+                other.State == LocationOrderState.Accepted &&
+                other.Id != orderId &&
+                (order.AcceptedAtUtc == null ||
+                 other.AcceptedAtUtc < order.AcceptedAtUtc ||
+                 (other.AcceptedAtUtc == order.AcceptedAtUtc && other.Id < orderId)),
+            cancellationToken);
 
-        bool isNewLocation = !order.IsProspectCustomer && order.Prospect?.ConvertedByOrderId != orderId &&
-            !await db.LocationOrders.AnyAsync(
-                other => other.LocationId == order.Location.Id &&
-                    other.State == LocationOrderState.Accepted &&
-                    other.Id != orderId &&
-                    (order.AcceptedAtUtc == null ||
-                     other.AcceptedAtUtc < order.AcceptedAtUtc ||
-                     (other.AcceptedAtUtc == order.AcceptedAtUtc && other.Id < orderId)),
-                cancellationToken);
+    private async Task<IReadOnlyList<UnavailableOrderProduct>> ReadUnavailableLinesAsync(
+        OrderSnapshot order, CancellationToken cancellationToken)
+    {
+        if (order.State is not (LocationOrderState.Pending or LocationOrderState.Held) || order.Lines.Count == 0)
+            return [];
 
-        List<UnavailableOrderProduct> unavailableLines = [];
-        if (order.State is LocationOrderState.Pending or LocationOrderState.Held && order.Lines.Count > 0)
-        {
-            Guid[] productIds = [.. order.Lines.Select(line => line.Ordered.ProductId).Distinct()];
-            HashSet<Guid> kept = await db.KeptItems()
-                .Where(item => productIds.Contains(item.Id))
-                .Select(item => item.Id)
-                .ToHashSetAsync(cancellationToken);
-            unavailableLines =
-            [
-                .. order.Lines
-                    .Where(line => !kept.Contains(line.Ordered.ProductId))
-                    .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(line => line.Sku, StringComparer.Ordinal)
-                    .DistinctBy(line => line.Ordered.ProductId)
-                    .Select(line => new UnavailableOrderProduct(
-                        line.Ordered.ProductId,
-                        line.Sku,
-                        line.Name,
-                        line.MarkedAs == ProductAvailability.Unavailable
-                            ? NotSuppliedReason.Retired
-                            : NotSuppliedReason.NoActiveRange))
-            ];
-        }
+        Guid[] productIds = [.. order.Lines.Select(line => line.Ordered.ProductId).Distinct()];
+        HashSet<Guid> kept = await db.KeptItems()
+            .Where(item => productIds.Contains(item.Id))
+            .Select(item => item.Id)
+            .ToHashSetAsync(cancellationToken);
+        return
+        [
+            .. OrderDistinctProducts(order.Lines.Where(line => !kept.Contains(line.Ordered.ProductId)))
+                .Select(line => new UnavailableOrderProduct(
+                    line.Ordered.ProductId, line.Sku, line.Name, line.MarkedAs.ToNotSuppliedReason()))
+        ];
+    }
 
-        List<OversoldOrderProduct> oversoldProducts = [];
-        if (order.State is LocationOrderState.Pending or LocationOrderState.Held or LocationOrderState.Accepted)
-        {
-            Guid[] runOutIds =
-            [
-                .. order.Lines
-                    .Where(line => line.MarkedAs == ProductAvailability.RunOut &&
-                        line.Ordered.Unit == line.ProductUnit &&
-                        line.Ordered.Quantity > line.QuantityBeforeRunOut)
-                    .Select(line => line.Ordered.ProductId)
-                    .Distinct()
-            ];
-            if (runOutIds.Length > 0)
-            {
-                Dictionary<Guid, decimal> oversold = await db.RunOutStocks()
-                    .Where(stock => runOutIds.Contains(stock.ProductId) && stock.Remaining < 0m)
-                    .ToDictionaryAsync(stock => stock.ProductId, stock => -stock.Remaining, cancellationToken);
-                oversoldProducts =
-                [
-                    .. order.Lines
-                        .Where(line => oversold.ContainsKey(line.Ordered.ProductId))
-                        .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
-                        .ThenBy(line => line.Sku, StringComparer.Ordinal)
-                        .DistinctBy(line => line.Ordered.ProductId)
-                        .Select(line => new OversoldOrderProduct(
-                            line.Ordered.ProductId,
-                            line.Sku,
-                            line.Name,
-                            oversold[line.Ordered.ProductId],
-                            line.ProductUnit))
-                ];
-            }
-        }
+    private async Task<IReadOnlyList<OversoldOrderProduct>> ReadOversoldProductsAsync(
+        OrderSnapshot order, CancellationToken cancellationToken)
+    {
+        if (order.State is not (LocationOrderState.Pending or LocationOrderState.Held or LocationOrderState.Accepted))
+            return [];
 
-        IReadOnlyList<StockShortfallProduct> stockShortfalls = await StockAllocationStore.ReadOrderShortfallsAsync(
+        Guid[] runOutIds =
+        [
+            .. order.Lines
+                .Where(line => line.MarkedAs == ProductAvailability.RunOut &&
+                    line.Ordered.Unit == line.ProductUnit &&
+                    line.Ordered.Quantity > line.QuantityBeforeRunOut)
+                .Select(line => line.Ordered.ProductId)
+                .Distinct()
+        ];
+        if (runOutIds.Length == 0)
+            return [];
+
+        Dictionary<Guid, decimal> oversold = await db.RunOutStocks()
+            .Where(stock => runOutIds.Contains(stock.ProductId) && stock.Remaining < 0m)
+            .ToDictionaryAsync(stock => stock.ProductId, stock => -stock.Remaining, cancellationToken);
+        return
+        [
+            .. OrderDistinctProducts(order.Lines.Where(line => oversold.ContainsKey(line.Ordered.ProductId)))
+                .Select(line => new OversoldOrderProduct(
+                    line.Ordered.ProductId,
+                    line.Sku,
+                    line.Name,
+                    oversold[line.Ordered.ProductId],
+                    line.ProductUnit))
+        ];
+    }
+
+    private Task<IReadOnlyList<StockShortfallProduct>> ReadStockShortfallsAsync(
+        OrderSnapshot order, int orderId, ILookup<Guid, LineDespatch> despatches, CancellationToken cancellationToken) =>
+        StockAllocationStore.ReadOrderShortfallsAsync(
             db,
             orderId,
             order.State,
@@ -401,28 +441,29 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             despatches,
             cancellationToken);
 
-        IReadOnlyList<ReleasedOrderProduct> warehouseReleases = [];
-        if (order.State == LocationOrderState.Accepted)
-        {
-            Dictionary<Guid, decimal> queued = await StockAllocationStore.ReadOrderWarehouseReleasesAsync(
-                db, orderId, despatches, cancellationToken);
-            if (queued.Count > 0)
-            {
-                warehouseReleases =
-                [
-                    .. order.Lines
-                        .Where(line => queued.ContainsKey(line.Ordered.ProductId))
-                        .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
-                        .ThenBy(line => line.Sku, StringComparer.Ordinal)
-                        .DistinctBy(line => line.Ordered.ProductId)
-                        .Select(line => new ReleasedOrderProduct(
-                            line.Ordered.ProductId, line.Sku, line.Name, queued[line.Ordered.ProductId], line.ProductUnit))
-                ];
-            }
-        }
+    private async Task<IReadOnlyList<ReleasedOrderProduct>> ReadWarehouseReleasesAsync(
+        OrderSnapshot order, int orderId, ILookup<Guid, LineDespatch> despatches, CancellationToken cancellationToken)
+    {
+        if (order.State != LocationOrderState.Accepted)
+            return [];
 
+        Dictionary<Guid, decimal> queued = await StockAllocationStore.ReadOrderWarehouseReleasesAsync(
+            db, orderId, despatches, cancellationToken);
+        if (queued.Count == 0)
+            return [];
+
+        return
+        [
+            .. OrderDistinctProducts(order.Lines.Where(line => queued.ContainsKey(line.Ordered.ProductId)))
+                .Select(line => new ReleasedOrderProduct(
+                    line.Ordered.ProductId, line.Sku, line.Name, queued[line.Ordered.ProductId], line.ProductUnit))
+        ];
+    }
+
+    private HeadOfficeOrderDetails BuildOrderDetails(int orderId, OrderSnapshot order, OrderEnrichments enrichments)
+    {
         DateTimeOffset submittedAt = order.SubmittedAtUtc!.Value;
-        var baselines = await _baselines.ReadAsync([orderId], cancellationToken);
+        OrderedLine[] orderedLines = [.. order.Lines.Select(line => line.Ordered)];
         return new HeadOfficeOrderDetails(
             orderId,
             order.Revision,
@@ -434,7 +475,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             order.OrderedBy,
             BusinessCalendar.ToLocal(order.CapturedAtUtc),
             BusinessCalendar.ToLocal(submittedAt),
-            order.AcceptedAtUtc is { } acceptedAt ? BusinessCalendar.ToLocal(acceptedAt) : null,
+            ToLocalOrNull(order.AcceptedAtUtc),
             order.State == LocationOrderState.Pending
                 ? BusinessCalendar.ToLocal(cutOff.NextAfter(submittedAt))
                 : null,
@@ -447,8 +488,8 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     .Select(line => SavedOrderLine.From(
                         line.Ordered,
                         new SavedProduct(line.Sku, line.Name),
-                        order.Lines.Select(other => other.Ordered),
-                        despatches))
+                        orderedLines,
+                        enrichments.Despatches))
             ],
             [
                 .. order.NotSupplied
@@ -457,7 +498,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     .ThenBy(line => line.IsFree)
                     .ThenBy(line => line.IsReward)
             ],
-            SavedOffer.FromAll(offers, maySee: _ => true, [.. order.Lines.Select(line => line.Ordered)]))
+            SavedOffer.FromAll(enrichments.Offers, maySee: _ => true, orderedLines))
         {
             Prospect = order.Prospect is { } prospect
                 ? new OrderProspect(
@@ -467,31 +508,91 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                     prospect.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null,
                     prospect.ConvertedByOrderId == orderId)
                 : null,
-            LargeAnnotation = DescribeLarge(baselines.GetValueOrDefault(orderId)),
+            LargeAnnotation = enrichments.LargeAnnotation,
             IsFlagged = order.IsFlagged,
             FlagNote = order.FlagNote,
-            IsNewLocation = isNewLocation,
+            IsNewLocation = enrichments.IsNewLocation,
             WatchedProducts =
             [
-                .. order.Lines
-                    .Where(line => line.IsWatched)
-                    .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(line => line.Sku, StringComparer.Ordinal)
-                    .DistinctBy(line => line.Ordered.ProductId)
+                .. OrderDistinctProducts(order.Lines.Where(line => line.IsWatched))
                     .Select(line => new WatchedOrderProduct(
                         line.Ordered.ProductId, line.Sku, line.Name, line.WatchedNote))
             ],
-            UnavailableLines = unavailableLines,
-            OversoldProducts = oversoldProducts,
-            StockShortfalls = stockShortfalls,
-            WarehouseReleases = warehouseReleases,
-            HeldAt = order.HeldAtUtc is { } heldAt ? BusinessCalendar.ToLocal(heldAt) : null,
+            UnavailableLines = enrichments.UnavailableLines,
+            OversoldProducts = enrichments.OversoldProducts,
+            StockShortfalls = enrichments.StockShortfalls,
+            WarehouseReleases = enrichments.WarehouseReleases,
+            HeldAt = ToLocalOrNull(order.HeldAtUtc),
             HoldNote = order.HoldNote,
-            RejectedAt = order.RejectedAtUtc is { } rejectedAt ? BusinessCalendar.ToLocal(rejectedAt) : null,
+            RejectedAt = ToLocalOrNull(order.RejectedAtUtc),
             RejectionReason = order.RejectionReason
         };
     }
 
+    private static IEnumerable<OrderLineSnapshot> OrderDistinctProducts(IEnumerable<OrderLineSnapshot> lines) =>
+        lines
+            .OrderBy(line => line.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(line => line.Sku, StringComparer.Ordinal)
+            .DistinctBy(line => line.Ordered.ProductId);
+
+    private static DateTimeOffset? ToLocalOrNull(DateTimeOffset? value) =>
+        value is { } utc ? BusinessCalendar.ToLocal(utc) : null;
+
     private IQueryable<LocationOrder> Submitted() => db.LocationOrders.AsNoTracking()
         .Where(order => order.State != LocationOrderState.Draft && order.SubmittedAtUtc != null);
+
+    private sealed class OrderSnapshot
+    {
+        public required int Revision { get; init; }
+        public required LocationOrderState State { get; init; }
+        public required DespatchProgress Despatched { get; init; }
+        public required bool IsFlagged { get; init; }
+        public required string? FlagNote { get; init; }
+        public required bool IsProspectCustomer { get; init; }
+        public required CustomerSummary Customer { get; init; }
+        public required LocationSummary Location { get; init; }
+        public required string RepName { get; init; }
+        public required string? OrderedBy { get; init; }
+        public required DateTimeOffset CapturedAtUtc { get; init; }
+        public required DateTimeOffset? SubmittedAtUtc { get; init; }
+        public required DateTimeOffset? AcceptedAtUtc { get; init; }
+        public required DateTimeOffset? HeldAtUtc { get; init; }
+        public required string? HoldNote { get; init; }
+        public required DateTimeOffset? RejectedAtUtc { get; init; }
+        public required string? RejectionReason { get; init; }
+        public required ProspectSnapshot? Prospect { get; init; }
+        public required List<OrderLineSnapshot> Lines { get; init; }
+        public required List<NotSuppliedOrderLine> NotSupplied { get; init; }
+    }
+
+    private sealed class ProspectSnapshot
+    {
+        public required string? Address { get; init; }
+        public required string? MainContact { get; init; }
+        public required string? LocationType { get; init; }
+        public required DateTimeOffset? ConvertedAtUtc { get; init; }
+        public required int? ConvertedByOrderId { get; init; }
+    }
+
+    private sealed class OrderLineSnapshot
+    {
+        public required OrderedLine Ordered { get; init; }
+        public required string Sku { get; init; }
+        public required string Name { get; init; }
+        public required bool IsWatched { get; init; }
+        public required string? WatchedNote { get; init; }
+        public required ProductAvailability MarkedAs { get; init; }
+        public required UnitOfMeasure ProductUnit { get; init; }
+        public required decimal QuantityBeforeRunOut { get; init; }
+    }
+
+    private sealed record OrderEnrichments(
+        ILookup<Guid, LineDespatch> Despatches,
+        List<LocationOrderOffer> Offers,
+        bool IsNewLocation,
+        IReadOnlyList<UnavailableOrderProduct> UnavailableLines,
+        IReadOnlyList<OversoldOrderProduct> OversoldProducts,
+        IReadOnlyList<StockShortfallProduct> StockShortfalls,
+        IReadOnlyList<ReleasedOrderProduct> WarehouseReleases,
+        string? LargeAnnotation);
 }
