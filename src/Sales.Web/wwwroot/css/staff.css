@@ -1099,9 +1099,11 @@ a[href^="tel:"] {
     text-align: left;
 }
 
-.grid-more .btn {
+.grid-more .pagination {
+    display: inline-flex;
     position: sticky;
     left: .5rem;
+    margin-top: 0;
 }
 
 .btn[hidden] {
@@ -1125,7 +1127,7 @@ a[href^="tel:"] {
 }
 
 /* Lines up with the text in the boxes. */
-.branch-grid .table > tbody > tr > td:not(:has(input, .btn)) {
+.branch-grid .table > tbody > tr > td:not(:has(input, .btn, .pagination)) {
     padding-top: 1.15rem;
 }
 

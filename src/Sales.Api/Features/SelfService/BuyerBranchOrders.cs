@@ -53,10 +53,10 @@ internal sealed record BuyerBranchOrder(
         ]);
 }
 
-/// <summary>The first products that match. HasMore says that others match too.</summary>
-internal sealed record BuyerProductList(IReadOnlyList<BuyerProduct> Items, bool HasMore)
+/// <summary>One page of products that match. Next is the opaque cursor for the following page, or null.</summary>
+internal sealed record BuyerProductList(IReadOnlyList<BuyerProduct> Items, string? Next)
 {
-    internal static BuyerProductList From(RepProductMatches found) => new([.. found.Items.Select(BuyerProduct.From)], found.HasMore);
+    internal static BuyerProductList From(RepProductMatches found) => new([.. found.Items.Select(BuyerProduct.From)], found.Next);
 }
 
 /// <summary>The products that a buyer can put on an order for several branches.</summary>
@@ -212,13 +212,14 @@ internal static class BuyerBranchOrders
 
     private static async Task<IResult> FindProductsAsync(HttpContext http, int masterId, OrderingDbContext db,
         RepProductStore products, TimeProvider clock, CancellationToken token, string? search = null,
-        int? categoryId = null, int? rangeId = null, int pages = 1)
+        int? categoryId = null, int? rangeId = null, string? cursor = null)
     {
         if (await CustomerAuthentication.CurrentAsync(http, db, clock, token) is not { } account)
             return Results.Unauthorized();
         if (!await BuyerLocations.Branches(db, account, masterId).AnyAsync(token))
             return Results.NotFound();
-        if (pages is < 1 or > CallLimits.MaxProductPages || search?.Length > CatalogLimits.MaxNameLength)
+        if ((cursor is not null && !RepProductStore.TryParseCursor(cursor, out _)) ||
+            search?.Length > CatalogLimits.MaxNameLength)
             return Results.BadRequest();
 
         IReadOnlyList<RepRange> ranges = await products.ReadAgreedRangesAsync(null, masterId, token);
@@ -243,7 +244,7 @@ internal static class BuyerBranchOrders
             search,
             categoryId,
             inside,
-            pages: pages,
+            cursor: cursor,
             excludeUnavailable: !isSearch,
             locationId: masterId,
             outsideRangeId: outside,

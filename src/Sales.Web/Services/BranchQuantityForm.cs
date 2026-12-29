@@ -32,9 +32,10 @@ public sealed record BranchQuantityView(
 /// <summary>Products in the grid under one heading.</summary>
 /// <param name="Note">What to add to the heading, or null.</param>
 /// <param name="IdPrefix">Starts the id of each row. Its place in the list ends it.</param>
-/// <param name="MoreUrl">Where "Show more products" goes, or null when these are all.</param>
+/// <param name="FirstUrl">Where "First page" goes, or null when already on the first page.</param>
+/// <param name="NextUrl">Where "Next page" goes, or null when these are all.</param>
 public sealed record BranchGridSection(
-    string Name, string? Note, RepProductDto[] Products, string IdPrefix, string? MoreUrl);
+    string Name, string? Note, RepProductDto[] Products, string IdPrefix, string? FirstUrl, string? NextUrl);
 
 /// <summary>The grid of products and branches. What is on the order comes first, and is left out of the sections.</summary>
 /// <param name="SaveUrl">Where the script sends each row that changed.</param>

@@ -165,7 +165,7 @@ public sealed record RepLocationDto(
         activity.RepName is null && Array.Exists(activity.Orders, order => order.OrderedBy is not null));
 }
 
-public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore)
+public sealed record RepProductMatchesDto(RepProductDto[] Items, string? Next)
 {
     /// <summary>
     ///     What matches in each Agreed Range of a branch, the oldest first. A product is listed once, so what is here is
@@ -174,8 +174,8 @@ public sealed record RepProductMatchesDto(RepProductDto[] Items, bool HasMore)
     public AgreedProductsDto[] Agreed { get; init; } = [];
 }
 
-/// <summary>The first products that match a search in an Agreed Range, without those that an older one has.</summary>
-public sealed record AgreedProductsDto(int RangeId, string Name, RepProductDto[] Items, bool HasMore);
+/// <summary>One page of products that match a search in an Agreed Range, without those that an older one has.</summary>
+public sealed record AgreedProductsDto(int RangeId, string Name, RepProductDto[] Items, string? Next);
 public sealed record RepRangeDto(int Id, string Name);
 
 /// <summary>Another call that a call is linked to.</summary>

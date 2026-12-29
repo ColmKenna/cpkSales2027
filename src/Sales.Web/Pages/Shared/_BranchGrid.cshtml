@@ -75,7 +75,6 @@
         </tr>
     }
 
-    // The first product that "Show more products" adds is found by its place in the list.
     private async Task WriteRowsAsync(ChainBranchDto[] branches, BranchGridSection part)
     {
         for (int i = 0; i < part.Products.Length; i++)
@@ -85,11 +84,20 @@
                 await WriteRowAsync(branches, part.Products[i], null, $"{part.IdPrefix}-{i}");
             }
         }
-        if (part.MoreUrl is { } more)
+        if (part.FirstUrl is not null || part.NextUrl is not null)
         {
             <tr>
                 <td colspan="@(branches.Length + 3)" class="grid-more">
-                    <a class="btn btn-secondary" href="@more#@part.IdPrefix-@part.Products.Length" aria-label="Show more products in @part.Name">Show more products</a>
+                    <nav class="pagination" aria-label="@part.Name pages">
+                        @if (part.FirstUrl is { } first)
+                        {
+                            <a href="@first">First page</a>
+                        }
+                        @if (part.NextUrl is { } next)
+                        {
+                            <a href="@next">Next page</a>
+                        }
+                    </nav>
                 </td>
             </tr>
         }

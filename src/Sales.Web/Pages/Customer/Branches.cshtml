@@ -243,9 +243,18 @@ else if (Model.Products is { } products)
                         await WriteProductAsync(each, order.Find(each.Id), $"product-{each.Id}", $"list-{part.IdPrefix}-{i}");
                     }
                 </ul>
-                @if (part.MoreUrl is { } more)
+                @if (part.FirstUrl is not null || part.NextUrl is not null)
                 {
-                    <a class="btn btn-secondary" href="@more#list-@part.IdPrefix-@part.Products.Length" aria-label="Show more products in @part.Name">Show more products</a>
+                    <nav class="pagination" aria-label="@part.Name pages">
+                        @if (part.FirstUrl is { } first)
+                        {
+                            <a href="@first">First page</a>
+                        }
+                        @if (part.NextUrl is { } next)
+                        {
+                            <a href="@next">Next page</a>
+                        }
+                    </nav>
                 }
             }
         </div>

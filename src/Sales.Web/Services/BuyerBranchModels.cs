@@ -16,7 +16,7 @@ public sealed record BuyerBranchOrder(
     int Dropped,
     MultiBranchLineDto[] Lines) : BranchOrder(Today, Branches, ChosenIds, Lines);
 
-public sealed record BuyerProductList(RepProductDto[] Items, bool HasMore);
+public sealed record BuyerProductList(RepProductDto[] Items, string? Next);
 
 /// <summary>What the customer can put on that order.</summary>
 /// <param name="Ranges">Agreed for the chain, the oldest first.</param>

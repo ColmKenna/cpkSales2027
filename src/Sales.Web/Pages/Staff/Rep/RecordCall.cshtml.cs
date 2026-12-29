@@ -140,8 +140,8 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
 
     [BindProperty] public int? ProductCategoryId { get; set; }
 
-    /// <summary>How many pages of the products found are shown.</summary>
-    [BindProperty] public int ProductPages { get; set => field = Math.Clamp(value, 1, CallLimits.MaxProductPages); } = 1;
+    /// <summary>The last product on the previous page, as an opaque cursor.</summary>
+    [BindProperty] public string? ProductCursor { get; set; }
 
     public string? ErrorMessage { get; private set; }
 
@@ -333,13 +333,13 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
     /// <summary>Shows the form again: to search for products, or to change a call after its summary.</summary>
     public Task<IActionResult> OnPostEditAsync(CancellationToken cancellationToken)
     {
-        ProductPages = 1;
+        ProductCursor = null;
         return ShowAsync(cancellationToken);
     }
 
-    public Task<IActionResult> OnPostMoreAsync(CancellationToken cancellationToken)
+    public Task<IActionResult> OnPostPageAsync(string? cursor, CancellationToken cancellationToken)
     {
-        ProductPages++;
+        ProductCursor = string.IsNullOrEmpty(cursor) ? null : cursor;
         return ShowAsync(cancellationToken);
     }
 
@@ -591,7 +591,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
                 : null;
         Task<ApiCallResult<RepProductMatchesDto>>? foundTask =
             !IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null)
-                ? api.FindRepProductsAsync(LocationId, ProductSearch, ProductCategoryId, null, ProductPages, cancellationToken)
+                ? api.FindRepProductsAsync(LocationId, ProductSearch, ProductCategoryId, null, ProductCursor, cancellationToken)
                 : null;
 
         List<Task> wave1 = [hubTask];

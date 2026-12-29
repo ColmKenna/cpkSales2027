@@ -232,7 +232,7 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
 
         Task<ApiCallResult<RepProductMatchesDto>>? searchTask = string.IsNullOrWhiteSpace(NoteProductSearch)
             ? null
-            : Api.FindRepProductsAsync(PricedLocationId, NoteProductSearch, null, null, 1, cancellationToken);
+            : Api.FindRepProductsAsync(PricedLocationId, NoteProductSearch, null, null, null, cancellationToken);
         Task<IActionResult> showTask = ShowPageAsync(cancellationToken);
 
         if (searchTask is not null)

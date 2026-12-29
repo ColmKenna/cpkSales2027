@@ -48,7 +48,7 @@
 @if (picker.Found is { } found)
 {
     <p role="status">@(found.Items.Length == 0 ? $"No products match '{Model.NoteProductSearch}'"
-        : found.HasMore ? $"Showing the first {found.Items.Length} products. Type more to narrow them down."
+        : found.Next is not null ? $"Showing the first {found.Items.Length} products. Type more to narrow them down."
         : found.Items.Length == 1 ? "1 product" : $"{found.Items.Length} products")</p>
     await WriteProductsAsync(found.Items);
 }
