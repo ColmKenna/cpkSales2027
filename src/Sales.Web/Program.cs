@@ -1,5 +1,7 @@
+using System.Net;
 using System.Threading.RateLimiting;
 using Duende.AccessTokenManagement.OpenIdConnect;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -9,8 +11,30 @@ builder.AddServiceDefaults();
 builder.AddStaticAssetCompression();
 builder.AddOidcClientAuthentication("sales-web", "Sales.Web.Auth");
 
-// A failed invitation acceptance can issue two API requests. Limit submissions before
-// they reach the shared API quota, without charging customers for loading the form.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.KnownProxies.Clear();
+    options.KnownIPNetworks.Clear();
+    foreach (string proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [])
+        if (IPAddress.TryParse(proxy, out IPAddress? address))
+            options.KnownProxies.Add(address);
+    foreach (string network in builder.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [])
+        if (System.Net.IPNetwork.TryParse(network, out System.Net.IPNetwork parsed))
+            options.KnownIPNetworks.Add(parsed);
+
+    if (options.KnownProxies.Count > 0 || options.KnownIPNetworks.Count > 0)
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+        options.ForwardLimit = 1;
+    }
+    else
+    {
+        options.ForwardedHeaders = ForwardedHeaders.None;
+    }
+});
+
+// Limit customer sign-in and invitation submissions per client IP before they reach the API,
+// without charging customers for loading the form.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -69,6 +93,8 @@ builder.Services.AddRazorPages(options =>
 });
 
 WebApplication app = builder.Build();
+
+app.UseForwardedHeaders();
 
 if (!app.Environment.IsDevelopment())
 {

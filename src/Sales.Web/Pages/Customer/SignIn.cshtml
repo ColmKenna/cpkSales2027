@@ -4,7 +4,11 @@
     ViewData["Title"] = "Sign in";
 }
 <form method="post" class="card">
-    @if (Model.Failed)
+    @if (Model.RateLimited)
+    {
+        <p role="alert">Too many sign-in attempts. Please wait a minute and try again.</p>
+    }
+    else if (Model.Failed)
     {
         <p role="alert">Unable to sign in. Check your account number and password or try again later.</p>
     }

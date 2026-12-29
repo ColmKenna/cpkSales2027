@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.RateLimiting;
@@ -9,11 +10,20 @@ namespace Sales.Web.Pages.Customer;
 public sealed class SignInModel(BuyerClient api) : PageModel
 {
     public bool Failed { get; private set; }
+    public bool RateLimited { get; private set; }
 
     public async Task<IActionResult> OnPostAsync([FromForm] int contactId, [FromForm] string? password)
     {
-        if (await api.StartAsync(HttpContext, "sign-in", new { contactId, password }))
+        HttpStatusCode status = await api.StartAsync(HttpContext, "sign-in", new { contactId, password });
+        if (status == HttpStatusCode.OK)
             return RedirectToPage("./Index");
+        if (status == HttpStatusCode.TooManyRequests)
+        {
+            RateLimited = true;
+            PageResult page = Page();
+            page.StatusCode = StatusCodes.Status429TooManyRequests;
+            return page;
+        }
         Failed = true;
         return Page();
     }
