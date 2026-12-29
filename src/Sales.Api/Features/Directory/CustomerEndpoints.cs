@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Sales.Api.Features.Directory;
 
 /// <summary>
@@ -54,12 +56,17 @@ internal static class CustomerEndpoints
             return problem;
 
         AddLocationResult result = await store.AddLocationAsync(customerId, name, request.TownId, cancellationToken);
-        return result.Status switch
-        {
-            AddLocationStatus.CustomerNotFound => Results.NotFound(),
-            AddLocationStatus.TownNotFound => ValidationProblems.SingleField(nameof(request.TownId), "Choose a town."),
-            AddLocationStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Created((string?)null, result.Location)
-        };
+        return ToResult(result);
     }
+
+    internal static IResult ToResult(AddLocationResult result) =>
+        result.Status switch
+        {
+            AddLocationStatus.Added => Results.Created((string?)null, result.Location),
+            AddLocationStatus.CustomerNotFound => Results.NotFound(),
+            AddLocationStatus.TownNotFound => ValidationProblems.SingleField(
+                nameof(CreateLocation.TownId), "Choose a town."),
+            AddLocationStatus.DuplicateName => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(AddLocationStatus)}: {result.Status}.")
+        };
 }

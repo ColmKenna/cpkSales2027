@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Sales.Api.Features.Directory;
 
 /// <summary>
@@ -78,12 +80,7 @@ internal static class GeographyEndpoints
         int townId, GeographyStore store, CancellationToken cancellationToken)
     {
         DeleteTownResult result = await store.DeleteTownAsync(townId, cancellationToken);
-        return result.Status switch
-        {
-            DeleteTownStatus.NotFound => Results.NotFound(),
-            DeleteTownStatus.InUse => Results.Conflict(),
-            _ => Results.Ok(result.Town)
-        };
+        return ToResult(result);
     }
 
     private static async Task<IResult> CreateAsync(
@@ -96,11 +93,24 @@ internal static class GeographyEndpoints
             return Results.BadRequest();
 
         AddPlaceResult result = await store.AddAsync(name, request.RegionId, request.CountyId, cancellationToken);
-        return result.Status switch
+        return ToResult(result);
+    }
+
+    internal static IResult ToResult(DeleteTownResult result) =>
+        result.Status switch
         {
+            DeleteTownStatus.Deleted => Results.Ok(result.Town),
+            DeleteTownStatus.NotFound => Results.NotFound(),
+            DeleteTownStatus.InUse => Results.Conflict(),
+            _ => throw new UnreachableException($"Unexpected {nameof(DeleteTownStatus)}: {result.Status}.")
+        };
+
+    internal static IResult ToResult(AddPlaceResult result) =>
+        result.Status switch
+        {
+            AddPlaceStatus.Added => Results.Created((string?)null, result.Place),
             AddPlaceStatus.ParentNotFound => Results.NotFound(),
             AddPlaceStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Created((string?)null, result.Place)
+            _ => throw new UnreachableException($"Unexpected {nameof(AddPlaceStatus)}: {result.Status}.")
         };
-    }
 }
