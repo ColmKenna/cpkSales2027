@@ -155,4 +155,26 @@ public sealed class RepRangeTargetStoreTests : IAsyncLifetime
         Assert.True(archivedSheet.SelectedRange!.IsArchived);
         Assert.False(archivedSheet.CanCarryForward);
     }
+
+    [Fact]
+    public async Task Should_SelectDefaultActiveRangeAndIncludeArchivedRangeWithTargets_When_ReadingSheet()
+    {
+        TargetPeriod q2 = new(TargetPeriodKind.Quarter, 2027, 2);
+        RepRangeTargetSheet defaultSheet = (await _rangeStore.ReadSheetAsync(Fiona, SixReps, null, q2, everywhere: false))!;
+        Assert.Equal(_summer2027, defaultSheet.SelectedRange!.Id);
+        Assert.DoesNotContain(defaultSheet.Ranges, r => r.Id == _archivedRange);
+
+        _db.RepRangeTargets.Add(new RepRangeTarget
+        {
+            RepId = SixReps[0].Id, RangeId = _archivedRange,
+            PeriodKind = q2.Kind, Year = q2.Year, PeriodNumber = q2.Number,
+            ValueTarget = 2500m, UpdatedById = Fiona, UpdatedAtUtc = _clock.GetUtcNow()
+        });
+        await _db.SaveChangesAsync();
+
+        RepRangeTargetSheet withArchived = (await _rangeStore.ReadSheetAsync(Fiona, SixReps, null, q2, everywhere: false))!;
+        TargetRangeOption archivedOption = withArchived.Ranges.Single(r => r.Id == _archivedRange);
+        Assert.True(archivedOption.IsArchived);
+        Assert.Equal(1, archivedOption.TargetedRepCount);
+    }
 }

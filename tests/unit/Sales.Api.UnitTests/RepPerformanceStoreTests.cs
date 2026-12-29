@@ -311,6 +311,169 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
             HeadOfficeOrderStore.DescribeLarge(baseline with { Gross = 3200m }));
     }
 
+    [Fact]
+    public async Task Should_PreferMonthOverQuarterAndHighestMultipleAmongOverlappingRanges_When_ReadingLargeBaselines()
+    {
+        var at = new DateTimeOffset(2026, 10, 15, 10, 0, 0, TimeSpan.Zero);
+        int competingRange = (await new ProductRangeStore(_db)
+            .CreateAsync("Overlap Range", new HashSet<Guid> { _sunProduct })).Range!.Id;
+
+        _db.LocationTargets.AddRange(
+            new LocationTarget
+            {
+                LocationId = _shopLow, Year = 2026, PeriodNumber = 4, PeriodKind = TargetPeriodKind.Quarter,
+                ValueTarget = 9000m, UpdatedById = Fiona, UpdatedAtUtc = at
+            },
+            new LocationTarget
+            {
+                LocationId = _shopLow, Year = 2026, PeriodNumber = 10, PeriodKind = TargetPeriodKind.Month,
+                ValueTarget = 1000m, UpdatedById = Fiona, UpdatedAtUtc = at
+            });
+        _db.RepRangeTargets.AddRange(
+            new RepRangeTarget
+            {
+                RepId = Colm.Id, RangeId = _summerRange, Year = 2026, PeriodNumber = 4,
+                PeriodKind = TargetPeriodKind.Quarter, ValueTarget = 6000m, UpdatedById = Fiona, UpdatedAtUtc = at
+            },
+            new RepRangeTarget
+            {
+                RepId = Colm.Id, RangeId = competingRange, Year = 2026, PeriodNumber = 4,
+                PeriodKind = TargetPeriodKind.Quarter, ValueTarget = 3000m, UpdatedById = Fiona, UpdatedAtUtc = at
+            },
+            new RepRangeTarget
+            {
+                RepId = Colm.Id, RangeId = competingRange, Year = 2026, PeriodNumber = 10,
+                PeriodKind = TargetPeriodKind.Month, ValueTarget = 500m, UpdatedById = Fiona, UpdatedAtUtc = at
+            });
+        await _db.SaveChangesAsync();
+
+        int locOrder = await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Pending, at, (_sunProduct, 20m, 100m, false));
+        int overlapOrder = await AddOrderAsync(_shopMid, Aoife.Id, LocationOrderState.Pending, at, (_sunProduct, 20m, 100m, false));
+        int priorOrder = await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Pending, at, (_generalProduct, 10m, 100m, false));
+        await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Accepted, at.AddYears(-1), (_generalProduct, 5m, 100m, false));
+
+        Dictionary<int, LargeBaseline> baselines = await new LargeBaselineStore(_db).ReadAsync([locOrder, overlapOrder, priorOrder]);
+        Assert.Equal((BaselineSource.Location, 1000m, 2m),
+            (baselines[locOrder].Source, baselines[locOrder].Expected, baselines[locOrder].Multiple));
+        Assert.Equal((BaselineSource.Range, 500m, 4m),
+            (baselines[overlapOrder].Source, baselines[overlapOrder].Expected, baselines[overlapOrder].Multiple));
+        Assert.Equal((BaselineSource.PriorYear, 500m, 2m),
+            (baselines[priorOrder].Source, baselines[priorOrder].Expected, baselines[priorOrder].Multiple));
+    }
+
+    [Fact]
+    public async Task Should_ClassifyAllFiveCaptureRoles_When_ReadingTeamPerformance()
+    {
+        var calendar = new BusinessCalendar(_clock);
+        var targets = new RepTargetStore(_db, new TargetRepFilter(_db, new ManagedAreaStore(_db)),
+            new RepStore(_db), calendar, _clock);
+        RepTargetSheet sheet = await targets.ReadSheetAsync(Fiona, [Aoife, Colm], null, true);
+        DateTimeOffset now = _clock.GetUtcNow();
+        DateOnly today = BusinessCalendar.DayOf(now);
+
+        int ownOrder = await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Accepted, now,
+            (_sunProduct, 1m, 100m, false), attributedTo: Colm.Id);
+
+        // Cover decision for _aoifeBranch by Colm.
+        var absence = new PlannedAbsence
+        {
+            RepId = Aoife.Id, StartsOn = today.AddDays(-1), EndsOn = today.AddDays(2),
+            ChangedById = Fiona, ChangedAtUtc = now.AddDays(-2)
+        };
+        var due = new VisitDue
+        {
+            LocationId = _aoifeBranch, StartsOn = today.AddDays(-1), EndsOn = today.AddDays(2),
+            State = VisitDueState.Open, InheritedFromId = Aoife.Id
+        };
+        _db.PlannedAbsences.Add(absence);
+        _db.VisitDues.Add(due);
+        await _db.SaveChangesAsync();
+        _db.AbsenceVisits.Add(new AbsenceVisit
+        {
+            AbsenceId = absence.Id, VisitDueId = due.Id, Decision = AbsenceDecision.Cover,
+            CoveringRepId = Colm.Id, DecidedById = Fiona, DecidedAtUtc = now.AddHours(-2)
+        });
+        await _db.SaveChangesAsync();
+        int coveringOrder = await AddOrderAsync(_aoifeBranch, Colm.Id, LocationOrderState.Accepted, now,
+            (_sunProduct, 2m, 100m, false), attributedTo: Aoife.Id);
+
+        // Specialist assignment on a separate location.
+        int customer = await _db.Locations.Where(l => l.Id == _aoifeBranch).Select(l => l.CustomerId).SingleAsync();
+        int specLoc = (await new CustomerStore(_db).AddLocationAsync(customer, "Spec Shop",
+            await _db.Locations.Where(l => l.Id == _aoifeBranch).Select(l => l.TownId).SingleAsync())).Location!.Id;
+        await _coverage.AssignAsync(new PlaceKey(CoverageLevel.Location, specLoc), Aoife, Fiona, [new ExpectedMove(null, 1)]);
+        _db.SpecialistAssignments.Add(new SpecialistAssignment
+        {
+            RepId = Colm.Id, AssignedById = Fiona, AssignedAtUtc = now.AddDays(-1),
+            Groups = [new SpecialistScopeGroup { CustomerId = customer, TownId = null }]
+        });
+        await _db.SaveChangesAsync();
+        int specialistOrder = await AddOrderAsync(specLoc, Colm.Id, LocationOrderState.Accepted, now,
+            (_sunProduct, 3m, 100m, false), attributedTo: Aoife.Id);
+
+        // Multi-branch and Other captured by Aoife at Colm's locations.
+        var multiOrder = new LocationOrder
+        {
+            LocationId = _shopMid, RepId = Aoife.Id, AttributedRepId = Colm.Id, OrderedById = _shopHigh,
+            State = LocationOrderState.Accepted, CapturedAtUtc = now, SubmittedAtUtc = now, AcceptedAtUtc = now,
+            Revision = 1,
+            Lines = [new LocationOrderLine { ProductId = _generalProduct, Quantity = 1m, Unit = UnitOfMeasure.Each, UnitPrice = 100m }]
+        };
+        _db.LocationOrders.Add(multiOrder);
+        await _db.SaveChangesAsync();
+        int otherOrder = await AddOrderAsync(_shopHigh, Aoife.Id, LocationOrderState.Accepted, now,
+            (_generalProduct, 1m, 100m, false), attributedTo: Colm.Id);
+
+        TeamPerformance team = await new TeamPerformanceStore(_db, calendar).ReadAsync(sheet, captured: true);
+        Dictionary<int, string> roles = team.Captures.ToDictionary(capture => capture.Id, capture => capture.Role);
+        Assert.Equal("Own location", roles[ownOrder]);
+        Assert.Equal("Covering", roles[coveringOrder]);
+        Assert.Equal("Specialist", roles[specialistOrder]);
+        Assert.Equal("Multi-branch", roles[multiOrder.Id]);
+        Assert.Equal("Other", roles[otherOrder]);
+    }
+
+    [Fact]
+    public async Task Should_RollUpOwnedMasterChainSortUntargetedLastAndFallbackToMonth_When_ReadingRepPerformance()
+    {
+        await _db.Locations.Where(l => l.Id == _shopMid)
+            .ExecuteUpdateAsync(l => l.SetProperty(row => row.MasterLocationId, _shopLow));
+
+        DateTimeOffset now = _clock.GetUtcNow();
+        TargetPeriod month = TargetPeriod.CurrentMonth(BusinessCalendar.DayOf(now));
+        _db.LocationTargets.AddRange(
+            new LocationTarget
+            {
+                LocationId = _shopLow, PeriodKind = month.Kind, Year = month.Year, PeriodNumber = month.Number,
+                ValueTarget = 1000m, UpdatedById = Fiona, UpdatedAtUtc = now
+            },
+            new LocationTarget
+            {
+                LocationId = _shopMid, PeriodKind = month.Kind, Year = month.Year, PeriodNumber = month.Number,
+                ValueTarget = 500m, UpdatedById = Fiona, UpdatedAtUtc = now
+            });
+        await _db.SaveChangesAsync();
+
+        await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Accepted, now,
+            (_sunProduct, 2m, 100m, false), attributedTo: Colm.Id);
+        await AddOrderAsync(_shopMid, Colm.Id, LocationOrderState.Accepted, now,
+            (_sunProduct, 3m, 100m, false), attributedTo: Colm.Id);
+
+        // Passing null picks current month because only the month has a target.
+        RepPerformanceView view = await _store.ReadAsync(Colm.Id, requestedPeriod: null);
+        Assert.Equal(TargetPeriodKind.Month, view.Period.Kind);
+
+        RepLocationPerformanceRow master = view.Locations.Single(row => row.LocationId == _shopLow);
+        Assert.Equal(1, master.OwnedBranchCount);
+        Assert.Equal(500m, master.ChainActualValue);
+        Assert.Equal(1500m, master.ChainValueTarget);
+        Assert.Equal(33.3m, master.ChainValuePercent);
+
+        int untargetedIndex = view.Locations.ToList().FindIndex(row => row.LocationId == _shopUntargeted);
+        int masterIndex = view.Locations.ToList().FindIndex(row => row.LocationId == _shopLow);
+        Assert.True(masterIndex < untargetedIndex);
+    }
+
     private async Task<int> AddOrderAsync(
         int locationId,
         string capturedBy,

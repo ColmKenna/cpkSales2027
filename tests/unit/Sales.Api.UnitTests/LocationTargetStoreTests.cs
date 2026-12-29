@@ -166,4 +166,68 @@ public sealed class LocationTargetStoreTests : IAsyncLifetime
         Assert.Equal(2, await _db.LocationTargets.CountAsync(t => t.PeriodNumber == 3 && _branches.Contains(t.LocationId)));
         Assert.False(await _db.LocationTargets.AnyAsync(t => t.LocationId == _branches[2] && t.PeriodNumber == 3));
     }
+
+    [Fact]
+    public async Task Should_FilterByAreaSearchOnlyTargetedAndCursor_When_ListingLocationTargets()
+    {
+        var geography = new GeographyStore(_db);
+        int munster = (await geography.AddAsync("Munster", null, null)).Place!.Id;
+        int cork = (await geography.AddAsync("Cork", munster, null)).Place!.Id;
+        int corkCity = (await geography.AddAsync("Cork City", munster, cork)).Place!.Id;
+        int customerId = await _db.Locations.Where(l => l.Id == _headOffice).Select(l => l.CustomerId).SingleAsync();
+        int outsideLoc = (await new CustomerStore(_db).AddLocationAsync(customerId, "Hickey's Cork", corkCity)).Location!.Id;
+
+        TargetPeriod q2 = new(TargetPeriodKind.Quarter, 2027, 2);
+        await _store.SaveAsync(Fiona, _headOffice, q2, [new LocationTargetEntry(_branches[0], 10000m, null)]);
+        await _store.SaveAsync(Fiona, _airport, q2, [new LocationTargetEntry(_airport, 20000m, null)]);
+
+        LocationTargetPage scoped = (await _store.ListAsync(Fiona, q2, "Hickey", everywhere: false, onlyTargeted: false, null))!;
+        Assert.DoesNotContain(scoped.Items, item => item.LocationId == outsideLoc);
+
+        LocationTargetPage all = (await _store.ListAsync(Fiona, q2, "Hickey", everywhere: true, onlyTargeted: false, null))!;
+        Assert.Contains(all.Items, item => item.LocationId == outsideLoc);
+
+        LocationTargetPage multiWord = (await _store.ListAsync(Fiona, q2, "Hickey Airport", everywhere: false, onlyTargeted: false, null))!;
+        Assert.Equal(_airport, Assert.Single(multiWord.Items).LocationId);
+
+        LocationTargetPage targeted = (await _store.ListAsync(Fiona, q2, "Hickey", everywhere: false, onlyTargeted: true, null))!;
+        Assert.Contains(targeted.Items, item => item.LocationId == _headOffice);
+        Assert.Contains(targeted.Items, item => item.LocationId == _airport);
+        Assert.DoesNotContain(targeted.Items, item => item.LocationId == _wholesale);
+
+        int firstId = targeted.Items[0].LocationId;
+        LocationTargetPage afterFirst = (await _store.ListAsync(Fiona, q2, "Hickey", everywhere: false, onlyTargeted: true, firstId))!;
+        Assert.DoesNotContain(afterFirst.Items, item => item.LocationId == firstId);
+        Assert.Null(await _store.ListAsync(Fiona, q2, "Hickey", everywhere: false, onlyTargeted: true, 999999));
+    }
+
+    [Fact]
+    public async Task Should_IncludeClosedBranchCountAndPriorTargets_When_ReadingLocationTargetDetails()
+    {
+        TargetPeriod q1 = new(TargetPeriodKind.Quarter, 2027, 1);
+        TargetPeriod q2 = new(TargetPeriodKind.Quarter, 2027, 2);
+
+        await _store.SaveAsync(Fiona, _headOffice, q1,
+        [
+            new LocationTargetEntry(_headOffice, 5000m, null),
+            new LocationTargetEntry(_branches[0], 10000m, 20m)
+        ]);
+        await _store.SaveAsync(Fiona, _headOffice, q2, [new LocationTargetEntry(_branches[1], 12000m, null)]);
+
+        _db.PermanentClosures.Add(new PermanentClosure
+        {
+            LocationId = _branches[^1], ClosedById = Fiona, ClosedAtUtc = _clock.GetUtcNow()
+        });
+        await _db.SaveChangesAsync();
+
+        LocationTargetDetails details = (await _store.ReadAsync(_headOffice, q2))!;
+        Assert.NotNull(details.Chain);
+        Assert.Equal(11, details.Chain.OpenBranchCount);
+        Assert.Equal(1, details.Chain.ClosedBranchCount);
+        Assert.Equal(5000m, details.PriorOwnValueTarget);
+        Assert.Equal(2, details.PriorTargetCount);
+        Assert.Equal(1, details.ExistingTargetCount);
+        Assert.True(details.CanCarryForward);
+        Assert.Null(await _store.ReadAsync(999999, q2));
+    }
 }
