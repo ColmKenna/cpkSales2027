@@ -135,48 +135,75 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
             .Select(l => new Place(l.Id, l.Name, l.TownId, l.Town.CountyId, l.Town.County.RegionId))
             .ToDictionaryAsync(place => place.LocationId, cancellationToken);
         Dictionary<PlaceKey, Holding> holdings = await ReadHoldingsAsync(places.Values, cancellationToken);
+        Dictionary<int, Replaced> replaced =
+            await ReadReplacedAsync(batchId, batch.CreatedAtUtc, places.Keys, cancellationToken);
 
-        // What the batch replaced ended at the very moment that the batch was made. Another change at that moment can
-        // only have come later, and so has a later id.
-        int?[] locationIds = [.. places.Keys.Select(id => (int?)id)];
-        var replaced = (await assignments
-                .Where(a => locationIds.Contains(a.LocationId) && a.EndedAtUtc == batch.CreatedAtUtc &&
+        var context = new ReversalContext(batchId, batch.FromRepId, repIds, places, holdings, replaced);
+        return [.. details.Locations.Select(context.BuildReturn)];
+    }
+
+    // What the batch replaced ended at the very moment that the batch was made. Another change at that moment can
+    // only have come later, and so has a later id.
+    private async Task<Dictionary<int, Replaced>> ReadReplacedAsync(
+        int batchId,
+        DateTimeOffset createdAtUtc,
+        IReadOnlyCollection<int> locationIds,
+        CancellationToken cancellationToken)
+    {
+        IQueryable<TerritoryAssignment> assignments = db.TerritoryAssignments.AsNoTracking();
+        int?[] ids = [.. locationIds.Select(id => (int?)id)];
+        return (await assignments
+                .Where(a => ids.Contains(a.LocationId) && a.EndedAtUtc == createdAtUtc &&
                     !assignments.Any(own => own.BatchId == batchId && own.LocationId == a.LocationId && own.Id <= a.Id))
                 .Select(a => new { a.LocationId, Row = new Replaced(a.Id, a.RepId, a.Rep.Name, a.BatchId) })
                 .ToListAsync(cancellationToken))
             .GroupBy(a => a.LocationId!.Value)
             .ToDictionary(group => group.Key, group => group.MaxBy(a => a.Row.Id)!.Row);
+    }
 
-        return [.. details.Locations.Select(ToReturn)];
-
-        Return ToReturn(BatchLocation item)
+    private sealed class ReversalContext(
+        int batchId,
+        string? fromRepId,
+        IReadOnlySet<string> repIds,
+        IReadOnlyDictionary<int, Place> places,
+        IReadOnlyDictionary<PlaceKey, Holding> holdings,
+        IReadOnlyDictionary<int, Replaced> replaced)
+    {
+        public Return BuildReturn(BatchLocation item)
         {
             Place place = places[item.Location.Id];
-            var key = new PlaceKey(CoverageLevel.Location, place.LocationId);
-            Holding? own = holdings.GetValueOrDefault(key);
-            Holding? area = holdings.GetValueOrDefault(new PlaceKey(CoverageLevel.Town, place.TownId)) ??
-                holdings.GetValueOrDefault(new PlaceKey(CoverageLevel.County, place.CountyId)) ??
-                holdings.GetValueOrDefault(new PlaceKey(CoverageLevel.Region, place.RegionId));
+            Holding? own = holdings.GetValueOrDefault(new PlaceKey(CoverageLevel.Location, place.LocationId));
+            Holding? area = FindAreaHolding(place);
             Replaced? restored = replaced.GetValueOrDefault(place.LocationId);
 
             EffectiveOwner? owner = (own ?? area)?.Owner;
             EffectiveOwner? returnsTo = restored is null
                 ? area?.Owner
                 : new EffectiveOwner(restored.RepId, restored.RepName, CoverageLevel.Location, place.Name);
-            BatchReturnState state =
-                owner?.RepId == returnsTo?.RepId ? BatchReturnState.SameOwner
-                : returnsTo is not null && !repIds.Contains(returnsTo.RepId) ? BatchReturnState.NotARep
-                : own?.BatchId != batchId ? BatchReturnState.ChangedSince
-                : returnsTo?.RepId != batch.FromRepId ? BatchReturnState.AreaChanged
-                : BatchReturnState.Unchanged;
-
-            // Assignments never change, so their ids say who has the location now and who would get it.
-            string? returnKey = state is BatchReturnState.SameOwner or BatchReturnState.NotARep
-                ? null
-                : FormattableString.Invariant(
-                    $"{place.LocationId}-{(own ?? area)?.Id ?? 0}-{restored?.Id ?? area?.Id ?? 0}");
+            BatchReturnState state = ClassifyState(own, owner, returnsTo);
+            string? returnKey = FormatKey(place.LocationId, state, own, area, restored);
             return new Return(new BatchReturn(item, state, owner, returnsTo, returnKey), own, restored);
         }
+
+        private Holding? FindAreaHolding(Place place) =>
+            holdings.GetValueOrDefault(new PlaceKey(CoverageLevel.Town, place.TownId)) ??
+            holdings.GetValueOrDefault(new PlaceKey(CoverageLevel.County, place.CountyId)) ??
+            holdings.GetValueOrDefault(new PlaceKey(CoverageLevel.Region, place.RegionId));
+
+        private BatchReturnState ClassifyState(Holding? own, EffectiveOwner? owner, EffectiveOwner? returnsTo) =>
+            owner?.RepId == returnsTo?.RepId ? BatchReturnState.SameOwner
+            : returnsTo is not null && !repIds.Contains(returnsTo.RepId) ? BatchReturnState.NotARep
+            : own?.BatchId != batchId ? BatchReturnState.ChangedSince
+            : returnsTo?.RepId != fromRepId ? BatchReturnState.AreaChanged
+            : BatchReturnState.Unchanged;
+
+        // Assignments never change, so their ids say who has the location now and who would get it.
+        private static string? FormatKey(
+            int locationId, BatchReturnState state, Holding? own, Holding? area, Replaced? restored) =>
+            state is BatchReturnState.SameOwner or BatchReturnState.NotARep
+                ? null
+                : FormattableString.Invariant(
+                    $"{locationId}-{(own ?? area)?.Id ?? 0}-{restored?.Id ?? area?.Id ?? 0}");
     }
 
     /// <summary>Reads the current assignments of the locations themselves and of the areas around them.</summary>
@@ -187,25 +214,33 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
         int?[] towns = [.. places.Select(place => (int?)place.TownId).Distinct()];
         int?[] counties = [.. places.Select(place => (int?)place.CountyId).Distinct()];
         int?[] regions = [.. places.Select(place => (int?)place.RegionId).Distinct()];
-        return await db.TerritoryAssignments.AsNoTracking()
+        var rows = await db.TerritoryAssignments.AsNoTracking()
             .Where(a => a.EndedAtUtc == null &&
                 (locations.Contains(a.LocationId) || towns.Contains(a.TownId) ||
                  counties.Contains(a.CountyId) || regions.Contains(a.RegionId)))
-            .Select(a => new Holding(
+            .Select(a => new
+            {
                 a.Id,
-                new PlaceKey(
-                    a.LocationId != null ? CoverageLevel.Location
-                        : a.TownId != null ? CoverageLevel.Town
-                        : a.CountyId != null ? CoverageLevel.County
-                        : CoverageLevel.Region,
-                    (a.LocationId ?? a.TownId ?? a.CountyId ?? a.RegionId)!.Value),
-                a.LocationId != null ? a.Location!.Name
-                    : a.TownId != null ? a.Town!.Name
-                    : a.CountyId != null ? a.County!.Name
-                    : a.Region!.Name,
+                a.RegionId,
+                a.CountyId,
+                a.TownId,
+                a.LocationId,
+                LocationName = (string?)a.Location!.Name,
+                TownName = (string?)a.Town!.Name,
+                CountyName = (string?)a.County!.Name,
+                RegionName = (string?)a.Region!.Name,
                 a.RepId,
-                a.Rep.Name,
-                a.BatchId))
-            .ToDictionaryAsync(holding => holding.Place, cancellationToken);
+                RepName = a.Rep.Name,
+                a.BatchId
+            })
+            .ToListAsync(cancellationToken);
+        return rows.Select(row => new Holding(
+                row.Id,
+                TerritoryAssignment.PlaceOf(row.RegionId, row.CountyId, row.TownId, row.LocationId),
+                row.LocationName ?? row.TownName ?? row.CountyName ?? row.RegionName!,
+                row.RepId,
+                row.RepName,
+                row.BatchId))
+            .ToDictionary(holding => holding.Place);
     }
 }

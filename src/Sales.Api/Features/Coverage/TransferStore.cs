@@ -265,6 +265,13 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
     private static IEnumerable<HeldArea> FindChosen(IEnumerable<HeldArea> areas, HashSet<PlaceKey> places) =>
         areas.SelectMany(area => places.Contains(area.Place) ? [area] : FindChosen(area.Parts, places));
 
+    private readonly record struct MovingScope(
+        HashSet<PlaceKey> Chosen, HashSet<int> Regions, HashSet<int> Counties)
+    {
+        public bool IsInside(int countyId, int? regionId) =>
+            Counties.Contains(countyId) || (regionId is { } id && Regions.Contains(id));
+    }
+
     private static Plan? MakePlan(Holdings holdings, IReadOnlyCollection<PlaceKey> places)
     {
         if (places.Count == 0 || !places.All(holdings.IsHeld))
@@ -279,36 +286,46 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
                 regions.Contains(county.ParentId) || chosen.Contains(new PlaceKey(CoverageLevel.County, county.Id)))
         ];
         HashSet<int> countyIds = [.. counties.Select(county => county.Id)];
+        var scope = new MovingScope(chosen, regions, countyIds);
 
         // A region goes with the last of the counties that the rep still holds in it.
         List<FollowingRegion> following = FindFollowingRegions(holdings, regions, heldCounties, countyIds);
         HashSet<int> movingRegions = [.. regions, .. following.Select(region => region.Id)];
 
-        // Every county of a held region was read, so one that is missing here is not in a chosen region.
+        List<Area> towns = SelectMovingTowns(holdings, scope);
+        HashSet<int> townIds = [.. towns.Select(town => town.Id)];
+        List<OwnLocation> locations = SelectMovingLocations(holdings, scope, townIds);
+        PlaceKey[] changes = AssignmentsFor(movingRegions, counties, countyIds, towns, locations);
+        return new Plan(changes, CountMovingLocations(holdings, scope, townIds, locations), following);
+    }
+
+    // Every county of a held region was read, so one that is missing here is not in a chosen region.
+    private static List<Area> SelectMovingTowns(Holdings holdings, MovingScope scope)
+    {
         Dictionary<int, int> regionOfCounty = holdings.Counties.ToDictionary(county => county.Id, county => county.ParentId);
-        List<Area> towns =
+        return
         [
             .. holdings.Towns.Where(town => holdings.IsHeld(town) &&
-                (chosen.Contains(new PlaceKey(CoverageLevel.Town, town.Id)) || IsInside(
-                    town.ParentId, regionOfCounty.TryGetValue(town.ParentId, out int region) ? region : null)))
+                (scope.Chosen.Contains(new PlaceKey(CoverageLevel.Town, town.Id)) ||
+                 scope.IsInside(town.ParentId, regionOfCounty.TryGetValue(town.ParentId, out int region) ? region : null)))
         ];
-        HashSet<int> townIds = [.. towns.Select(town => town.Id)];
-        List<OwnLocation> locations =
-        [
-            .. holdings.Locations.Where(location =>
-                chosen.Contains(new PlaceKey(CoverageLevel.Location, location.Id)) ||
-                townIds.Contains(location.TownId) || IsInside(location.CountyId, location.RegionId))
-        ];
+    }
 
-        PlaceKey[] changes = AssignmentsFor(movingRegions, counties, countyIds, towns, locations);
-        var selectedByTown = locations.CountBy(location => location.TownId).ToDictionary();
-        int count = holdings.Counts.Sum(town => townIds.Contains(town.TownId) || IsInside(town.CountyId, town.RegionId)
+    private static List<OwnLocation> SelectMovingLocations(
+        Holdings holdings, MovingScope scope, HashSet<int> townIds) =>
+    [
+        .. holdings.Locations.Where(location =>
+            scope.Chosen.Contains(new PlaceKey(CoverageLevel.Location, location.Id)) ||
+            townIds.Contains(location.TownId) || scope.IsInside(location.CountyId, location.RegionId))
+    ];
+
+    private static int CountMovingLocations(
+        Holdings holdings, MovingScope scope, HashSet<int> townIds, List<OwnLocation> locations)
+    {
+        Dictionary<int, int> selectedByTown = locations.CountBy(location => location.TownId).ToDictionary();
+        return holdings.Counts.Sum(town => townIds.Contains(town.TownId) || scope.IsInside(town.CountyId, town.RegionId)
             ? town.Count
             : selectedByTown.GetValueOrDefault(town.TownId));
-        return new Plan(changes, count, following);
-
-        bool IsInside(int countyId, int? regionId) =>
-            countyIds.Contains(countyId) || (regionId is { } id && regions.Contains(id));
     }
 
     private static List<FollowingRegion> FindFollowingRegions(

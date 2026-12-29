@@ -203,56 +203,84 @@ internal sealed class RepCoverageStore(OrderingDbContext db, SpecialistStore spe
         });
     }
 
+    private sealed record HeldAreaRow(
+        PlaceKey Place, int? ParentId, string Name, string? Within, DateTimeOffset AssignedAtUtc);
+
     private static async Task<IReadOnlyList<HeldTerritory>> ReadTerritoriesAsync(
         string repId,
         IQueryable<TerritoryAssignment> held,
         List<OwnedInTown> owned,
         CancellationToken cancellationToken)
     {
-        var areas = await held
-            .Where(a => a.LocationId == null)
-            .Select(a => new
-            {
-                Level = a.TownId != null ? CoverageLevel.Town
-                    : a.CountyId != null ? CoverageLevel.County
-                    : CoverageLevel.Region,
-                Id = (a.TownId ?? a.CountyId ?? a.RegionId)!.Value,
-                ParentId = a.TownId != null ? a.Town!.CountyId : a.CountyId != null ? a.County!.RegionId : (int?)null,
-                Name = a.TownId != null ? a.Town!.Name : a.CountyId != null ? a.County!.Name : a.Region!.Name,
-                Within = a.TownId != null ? a.Town!.County.Name + ", " + a.Town.County.Region.Name
-                    : a.CountyId != null ? a.County!.Region.Name
-                    : null,
-                a.AssignedAtUtc
-            })
-            .ToListAsync(cancellationToken);
-        var byRegion = owned.ToLookup(part => part.RegionId);
-        var byCounty = owned.ToLookup(part => part.CountyId);
-        var byTown = owned.ToLookup(part => part.TownId);
+        List<HeldAreaRow> areas = await ReadHeldAreasAsync(held, cancellationToken);
+        ILookup<int, OwnedInTown> byRegion = owned.ToLookup(part => part.RegionId);
+        ILookup<int, OwnedInTown> byCounty = owned.ToLookup(part => part.CountyId);
+        ILookup<int, OwnedInTown> byTown = owned.ToLookup(part => part.TownId);
         return
         [
             .. areas
-                .OrderBy(area => area.Level)
+                .OrderBy(area => area.Place.Level)
                 .ThenBy(area => area.Name, StringComparer.CurrentCultureIgnoreCase)
-                .ThenBy(area => area.Id)
-                .Select(area =>
-                {
-                    var inside = area.Level switch
-                    {
-                        CoverageLevel.Region => byRegion[area.Id],
-                        CoverageLevel.County => byCounty[area.Id],
-                        _ => byTown[area.Id]
-                    };
-                    return new HeldTerritory(
-                        new PlaceKey(area.Level, area.Id),
-                        area.ParentId,
-                        area.Name,
-                        area.Within,
-                        area.AssignedAtUtc,
-                        inside.Sum(part => part.Count),
-                        OwnedLocations.Combine(inside.Where(part => part.RepId != repId)
-                            .Select(part => (part.RepId, part.RepName, part.Count))));
-                })
+                .ThenBy(area => area.Place.Id)
+                .Select(area => ToHeldTerritory(area, repId, byRegion, byCounty, byTown))
         ];
+    }
+
+    private static async Task<List<HeldAreaRow>> ReadHeldAreasAsync(
+        IQueryable<TerritoryAssignment> held, CancellationToken cancellationToken)
+    {
+        var rows = await held
+            .Where(a => a.LocationId == null)
+            .Select(a => new
+            {
+                a.RegionId,
+                a.CountyId,
+                a.TownId,
+                TownCountyId = (int?)a.Town!.CountyId,
+                CountyRegionId = (int?)a.County!.RegionId,
+                TownName = (string?)a.Town!.Name,
+                CountyName = (string?)a.County!.Name,
+                RegionName = (string?)a.Region!.Name,
+                TownCountyName = (string?)a.Town!.County.Name,
+                TownRegionName = (string?)a.Town!.County.Region.Name,
+                CountyRegionName = (string?)a.County!.Region.Name,
+                a.AssignedAtUtc
+            })
+            .ToListAsync(cancellationToken);
+        return rows.ConvertAll(row =>
+        {
+            PlaceKey place = TerritoryAssignment.PlaceOf(row.RegionId, row.CountyId, row.TownId, null);
+            int? parentId = row.TownCountyId ?? row.CountyRegionId;
+            string name = row.TownName ?? row.CountyName ?? row.RegionName!;
+            string? within = row.TownId is not null ? $"{row.TownCountyName}, {row.TownRegionName}"
+                : row.CountyId is not null ? row.CountyRegionName
+                : null;
+            return new HeldAreaRow(place, parentId, name, within, row.AssignedAtUtc);
+        });
+    }
+
+    private static HeldTerritory ToHeldTerritory(
+        HeldAreaRow area,
+        string repId,
+        ILookup<int, OwnedInTown> byRegion,
+        ILookup<int, OwnedInTown> byCounty,
+        ILookup<int, OwnedInTown> byTown)
+    {
+        IEnumerable<OwnedInTown> inside = area.Place.Level switch
+        {
+            CoverageLevel.Region => byRegion[area.Place.Id],
+            CoverageLevel.County => byCounty[area.Place.Id],
+            _ => byTown[area.Place.Id]
+        };
+        return new HeldTerritory(
+            area.Place,
+            area.ParentId,
+            area.Name,
+            area.Within,
+            area.AssignedAtUtc,
+            inside.Sum(part => part.Count),
+            OwnedLocations.Combine(inside.Where(part => part.RepId != repId)
+                .Select(part => (part.RepId, part.RepName, part.Count))));
     }
 
     /// <summary>
@@ -261,10 +289,25 @@ internal sealed class RepCoverageStore(OrderingDbContext db, SpecialistStore spe
     /// </summary>
     private async Task<List<CoverageChange>> ReadChangesAsync(string repId, CancellationToken cancellationToken)
     {
-        // Only locations in a place that was once assigned to the rep can ever have been theirs. The town can have
-        // been in other counties than it is now.
+        List<HistoricTown> towns = await ReadHistoricTownsAsync(repId, cancellationToken);
+        int[] townIds = [.. towns.Select(town => town.Id)];
+        ILookup<int, (TownArea From, DateTimeOffset At)> moves = await ReadTownMovesAsync(townIds, cancellationToken);
+        List<AssignmentRow> rows = await ReadReachingRowsAsync(townIds, cancellationToken);
+        ILookup<int, int> assignedLocations = await ReadAssignedLocationsAsync(townIds, cancellationToken);
+        ILookup<DateTimeOffset, BatchLink> reversals = await ReadReversalsAsync(cancellationToken);
+
+        var history = new ChangeHistory(repId, rows.ToLookup(PlaceOf), reversals);
+        foreach (HistoricTown town in towns)
+            history.AddTown(town, [.. moves[town.Id]], [.. assignedLocations[town.Id]]);
+        return history.Summarize(rows);
+    }
+
+    // Only locations in a place that was once assigned to the rep can ever have been theirs. The town can have
+    // been in other counties than it is now.
+    private Task<List<HistoricTown>> ReadHistoricTownsAsync(string repId, CancellationToken cancellationToken)
+    {
         IQueryable<TerritoryAssignment> own = db.TerritoryAssignments.AsNoTracking().Where(a => a.RepId == repId);
-        List<HistoricTown> towns = await db.Towns.AsNoTracking()
+        return db.Towns.AsNoTracking()
             .Where(t =>
                 own.Any(a => a.TownId == t.Id || a.CountyId == t.CountyId || a.RegionId == t.County.RegionId) ||
                 own.Any(a => a.Location!.TownId == t.Id) ||
@@ -276,42 +319,45 @@ internal sealed class RepCoverageStore(OrderingDbContext db, SpecialistStore spe
                 new TownArea(t.CountyId, t.County.Name, t.County.RegionId),
                 db.Locations.Count(l => l.TownId == t.Id)))
             .ToListAsync(cancellationToken);
-        int[] townIds = [.. towns.Select(town => town.Id)];
-        var moves = (await db.TownMoves.AsNoTracking()
-                .Where(m => townIds.Contains(m.TownId))
-                .OrderBy(m => m.MovedAtUtc)
-                .ThenBy(m => m.Id)
-                .Select(m => new
-                {
-                    m.TownId,
-                    m.MovedAtUtc,
-                    From = new TownArea(m.FromCountyId, m.FromCounty.Name, m.FromCounty.RegionId)
-                })
-                .ToListAsync(cancellationToken))
-            .ToLookup(m => m.TownId, m => (m.From, m.MovedAtUtc));
-        List<AssignmentRow> rows = await db.TerritoryAssignments.AsNoTracking()
+    }
+
+    private async Task<ILookup<int, (TownArea From, DateTimeOffset At)>> ReadTownMovesAsync(
+        int[] townIds, CancellationToken cancellationToken) =>
+        (await db.TownMoves.AsNoTracking()
+            .Where(m => townIds.Contains(m.TownId))
+            .OrderBy(m => m.MovedAtUtc)
+            .ThenBy(m => m.Id)
+            .Select(m => new
+            {
+                m.TownId,
+                m.MovedAtUtc,
+                From = new TownArea(m.FromCountyId, m.FromCounty.Name, m.FromCounty.RegionId)
+            })
+            .ToListAsync(cancellationToken))
+        .ToLookup(m => m.TownId, m => (m.From, m.MovedAtUtc));
+
+    private Task<List<AssignmentRow>> ReadReachingRowsAsync(int[] townIds, CancellationToken cancellationToken) =>
+        db.TerritoryAssignments.AsNoTracking()
             .Where(a => a.RegionId != null || a.CountyId != null ||
                 (a.TownId != null && townIds.Contains(a.TownId.Value)) ||
                 (a.LocationId != null && townIds.Contains(a.Location!.TownId)))
             .ToRows()
             .ToListAsync(cancellationToken);
-        ILookup<int, int> assignedLocations = (await db.Locations.AsNoTracking()
-                .Where(l => townIds.Contains(l.TownId) && db.TerritoryAssignments.Any(a => a.LocationId == l.Id))
-                .Select(l => new { l.TownId, l.Id })
-                .ToListAsync(cancellationToken))
-            .ToLookup(l => l.TownId, l => l.Id);
 
-        // A reversal has the exact moment of the assignments that it ended. There are few, because each is made by hand.
-        ILookup<DateTimeOffset, BatchLink> reversals = (await db.BatchReversals.AsNoTracking()
-                .Select(r => new { r.ReversedAtUtc, r.BatchId, r.Batch.Name })
-                .ToListAsync(cancellationToken))
-            .ToLookup(r => r.ReversedAtUtc, r => new BatchLink(r.BatchId, r.Name));
+    private async Task<ILookup<int, int>> ReadAssignedLocationsAsync(
+        int[] townIds, CancellationToken cancellationToken) =>
+        (await db.Locations.AsNoTracking()
+            .Where(l => townIds.Contains(l.TownId) && db.TerritoryAssignments.Any(a => a.LocationId == l.Id))
+            .Select(l => new { l.TownId, l.Id })
+            .ToListAsync(cancellationToken))
+        .ToLookup(l => l.TownId, l => l.Id);
 
-        var history = new ChangeHistory(repId, rows.ToLookup(PlaceOf), reversals);
-        foreach (HistoricTown town in towns)
-            history.AddTown(town, [.. moves[town.Id]], [.. assignedLocations[town.Id]]);
-        return history.Summarize(rows);
-    }
+    // A reversal has the exact moment of the assignments that it ended. There are few, because each is made by hand.
+    private async Task<ILookup<DateTimeOffset, BatchLink>> ReadReversalsAsync(CancellationToken cancellationToken) =>
+        (await db.BatchReversals.AsNoTracking()
+            .Select(r => new { r.ReversedAtUtc, r.BatchId, r.Batch.Name })
+            .ToListAsync(cancellationToken))
+        .ToLookup(r => r.ReversedAtUtc, r => new BatchLink(r.BatchId, r.Name));
 
     private sealed class ChangeHistory(
         string repId, ILookup<PlaceKey, AssignmentRow> rowsByPlace, ILookup<DateTimeOffset, BatchLink> reversals)

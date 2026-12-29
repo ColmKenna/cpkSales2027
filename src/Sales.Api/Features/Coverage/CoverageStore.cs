@@ -204,6 +204,8 @@ internal sealed class CoverageStore(
             ? new LocationCoverage(path, history)
             : null;
 
+    private sealed record LocationGroup(int TownId, int CountyId, string? RepId, string? RepName, int Count);
+
     private async Task<LocationHistory?> ReadHistoryAsync(
         int locationId, CancellationToken cancellationToken, string? requireRepId = null)
     {
@@ -218,9 +220,29 @@ internal sealed class CoverageStore(
         if (location is null)
             return null;
 
-        // The town can have been in other counties, whose reps owned the location then.
-        var moves = await db.TownMoves.AsNoTracking()
-            .Where(m => m.TownId == location.TownId)
+        List<(TownArea From, DateTimeOffset At)> moves = await ReadTownMovesAsync(location.TownId, cancellationToken);
+        int?[] counties = [location.Area.CountyId, .. moves.Select(m => m.From.CountyId)];
+        int?[] regions = [location.Area.RegionId, .. moves.Select(m => m.From.RegionId)];
+        Expression<Func<TerritoryAssignment, bool>> reaches =
+            ReachesLocation(locationId, location.TownId, counties, regions);
+
+        if (requireRepId is not null &&
+            !await db.TerritoryAssignments.AsNoTracking().Where(reaches)
+                .AnyAsync(a => a.RepId == requireRepId, cancellationToken))
+            return null;
+
+        List<AssignmentRow> rows = await db.TerritoryAssignments.AsNoTracking()
+            .Where(reaches)
+            .ToRows()
+            .ToListAsync(cancellationToken);
+        return LocationHistory.Create(location.Area, [.. moves], rows);
+    }
+
+    // The town can have been in other counties, whose reps owned the location then.
+    private async Task<List<(TownArea From, DateTimeOffset At)>> ReadTownMovesAsync(
+        int townId, CancellationToken cancellationToken) =>
+        (await db.TownMoves.AsNoTracking()
+            .Where(m => m.TownId == townId)
             .OrderBy(m => m.MovedAtUtc)
             .ThenBy(m => m.Id)
             .Select(m => new
@@ -228,27 +250,13 @@ internal sealed class CoverageStore(
                 m.MovedAtUtc,
                 From = new TownArea(m.FromCountyId, m.FromCounty.Name, m.FromCounty.RegionId)
             })
-            .ToListAsync(cancellationToken);
-        int?[] counties = [location.Area.CountyId, .. moves.Select(m => m.From.CountyId)];
-        int?[] regions = [location.Area.RegionId, .. moves.Select(m => m.From.RegionId)];
+            .ToListAsync(cancellationToken))
+        .ConvertAll(m => (m.From, m.MovedAtUtc));
 
-        if (requireRepId is not null &&
-            !await db.TerritoryAssignments.AsNoTracking()
-                .AnyAsync(a => a.RepId == requireRepId &&
-                    (a.LocationId == locationId || a.TownId == location.TownId ||
-                     counties.Contains(a.CountyId) || regions.Contains(a.RegionId)),
-                    cancellationToken))
-        {
-            return null;
-        }
-
-        List<AssignmentRow> rows = await db.TerritoryAssignments.AsNoTracking()
-            .Where(a => a.LocationId == locationId || a.TownId == location.TownId ||
-                counties.Contains(a.CountyId) || regions.Contains(a.RegionId))
-            .ToRows()
-            .ToListAsync(cancellationToken);
-        return LocationHistory.Create(location.Area, [.. moves.Select(m => (m.From, m.MovedAtUtc))], rows);
-    }
+    private static Expression<Func<TerritoryAssignment, bool>> ReachesLocation(
+        int locationId, int townId, int?[] counties, int?[] regions) =>
+        a => a.LocationId == locationId || a.TownId == townId ||
+             counties.Contains(a.CountyId) || regions.Contains(a.RegionId);
 
     /// <summary>Counts the town's locations that have an assignment of their own, by rep.</summary>
     public async Task<List<OwnedLocations>> CountAssignedInTownAsync(
@@ -347,41 +355,61 @@ internal sealed class CoverageStore(
         if (await FindAsync(place, cancellationToken) is not { } path)
             return null;
 
-        // Few enough to read in full: one row for each assigned county and town within the place.
+        (Dictionary<int, Holder> counties, Dictionary<int, Holder> towns) =
+            await ReadSubAreasAsync(place, cancellationToken);
+        List<LocationGroup> groups = await ReadLocationGroupsAsync(place, cancellationToken);
+        Holder? replaced = path[^1].Owner is { } owner ? new Holder(owner.RepId, owner.RepName) : null;
+        return BuildImpact(place, repId, replaced, counties, towns, groups);
+    }
+
+    // Few enough to read in full: one row for each assigned county and town within the place.
+    private async Task<(Dictionary<int, Holder> Counties, Dictionary<int, Holder> Towns)> ReadSubAreasAsync(
+        PlaceKey place, CancellationToken cancellationToken)
+    {
         var areas = await Current
             .Where(IsAreaWithin(place))
             .Select(a => new { a.CountyId, a.TownId, a.RepId, RepName = a.Rep.Name })
             .ToListAsync(cancellationToken);
-        Dictionary<int, Holder> counties = areas.Where(a => a.CountyId.HasValue)
-            .ToDictionary(a => a.CountyId!.Value, a => new Holder(a.RepId, a.RepName));
-        Dictionary<int, Holder> towns = areas.Where(a => a.TownId.HasValue)
-            .ToDictionary(a => a.TownId!.Value, a => new Holder(a.RepId, a.RepName));
+        return (
+            areas.Where(a => a.CountyId.HasValue)
+                .ToDictionary(a => a.CountyId!.Value, a => new Holder(a.RepId, a.RepName)),
+            areas.Where(a => a.TownId.HasValue)
+                .ToDictionary(a => a.TownId!.Value, a => new Holder(a.RepId, a.RepName)));
+    }
 
-        // Counted by the database, because a region can hold thousands of locations.
-        var groups = await (
-            from location in db.Locations.AsNoTracking().Where(IsLocationWithin(place))
-            join assignment in Current on (int?)location.Id equals assignment.LocationId into own
-            from assignment in own.DefaultIfEmpty()
-            group location by new
-            {
-                location.TownId,
-                location.Town.CountyId,
-                RepId = (string?)assignment.RepId,
-                RepName = (string?)assignment.Rep.Name
-            }
-            into together
-            select new { together.Key, Count = together.Count() })
-            .ToListAsync(cancellationToken);
+    // Counted by the database, because a region can hold thousands of locations.
+    private Task<List<LocationGroup>> ReadLocationGroupsAsync(PlaceKey place, CancellationToken cancellationToken) =>
+        (from location in db.Locations.AsNoTracking().Where(IsLocationWithin(place))
+         join assignment in Current on (int?)location.Id equals assignment.LocationId into own
+         from assignment in own.DefaultIfEmpty()
+         group location by new
+         {
+             location.TownId,
+             location.Town.CountyId,
+             RepId = (string?)assignment.RepId,
+             RepName = (string?)assignment.Rep.Name
+         }
+         into together
+         select new LocationGroup(
+             together.Key.TownId, together.Key.CountyId, together.Key.RepId, together.Key.RepName, together.Count()))
+        .ToListAsync(cancellationToken);
 
-        Holder? replaced = path[^1].Owner is { } owner ? new Holder(owner.RepId, owner.RepName) : null;
+    private static AssignmentImpact BuildImpact(
+        PlaceKey place,
+        string repId,
+        Holder? replaced,
+        Dictionary<int, Holder> counties,
+        Dictionary<int, Holder> towns,
+        List<LocationGroup> groups)
+    {
         List<(Holder? Owner, int Count)> covered = [];
         List<(Holder? Owner, int Count)> excepted = [];
-        foreach (var group in groups)
+        foreach (LocationGroup group in groups)
         {
             // For a single location its own assignment is the one being replaced, not an exception to it.
             Holder? exception = place.Level == CoverageLevel.Location ? null
-                : group.Key.RepId is { } ownRepId ? new Holder(ownRepId, group.Key.RepName!)
-                : towns.GetValueOrDefault(group.Key.TownId) ?? counties.GetValueOrDefault(group.Key.CountyId);
+                : group.RepId is { } ownRepId ? new Holder(ownRepId, group.RepName!)
+                : towns.GetValueOrDefault(group.TownId) ?? counties.GetValueOrDefault(group.CountyId);
             if (exception is null)
                 covered.Add((replaced, group.Count));
             else
