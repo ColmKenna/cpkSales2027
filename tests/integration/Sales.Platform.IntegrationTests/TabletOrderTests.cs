@@ -225,6 +225,95 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
             Assert.Equal(UploadStatus.Refused, (await site.SendAsync(order, account)).Status);
     }
 
+    [Fact]
+    public async Task Should_ClampPastMonthCapturedTimestamp_When_CheckingFreeAllowanceAndMonthlyAccounting()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid old = Assert.Single(await site.AddProductsAsync($"Balm {location}"));
+        await MarkAsync(old, ProductAvailability.Discontinuing);
+        await AllowAsync(rep, new Allowances(0m, 2));
+
+        RepSnapshot initial = await site.DownloadAsync(rep);
+        CapturedOrder backdated = initial.TakeOrder(location, [new(old, 2m, IsFree: true)]);
+        backdated.PricedAt = initial.TakenAt.AddMonths(-1);
+        SentWork saved = await site.SendAcceptedAsync(backdated, rep);
+
+        DateTimeOffset snapshotTakenAtUtc = await UseAsync(db =>
+            db.RepSnapshots.Where(s => s.Id == initial.Id).Select(s => s.TakenAtUtc).SingleAsync());
+        DateOnly? givenOn = await UseAsync(db =>
+            db.LocationOrderLines.Where(line => line.OrderId == saved.Id && line.IsFree)
+                .Select(line => line.GivenOn)
+                .SingleAsync());
+        Assert.Equal<DateOnly?>(BusinessCalendar.DayOf(snapshotTakenAtUtc), givenOn);
+
+        RepSnapshot exhausted = await site.DownloadAsync(rep);
+        Assert.Equal(0m, exhausted.Pricing.FreeRemaining);
+
+        // Sending a past-month timestamp against a snapshot with no free allowance left must be refused.
+        CapturedOrder bypass = initial.TakeOrder(location, [new(old, 1m, IsFree: true)]);
+        bypass.SnapshotId = exhausted.Id;
+        bypass.PricedAt = exhausted.TakenAt.AddMonths(-1);
+        Assert.Equal(UploadStatus.Refused, (await site.SendAsync(bypass, rep)).Status);
+        Assert.Equal(1, await UseAsync(db => db.LocationOrders.CountAsync(o => o.LocationId == location)));
+    }
+
+    [Fact]
+    public async Task Should_RejectEarlyFuturePromotion_While_AllowingLegitimatePostMidnightOrder()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync($"Balm {location}"));
+        await SetPriceAsync(product, 10m);
+        DateOnly today = RepTablet.Today;
+        DateOnly tomorrow = today.AddDays(1);
+        await UseAsync(async db =>
+        {
+            int customer = await db.Locations.Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync();
+            db.Promotions.AddRange(
+                new SpendThresholdPromotion
+                {
+                    Name = $"Starts tomorrow {location}",
+                    NormalizedName = $"STARTS TOMORROW {location}",
+                    StartsOn = tomorrow,
+                    MinimumSpend = 50m,
+                    OrderDiscount = 5m,
+                    CreatedAtUtc = DateTimeOffset.UtcNow,
+                    Customers = { new PromotionCustomer { CustomerId = customer } }
+                },
+                new SpendThresholdPromotion
+                {
+                    Name = $"Starts today {location}",
+                    NormalizedName = $"STARTS TODAY {location}",
+                    StartsOn = today,
+                    MinimumSpend = 50m,
+                    OrderDiscount = 3m,
+                    CreatedAtUtc = DateTimeOffset.UtcNow,
+                    Customers = { new PromotionCustomer { CustomerId = customer } }
+                });
+            await db.SaveChangesAsync();
+            return 0;
+        });
+
+        RepSnapshot day = await site.DownloadAsync(rep);
+
+        // Claiming tomorrow's promotion with a future timestamp before midnight must be refused.
+        CapturedOrder early = day.TakeOrder(location, [new(product, 6m)], on: tomorrow);
+        early.PricedAt = BusinessCalendar.At(tomorrow, new TimeOnly(9, 0));
+        Assert.Equal(55m, early.Agreed!.Total);
+        Assert.Equal(UploadStatus.Refused, (await site.SendAsync(early, rep)).Status);
+
+        // A legitimate post-midnight order taken today from yesterday's snapshot still succeeds with today's promotion.
+        await UseAsync(db => db.RepSnapshots.Where(s => s.Id == day.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(
+                x => x.TakenAtUtc, BusinessCalendar.At(today.AddDays(-1), new TimeOnly(22, 0)))));
+        CapturedOrder afterMidnight = day.TakeOrder(location, [new(product, 6m)], on: today);
+        Assert.Equal(57m, afterMidnight.Agreed!.Total);
+        SentWork sent = await site.SendAcceptedAsync(afterMidnight, rep);
+
+        SnapshotOrder recent = Assert.Single(
+            (await site.DownloadAsync(rep)).FindLocation(location)!.RecentOrders);
+        Assert.Equal((sent.Id, 57m), (recent.Id, recent.Total));
+    }
+
     private async Task<T> UseAsync<T>(Func<OrderingDbContext, Task<T>> use)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

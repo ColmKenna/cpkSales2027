@@ -88,7 +88,7 @@ internal sealed class SnapshotPrices(
     /// <param name="takenAt">When the snapshot was taken, in the reps' local time.</param>
     /// <param name="remaining">What was left of the allowance then.</param>
     public static decimal FreeOn(DateOnly day, DateTimeOffset takenAt, decimal remaining, int perMonth) =>
-        (day.Year, day.Month) == (takenAt.Year, takenAt.Month) ? remaining : perMonth;
+        day.Year > takenAt.Year || (day.Year == takenAt.Year && day.Month > takenAt.Month) ? perMonth : remaining;
 
     /// <summary>Returns a product at the customer's prices, without its code and name.</summary>
     public RepProduct? Find(Guid productId)
