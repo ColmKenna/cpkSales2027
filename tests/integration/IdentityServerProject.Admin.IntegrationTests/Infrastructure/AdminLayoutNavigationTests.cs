@@ -1,11 +1,10 @@
-using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 

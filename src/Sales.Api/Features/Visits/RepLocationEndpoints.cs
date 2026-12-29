@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using Sales.Api.Features.Directory;
-using Sales.Api.Features.Tablet;
 
 namespace Sales.Api.Features.Visits;
 

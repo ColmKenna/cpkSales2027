@@ -7,7 +7,6 @@ using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
-using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 

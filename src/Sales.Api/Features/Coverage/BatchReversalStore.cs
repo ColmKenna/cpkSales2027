@@ -103,14 +103,8 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
 
             // A restored assignment from an earlier batch is that batch's again, so that one can still be reversed.
             db.TerritoryAssignments.AddRange(returns.Where(location => location.Restored is not null).Select(location =>
-                new TerritoryAssignment
-                {
-                    LocationId = location.Shown.Item.Location.Id,
-                    RepId = location.Restored!.RepId,
-                    AssignedById = reversedById,
-                    AssignedAtUtc = now,
-                    BatchId = location.Restored.BatchId
-                }));
+                TerritoryAssignment.Start(new PlaceKey(CoverageLevel.Location, location.Shown.Item.Location.Id),
+                    location.Restored!.RepId, reversedById, now, location.Restored.BatchId)));
             db.BatchReversals.Add(new BatchReversal
             {
                 BatchId = batchId, ReversedAtUtc = now, ReversedById = reversedById, LocationCount = returns.Count
@@ -121,15 +115,8 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
                 new BusinessCalendar(timeProvider).Today,
                 leaveAt: null,
                 cancellation);
-            return (IReadOnlyList<OwnedLocations>?)
-            [
-                .. returns
-                    .GroupBy(location => location.Shown.ReturnsTo?.RepId)
-                    .Select(group => new OwnedLocations(
-                        group.Key, group.First().Shown.ReturnsTo?.RepName, group.Count()))
-                    .OrderByDescending(owned => owned.Count)
-                    .ThenBy(owned => owned.RepName, StringComparer.CurrentCultureIgnoreCase)
-            ];
+            return (IReadOnlyList<OwnedLocations>?)OwnedLocations.Combine(returns.Select(location =>
+                (location.Shown.ReturnsTo?.RepId, location.Shown.ReturnsTo?.RepName, 1)));
         }, cancellationToken);
     }
 

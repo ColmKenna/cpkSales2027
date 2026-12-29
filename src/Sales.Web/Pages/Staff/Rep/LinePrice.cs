@@ -1,5 +1,3 @@
-using Sales.Web.Services;
-
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>What _LinePrice shows: a price with its source, which opens every price that it was chosen from.</summary>

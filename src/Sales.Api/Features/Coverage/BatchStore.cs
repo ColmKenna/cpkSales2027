@@ -141,10 +141,8 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
                 CreatedById = assignedById,
                 Assignments =
                 [
-                    .. ids.Select(id => new TerritoryAssignment
-                    {
-                        LocationId = id, RepId = to.Id, AssignedById = assignedById, AssignedAtUtc = now
-                    })
+                    .. ids.Select(id => TerritoryAssignment.Start(
+                        new PlaceKey(CoverageLevel.Location, id), to.Id, assignedById, now))
                 ]
             };
             db.AssignmentBatches.Add(batch);
