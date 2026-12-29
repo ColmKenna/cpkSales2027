@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
@@ -6,40 +7,93 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 
 public sealed partial class ProductDetailsModel
 {
+    private readonly record struct AvailabilityInput(
+        string MarkedAs, decimal? Quantity, string RunOutUnit, DateOnly? ExpectedBack, bool IsTemporary);
+
+    /// <summary>Optional Head Office note when marking the product as Watched.</summary>
+    [BindProperty] public string? WatchedNote { get; set; }
+
+    /// <summary>Active, Discontinuing, RunOut or TemporarilyUnavailable.</summary>
+    [BindProperty] public string? MarkedAs { get; set; }
+
+    /// <summary>What there was to sell when run-out began, as text with a decimal point.</summary>
+    [BindProperty] public string? RunOutQuantity { get; set; }
+
+    /// <summary>The unit that the form asked for the Run-out Quantity in.</summary>
+    [BindProperty] public string? RunOutUnit { get; set; }
+
+    /// <summary>Around when a product that is Temporarily Unavailable should be back, or null when nobody knows.</summary>
+    [BindProperty, Display(Name = "Expected Back")] public DateOnly? ExpectedBack { get; set; }
+
+    /// <summary>Whether the form showed the product as retired, so that saving it brings the product back.</summary>
+    [BindProperty] public bool BringBack { get; set; }
+
     public async Task<IActionResult> OnPostAvailabilityAsync(CancellationToken cancellationToken)
+    {
+        (AvailabilityInput? input, IActionResult? failure) = await ReadAvailabilityInputAsync(cancellationToken);
+        if (failure is not null)
+            return failure;
+
+        AvailabilityInput valid = input!.Value;
+        ApiCallResult<MarkedProductDto> result = await ReadAccessAsync(
+            Catalog.MarkProductAsync(
+                ProductId,
+                valid.MarkedAs,
+                valid.Quantity,
+                valid.RunOutUnit,
+                valid.ExpectedBack,
+                BringBack,
+                cancellationToken));
+        return await HandleAvailabilityResultAsync(result, valid.IsTemporary, cancellationToken);
+    }
+
+    private async Task<(AvailabilityInput? Input, IActionResult? Failure)> ReadAvailabilityInputAsync(
+        CancellationToken cancellationToken)
     {
         bool isRunOut = MarkedAs == AvailabilityNames.RunOut;
         bool isTemporary = MarkedAs == AvailabilityNames.TemporarilyUnavailable;
-        if ((MarkedAs is not (AvailabilityNames.Active or AvailabilityNames.Discontinuing) && !isRunOut && !isTemporary) ||
-            (isRunOut && !Array.Exists(Units.All, option => option.Unit == RunOutUnit)))
-            return BadRequest();
+        if (!IsValidAvailabilityChoice(isRunOut, isTemporary))
+            return (null, BadRequest());
 
         // A day that cannot be read must not pass for an unknown one.
         if (isTemporary && HasErrorsIn(nameof(ExpectedBack)))
         {
             ModelState.Remove(nameof(ExpectedBack));
-            return await RefuseDayAsync();
+            return (null, await RefuseExpectedBackAsync(cancellationToken));
         }
 
+        decimal? quantity = null;
+        if (isRunOut && !TryReadRunOutQuantity(out quantity))
+            return (null, await ShowPageAsync(cancellationToken));
+
+        return (new AvailabilityInput(
+            MarkedAs!,
+            quantity,
+            RunOutUnit ?? Units.Each,
+            isTemporary ? ExpectedBack : null,
+            isTemporary), null);
+    }
+
+    private bool IsValidAvailabilityChoice(bool isRunOut, bool isTemporary) =>
+        (MarkedAs is AvailabilityNames.Active or AvailabilityNames.Discontinuing || isRunOut || isTemporary) &&
+        (!isRunOut || Array.Exists(Units.All, option => option.Unit == RunOutUnit));
+
+    private bool TryReadRunOutQuantity(out decimal? quantity)
+    {
         bool isEach = RunOutUnit == Units.Each;
-        decimal? quantity = isRunOut ? Units.Read(RunOutQuantity) : null;
-        if (isRunOut && (quantity is not { } entered || !Quantities.IsRunOut(entered, isWhole: isEach)))
-        {
-            ModelState.AddModelError(nameof(RunOutQuantity), isEach
-                ? $"Enter a whole number from 1 to {Quantities.MaxRunOut}."
-                : $"Enter a number above zero and up to {Quantities.MaxRunOut}, such as 12.5.");
-            return await ShowPageAsync(cancellationToken);
-        }
+        quantity = Units.Read(RunOutQuantity);
+        if (quantity is { } entered && Quantities.IsRunOut(entered, isWhole: isEach))
+            return true;
 
-        ApiCallResult<MarkedProductDto> result = await ReadAccessAsync(
-            Catalog.MarkProductAsync(
-                ProductId,
-                MarkedAs!,
-                quantity,
-                RunOutUnit ?? Units.Each,
-                isTemporary ? ExpectedBack : null,
-                BringBack,
-                cancellationToken));
+        ModelState.AddModelError(nameof(RunOutQuantity), isEach
+            ? $"Enter a whole number from 1 to {Quantities.MaxRunOut}."
+            : $"Enter a number above zero and up to {Quantities.MaxRunOut}, such as 12.5.");
+        return false;
+    }
+
+    private async Task<IActionResult> HandleAvailabilityResultAsync(
+        ApiCallResult<MarkedProductDto> result, bool isTemporary, CancellationToken cancellationToken)
+    {
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ErrorMessage = "Someone else retired this product while you had the page open, so nothing was saved.";
@@ -47,7 +101,7 @@ public sealed partial class ProductDetailsModel
         }
 
         if (result.StatusCode == HttpStatusCode.BadRequest && isTemporary)
-            return await RefuseDayAsync();
+            return await RefuseExpectedBackAsync(cancellationToken);
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
         {
             ModelState.AddModelError(nameof(RunOutQuantity),
@@ -63,13 +117,13 @@ public sealed partial class ProductDetailsModel
             ? $"The product is no longer retired, and is marked as {AvailabilityNames.Text(saved.MarkedAs)}."
             : $"The product is marked as {AvailabilityNames.Text(saved.MarkedAs)}.";
         return RedirectToPage(new { ProductId });
+    }
 
-        Task<IActionResult> RefuseDayAsync()
-        {
-            ModelState.AddModelError(nameof(ExpectedBack),
-                "Choose a day after today and less than a year away, or leave this empty.");
-            return ShowPageAsync(cancellationToken);
-        }
+    private Task<IActionResult> RefuseExpectedBackAsync(CancellationToken cancellationToken)
+    {
+        ModelState.AddModelError(nameof(ExpectedBack),
+            "Choose a day after today and less than a year away, or leave this empty.");
+        return ShowPageAsync(cancellationToken);
     }
 
     public async Task<IActionResult> OnPostWatchAsync(CancellationToken cancellationToken)

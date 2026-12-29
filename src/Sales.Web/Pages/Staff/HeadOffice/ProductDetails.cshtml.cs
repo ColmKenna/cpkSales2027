@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
@@ -18,24 +17,6 @@ public sealed partial class ProductDetailsModel(
 {
     [BindProperty(SupportsGet = true)] public Guid ProductId { get; set; }
 
-    [BindProperty, Display(Name = "Base price")]
-    public decimal? BasePrice { get; set; }
-
-    /// <summary>The day the price starts, or null to change it now.</summary>
-    [BindProperty, Display(Name = "Start date")] public DateOnly? StartsOn { get; set; }
-
-    /// <summary>The price that the form showed as current.</summary>
-    [BindProperty] public decimal? ReplacesPrice { get; set; }
-
-    /// <summary>The quantity that a new quantity break starts at, as text with a decimal point.</summary>
-    [BindProperty] public string? BreakFrom { get; set; }
-
-    /// <summary>The price of a new quantity break.</summary>
-    [BindProperty] public decimal? BreakPrice { get; set; }
-
-    /// <summary>The unit that the form showed for a quantity break.</summary>
-    [BindProperty] public string? BreakUnit { get; set; }
-
     /// <summary>How the product is sold.</summary>
     [BindProperty] public MeasureForm Measure { get; set; } = new();
 
@@ -44,24 +25,6 @@ public sealed partial class ProductDetailsModel(
 
     /// <summary>The restriction group that the product is in, or null for none.</summary>
     [BindProperty] public int? RestrictionGroupId { get; set; }
-
-    /// <summary>Optional Head Office note when marking the product as Watched.</summary>
-    [BindProperty] public string? WatchedNote { get; set; }
-
-    /// <summary>Active, Discontinuing, RunOut or TemporarilyUnavailable.</summary>
-    [BindProperty] public string? MarkedAs { get; set; }
-
-    /// <summary>What there was to sell when run-out began, as text with a decimal point.</summary>
-    [BindProperty] public string? RunOutQuantity { get; set; }
-
-    /// <summary>The unit that the form asked for the Run-out Quantity in.</summary>
-    [BindProperty] public string? RunOutUnit { get; set; }
-
-    /// <summary>Around when a product that is Temporarily Unavailable should be back, or null when nobody knows.</summary>
-    [BindProperty, Display(Name = "Expected Back")] public DateOnly? ExpectedBack { get; set; }
-
-    /// <summary>Whether the form showed the product as retired, so that saving it brings the product back.</summary>
-    [BindProperty] public bool BringBack { get; set; }
 
     /// <summary>The Range to add the product to.</summary>
     [BindProperty] public int? RangeId { get; set; }

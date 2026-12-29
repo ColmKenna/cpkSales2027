@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
@@ -6,18 +7,29 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 
 public sealed partial class ProductDetailsModel
 {
+    [BindProperty, Display(Name = "Base price")]
+    public decimal? BasePrice { get; set; }
+
+    /// <summary>The day the price starts, or null to change it now.</summary>
+    [BindProperty, Display(Name = "Start date")] public DateOnly? StartsOn { get; set; }
+
+    /// <summary>The price that the form showed as current.</summary>
+    [BindProperty] public decimal? ReplacesPrice { get; set; }
+
+    /// <summary>The quantity that a new quantity break starts at, as text with a decimal point.</summary>
+    [BindProperty] public string? BreakFrom { get; set; }
+
+    /// <summary>The price of a new quantity break.</summary>
+    [BindProperty] public decimal? BreakPrice { get; set; }
+
+    /// <summary>The unit that the form showed for a quantity break.</summary>
+    [BindProperty] public string? BreakUnit { get; set; }
+
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         if (ReplacesPrice is not { } replacesPrice)
             return BadRequest();
-        if (!HasErrorsIn(nameof(BasePrice)))
-        {
-            if (BasePrice is null)
-                ModelState.AddModelError(nameof(BasePrice), "Enter a base price.");
-            else if (!CatalogLimits.IsPrice(BasePrice.Value))
-                ModelState.AddModelError(nameof(BasePrice), new PriceAttribute().FormatErrorMessage("Base price"));
-        }
-
+        ValidateBasePrice();
         if (HasErrorsIn(nameof(BasePrice)) || HasErrorsIn(nameof(StartsOn)))
             return await ShowPageAsync(cancellationToken);
         if (StartsOn is { } startsOn)
@@ -31,6 +43,16 @@ public sealed partial class ProductDetailsModel
             changed => $"The base price is now {changed.PriceText}.",
             _ => RedirectToPage(new { ProductId }),
             cancellationToken);
+    }
+
+    private void ValidateBasePrice()
+    {
+        if (HasErrorsIn(nameof(BasePrice)))
+            return;
+        if (BasePrice is null)
+            ModelState.AddModelError(nameof(BasePrice), "Enter a base price.");
+        else if (!CatalogLimits.IsPrice(BasePrice.Value))
+            ModelState.AddModelError(nameof(BasePrice), new PriceAttribute().FormatErrorMessage("Base price"));
     }
 
     public async Task<IActionResult> OnPostCancelScheduledAsync(
@@ -54,33 +76,12 @@ public sealed partial class ProductDetailsModel
     {
         if (!Array.Exists(Units.All, option => option.Unit == BreakUnit))
             return BadRequest();
-
-        bool isEach = BreakUnit == Units.Each;
-        decimal? from = Units.Read(BreakFrom);
-        if (from is not { } entered || !Quantities.IsBreak(entered, isWhole: isEach))
-            ModelState.AddModelError(nameof(BreakFrom), isEach
-                ? $"Enter a whole number from 2 to {CallLimits.MaxOrderQuantity}."
-                : $"Enter a number up to {CallLimits.MaxOrderQuantity}, such as 12.5.");
-        if (!HasErrorsIn(nameof(BreakPrice)) && (BreakPrice is not { } price || !CatalogLimits.IsPrice(price)))
-            ModelState.AddModelError(nameof(BreakPrice), new PriceAttribute().FormatErrorMessage(nameof(BreakPrice)));
-        if (HasErrorsIn(nameof(BreakFrom)) || HasErrorsIn(nameof(BreakPrice)))
+        if (!TryValidateQuantityBreak(out decimal from))
             return await ShowPageAsync(cancellationToken);
 
         ApiCallResult<QuantityBreakDto> result = await ReadAccessAsync(
-            Catalog.AddQuantityBreakAsync(ProductId, from!.Value, BreakPrice!.Value, BreakUnit!, cancellationToken));
-        string? problem = result.StatusCode switch
-        {
-            HttpStatusCode.Conflict =>
-                $"There is already a break at {Units.BreakQuantityText(from.Value, BreakUnit!)}, so yours was not saved. " +
-                "Remove that one below first, or enter another quantity.",
-            HttpStatusCode.PreconditionFailed =>
-                "Someone else changed the unit of this product while you had the page open, so nothing was saved. " +
-                "Enter the quantity and price for the unit shown now.",
-            HttpStatusCode.BadRequest =>
-                "Enter more than the least that can be ordered. To change the price of every quantity, change the base price.",
-            _ => null
-        };
-        if (problem is not null)
+            Catalog.AddQuantityBreakAsync(ProductId, from, BreakPrice!.Value, BreakUnit!, cancellationToken));
+        if (DescribeBreakFailure(result.StatusCode, from, BreakUnit!) is { } problem)
         {
             ModelState.AddModelError(nameof(BreakFrom), problem);
             return await ShowPageAsync(cancellationToken);
@@ -92,6 +93,34 @@ public sealed partial class ProductDetailsModel
         StatusMessage = $"Saved the quantity break {added.Text}. {added.Warning ?? "It applies from now on."}";
         return RedirectToPage(new { ProductId });
     }
+
+    private bool TryValidateQuantityBreak(out decimal from)
+    {
+        bool isEach = BreakUnit == Units.Each;
+        decimal? entered = Units.Read(BreakFrom);
+        from = entered ?? 0m;
+        if (entered is null || !Quantities.IsBreak(from, isWhole: isEach))
+            ModelState.AddModelError(nameof(BreakFrom), isEach
+                ? $"Enter a whole number from 2 to {CallLimits.MaxOrderQuantity}."
+                : $"Enter a number up to {CallLimits.MaxOrderQuantity}, such as 12.5.");
+        if (!HasErrorsIn(nameof(BreakPrice)) && (BreakPrice is not { } price || !CatalogLimits.IsPrice(price)))
+            ModelState.AddModelError(nameof(BreakPrice), new PriceAttribute().FormatErrorMessage(nameof(BreakPrice)));
+        return !HasErrorsIn(nameof(BreakFrom)) && !HasErrorsIn(nameof(BreakPrice));
+    }
+
+    private static string? DescribeBreakFailure(HttpStatusCode? statusCode, decimal from, string unit) =>
+        statusCode switch
+        {
+            HttpStatusCode.Conflict =>
+                $"There is already a break at {Units.BreakQuantityText(from, unit)}, so yours was not saved. " +
+                "Remove that one below first, or enter another quantity.",
+            HttpStatusCode.PreconditionFailed =>
+                "Someone else changed the unit of this product while you had the page open, so nothing was saved. " +
+                "Enter the quantity and price for the unit shown now.",
+            HttpStatusCode.BadRequest =>
+                "Enter more than the least that can be ordered. To change the price of every quantity, change the base price.",
+            _ => null
+        };
 
     public async Task<IActionResult> OnPostRemoveBreakAsync(CancellationToken cancellationToken)
     {
