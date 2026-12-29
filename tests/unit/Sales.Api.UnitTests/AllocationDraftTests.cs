@@ -16,7 +16,11 @@ public sealed class AllocationDraftTests : IAsyncLifetime
     private readonly FakeTimeProvider _clock = new(Morning);
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
-    private StockAllocationStore _stock = null!;
+    private ProductStockStore _stock = null!;
+    private StockShortfallQueryService _shortfalls = null!;
+    private AllocationViewService _views = null!;
+    private AllocationDraftStore _drafts = null!;
+    private AllocationReleaseStore _releases = null!;
     private int _location;
     private Guid _spf30;
 
@@ -24,7 +28,11 @@ public sealed class AllocationDraftTests : IAsyncLifetime
     {
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
-        _stock = new StockAllocationStore(_db, _clock);
+        _stock = new ProductStockStore(_db, _clock);
+        _shortfalls = new StockShortfallQueryService(_db);
+        _views = new AllocationViewService(_db, _shortfalls);
+        _drafts = new AllocationDraftStore(_db, _views, _clock);
+        _releases = new AllocationReleaseStore(_db, _views, _clock);
 
         var geography = new GeographyStore(_db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
@@ -54,19 +62,19 @@ public sealed class AllocationDraftTests : IAsyncLifetime
 
         // Save draft allocating 120 units (80 + 40).
         Assert.Equal(SaveDraftStatus.NotFound,
-            (await _stock.SaveDraftAsync(Guid.NewGuid(), "ho-1", [])).Status);
+            (await _drafts.SaveDraftAsync(Guid.NewGuid(), "ho-1", [])).Status);
         Assert.Equal(SaveDraftStatus.NotWhole,
-            (await _stock.SaveDraftAsync(_spf30, "ho-1", [new ReleaseAllocationEntry(first, 1.5m)])).Status);
+            (await _drafts.SaveDraftAsync(_spf30, "ho-1", [new ReleaseAllocationEntry(first, 1.5m)])).Status);
         Assert.Equal(SaveDraftStatus.ExceedsWaiting,
-            (await _stock.SaveDraftAsync(_spf30, "ho-1", [new ReleaseAllocationEntry(first, 99m)])).Status);
+            (await _drafts.SaveDraftAsync(_spf30, "ho-1", [new ReleaseAllocationEntry(first, 99m)])).Status);
 
-        SaveDraftResult saved = await _stock.SaveDraftAsync(
+        SaveDraftResult saved = await _drafts.SaveDraftAsync(
             _spf30, "ho-1",
             [new ReleaseAllocationEntry(first, 80m), new ReleaseAllocationEntry(second, 40m)]);
         Assert.Equal(SaveDraftStatus.Saved, saved.Status);
         Assert.Equal(1, saved.Draft!.Revision);
 
-        ShortProductSummary queueItem = Assert.Single(await _stock.ReadShortProductsAsync());
+        ShortProductSummary queueItem = Assert.Single(await _shortfalls.ReadShortProductsAsync());
         Assert.True(queueItem.HasDraft);
         Assert.NotNull(queueItem.DraftSavedAt);
 
@@ -74,7 +82,7 @@ public sealed class AllocationDraftTests : IAsyncLifetime
         await _stock.SetOnHandAsync(_spf30, 100m, "ho-1");
         int arrivedLater = await AddOrderAsync(Morning.AddHours(2), 30m);
 
-        AllocationView resumed = (await _stock.ReadAllocationViewAsync(_spf30))!;
+        AllocationView resumed = (await _views.ReadAllocationViewAsync(_spf30))!;
         Assert.True(resumed.HasDraft);
         Assert.Equal(1, resumed.NewOrdersSinceDraftCount);
         Assert.Equal((120m, 100m, true), (resumed.AllocatedTotal, resumed.PoolAvailable, resumed.IsOverAllocated));
@@ -84,18 +92,18 @@ public sealed class AllocationDraftTests : IAsyncLifetime
         Assert.Equal((80m, 40m), (resumed.Orders[1].DraftQuantity, resumed.Orders[2].DraftQuantity));
 
         // Releasing 120 against 100 is blocked.
-        ReleaseAllocationResult blocked = await _stock.ReleaseAsync(
+        ReleaseAllocationResult blocked = await _releases.ReleaseAsync(
             _spf30, Guid.NewGuid(), "ho-1",
             [new ReleaseAllocationEntry(first, 80m), new ReleaseAllocationEntry(second, 40m), new ReleaseAllocationEntry(arrivedLater, 0m)]);
         Assert.Equal(ReleaseAllocationStatus.Blocked, blocked.Status);
         Assert.Contains(blocked.Preview!.Exceptions, e => e.Kind == ReleaseExceptionKind.OverAllocated);
 
         // Adjusting within 100 and releasing clears the draft.
-        ReleaseAllocationResult released = await _stock.ReleaseAsync(
+        ReleaseAllocationResult released = await _releases.ReleaseAsync(
             _spf30, Guid.NewGuid(), "ho-1",
             [new ReleaseAllocationEntry(first, 80m), new ReleaseAllocationEntry(second, 20m), new ReleaseAllocationEntry(arrivedLater, 0m)]);
         Assert.Equal(ReleaseAllocationStatus.Released, released.Status);
-        Assert.False((await _stock.ReadAllocationViewAsync(_spf30))!.HasDraft);
+        Assert.False((await _views.ReadAllocationViewAsync(_spf30))!.HasDraft);
     }
 
     [Fact]
@@ -106,32 +114,32 @@ public sealed class AllocationDraftTests : IAsyncLifetime
         int first = await AddOrderAsync(Morning, 40m);
         int second = await AddOrderAsync(Morning.AddHours(1), 40m);
 
-        await _stock.SaveDraftAsync(
+        await _drafts.SaveDraftAsync(
             _spf30, "ho-1",
             [new ReleaseAllocationEntry(first, 40m), new ReleaseAllocationEntry(second, 40m)],
             includeIncomingIds: [inc.Delivery!.Id]);
 
-        AllocationView withIncoming = (await _stock.ReadAllocationViewAsync(_spf30))!;
+        AllocationView withIncoming = (await _views.ReadAllocationViewAsync(_spf30))!;
         Assert.Equal([inc.Delivery.Id], withIncoming.IncludedIncomingIds);
         Assert.Equal(150m, withIncoming.PoolAvailable);
 
         // Single-order release removes first order from draft while keeping second.
-        ReleaseAllocationResult single = await _stock.ReleaseAsync(
+        ReleaseAllocationResult single = await _releases.ReleaseAsync(
             _spf30, Guid.NewGuid(), "ho-1",
             [new ReleaseAllocationEntry(first, 40m)],
             includeIncomingIds: [inc.Delivery.Id],
             singleOrderId: first);
         Assert.Equal(ReleaseAllocationStatus.Released, single.Status);
 
-        AllocationView remaining = (await _stock.ReadAllocationViewAsync(_spf30))!;
+        AllocationView remaining = (await _views.ReadAllocationViewAsync(_spf30))!;
         Assert.True(remaining.HasDraft);
         Assert.Equal(second, Assert.Single(remaining.Orders).OrderId);
         Assert.Equal(40m, remaining.Orders[0].DraftQuantity);
 
         // Discard draft clears it cleanly.
-        Assert.True(await _stock.DiscardDraftAsync(_spf30));
-        Assert.False((await _stock.ReadAllocationViewAsync(_spf30))!.HasDraft);
-        Assert.False(await _stock.DiscardDraftAsync(Guid.NewGuid()));
+        Assert.True(await _drafts.DiscardDraftAsync(_spf30));
+        Assert.False((await _views.ReadAllocationViewAsync(_spf30))!.HasDraft);
+        Assert.False(await _drafts.DiscardDraftAsync(Guid.NewGuid()));
     }
 
     private async Task<int> AddOrderAsync(DateTimeOffset at, decimal quantity)

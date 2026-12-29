@@ -16,7 +16,9 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
     private readonly FakeTimeProvider _clock = new(Morning);
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
-    private StockAllocationStore _stock = null!;
+    private ProductStockStore _stock = null!;
+    private AllocationViewService _views = null!;
+    private AllocationReleaseStore _releases = null!;
     private DespatchStore _despatches = null!;
     private BusinessCalendar _calendar = null!;
     private int _location;
@@ -28,7 +30,9 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
         _calendar = new BusinessCalendar(_clock);
-        _stock = new StockAllocationStore(_db, _clock);
+        _stock = new ProductStockStore(_db, _clock);
+        _views = new AllocationViewService(_db, new StockShortfallQueryService(_db));
+        _releases = new AllocationReleaseStore(_db, _views, _clock);
         _despatches = new DespatchStore(_db, _calendar, _clock);
 
         var geography = new GeographyStore(_db);
@@ -62,14 +66,14 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         int third = await AddOrderAsync(Morning.AddHours(2), (_spf30, UnitOfMeasure.Each, 40m));
 
         var subId = Guid.NewGuid();
-        ReleaseAllocationResult released = await _stock.ReleaseAsync(
+        ReleaseAllocationResult released = await _releases.ReleaseAsync(
             _spf30, subId, "ho-1",
             [new ReleaseAllocationEntry(first, 80m), new ReleaseAllocationEntry(second, 40m), new ReleaseAllocationEntry(third, 0m)]);
         Assert.Equal(ReleaseAllocationStatus.Released, released.Status);
         Assert.Equal(120m, released.TotalReleased);
 
         // Idempotent retry does not double-deduct stock.
-        ReleaseAllocationResult retry = await _stock.ReleaseAsync(
+        ReleaseAllocationResult retry = await _releases.ReleaseAsync(
             _spf30, subId, "ho-1",
             [new ReleaseAllocationEntry(first, 80m), new ReleaseAllocationEntry(second, 40m), new ReleaseAllocationEntry(third, 0m)]);
         Assert.Equal((ReleaseAllocationStatus.Released, released.ReleaseId), (retry.Status, retry.ReleaseId));
@@ -77,7 +81,7 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         Assert.Equal(0m, (await _stock.FindStockAsync(_spf30))!.OnHand);
 
         // First order left waiting pool; second waits for 20; third waits for 40 and is marked WasPassedOver.
-        AllocationView after = (await _stock.ReadAllocationViewAsync(_spf30))!;
+        AllocationView after = (await _views.ReadAllocationViewAsync(_spf30))!;
         Assert.Equal([second, third], after.Orders.Select(o => o.OrderId));
         Assert.Equal([20m, 40m], after.Orders.Select(o => o.Outstanding));
         Assert.Equal([false, true], after.Orders.Select(o => o.WasPassedOver));
@@ -86,16 +90,16 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         RecordDespatchResult despatch = await _despatches.RecordAsync(
             second, "ho-1", new NewDespatch(Guid.NewGuid(), 0, _calendar.Today, [new DespatchEntry(_spf30, 40m)]));
         Assert.Equal(DespatchProgress.Part, despatch.Despatched);
-        AllocationView afterDespatch = (await _stock.ReadAllocationViewAsync(_spf30))!;
+        AllocationView afterDespatch = (await _views.ReadAllocationViewAsync(_spf30))!;
         Assert.Equal(20m, afterDespatch.Orders.Single(o => o.OrderId == second).Outstanding);
 
         // Subsequent release allocating > 0 to third order clears WasPassedOver.
         await _stock.SetOnHandAsync(_spf30, 10m, "ho-1");
-        ReleaseAllocationResult secondRelease = await _stock.ReleaseAsync(
+        ReleaseAllocationResult secondRelease = await _releases.ReleaseAsync(
             _spf30, Guid.NewGuid(), "ho-1",
             [new ReleaseAllocationEntry(second, 0m), new ReleaseAllocationEntry(third, 10m)]);
         Assert.Equal(ReleaseAllocationStatus.Released, secondRelease.Status);
-        AllocationView cleared = (await _stock.ReadAllocationViewAsync(_spf30))!;
+        AllocationView cleared = (await _views.ReadAllocationViewAsync(_spf30))!;
         Assert.True(cleared.Orders.Single(o => o.OrderId == second).WasPassedOver);
         Assert.False(cleared.Orders.Single(o => o.OrderId == third).WasPassedOver);
     }
@@ -108,7 +112,7 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         int first = await AddOrderAsync(Morning, (_kgProduct, UnitOfMeasure.Kilogram, 8.5m));
         int second = await AddOrderAsync(Morning.AddHours(1), (_kgProduct, UnitOfMeasure.Kilogram, 5m));
 
-        ReleaseAllocationResult released = await _stock.ReleaseAsync(
+        ReleaseAllocationResult released = await _releases.ReleaseAsync(
             _kgProduct, Guid.NewGuid(), "ho-1",
             [new ReleaseAllocationEntry(first, 8.5m)],
             includeIncomingIds: [inc.Delivery!.Id],
@@ -119,7 +123,7 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         Assert.Equal(0m, stock.OnHand);
         Assert.Equal(6.5m, Assert.Single(stock.Incoming).Quantity);
 
-        AllocationView after = (await _stock.ReadAllocationViewAsync(_kgProduct))!;
+        AllocationView after = (await _views.ReadAllocationViewAsync(_kgProduct))!;
         AllocationWaitingOrder remaining = Assert.Single(after.Orders);
         Assert.Equal(second, remaining.OrderId);
         Assert.False(remaining.WasPassedOver);
@@ -137,7 +141,7 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         });
         await _db.SaveChangesAsync();
 
-        ReleaseAllocationResult blockedClosed = await _stock.ReleaseAsync(
+        ReleaseAllocationResult blockedClosed = await _releases.ReleaseAsync(
             _spf30, Guid.NewGuid(), "ho-1", [new ReleaseAllocationEntry(closedOrder, 10m)]);
         Assert.Equal(ReleaseAllocationStatus.Blocked, blockedClosed.Status);
         Assert.Contains(blockedClosed.Preview!.Exceptions, e => e.Kind == ReleaseExceptionKind.LocationClosed);
@@ -146,19 +150,19 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         await _db.PermanentClosures.ExecuteDeleteAsync();
         await new ProductStore(_db, _clock).SetRunOutAsync(_spf30, 10m, UnitOfMeasure.Each);
         int secondOrder = await AddOrderAsync(Morning.AddHours(2), (_spf30, UnitOfMeasure.Each, 10m));
-        ReleaseAllocationResult blockedCap = await _stock.ReleaseAsync(
+        ReleaseAllocationResult blockedCap = await _releases.ReleaseAsync(
             _spf30, Guid.NewGuid(), "ho-1",
             [new ReleaseAllocationEntry(closedOrder, 10m), new ReleaseAllocationEntry(secondOrder, 10m)]);
         Assert.Equal(ReleaseAllocationStatus.Blocked, blockedCap.Status);
         Assert.Contains(blockedCap.Preview!.Exceptions, e => e.Kind == ReleaseExceptionKind.RunOutCapExceeded);
 
-        ReleaseAllocationResult allowed = await _stock.ReleaseAsync(
+        ReleaseAllocationResult allowed = await _releases.ReleaseAsync(
             _spf30, Guid.NewGuid(), "ho-1",
             [new ReleaseAllocationEntry(closedOrder, 10m), new ReleaseAllocationEntry(secondOrder, 0m)]);
         Assert.Equal(ReleaseAllocationStatus.Released, allowed.Status);
 
         // Cap is now 0, so releasing anything further is blocked.
-        ReleaseAllocationResult blockedZero = await _stock.ReleaseAsync(
+        ReleaseAllocationResult blockedZero = await _releases.ReleaseAsync(
             _spf30, Guid.NewGuid(), "ho-1",
             [new ReleaseAllocationEntry(secondOrder, 1m)], singleOrderId: secondOrder);
         Assert.Equal(ReleaseAllocationStatus.Blocked, blockedZero.Status);

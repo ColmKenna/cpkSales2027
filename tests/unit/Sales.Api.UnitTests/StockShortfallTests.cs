@@ -24,7 +24,8 @@ public sealed class StockShortfallTests : IAsyncLifetime
     private OrderAcceptanceStore _acceptance = null!;
     private OrderHoldStore _hold = null!;
     private HeadOfficeOrderStore _headOfficeOrders = null!;
-    private StockAllocationStore _stock = null!;
+    private ProductStockStore _stock = null!;
+    private StockShortfallQueryService _shortfalls = null!;
     private DespatchStore _despatches = null!;
     private int _town;
     private int _location;
@@ -40,7 +41,8 @@ public sealed class StockShortfallTests : IAsyncLifetime
         _acceptance = new OrderAcceptanceStore(_db, _cutOff, _clock);
         _hold = new OrderHoldStore(_db, _cutOff, _acceptance, _clock);
         _headOfficeOrders = new HeadOfficeOrderStore(_db, _cutOff, _calendar);
-        _stock = new StockAllocationStore(_db, _clock);
+        _stock = new ProductStockStore(_db, _clock);
+        _shortfalls = new StockShortfallQueryService(_db);
         _despatches = new DespatchStore(_db, _calendar, _clock);
 
         var geography = new GeographyStore(_db);
@@ -103,13 +105,13 @@ public sealed class StockShortfallTests : IAsyncLifetime
         HeadOfficeOrderDetails pendingDetails = (await _headOfficeOrders.FindAsync(first))!;
         StockShortfallProduct preview = Assert.Single(pendingDetails.StockShortfalls);
         Assert.Equal((6m, 16m, 10m, false), (preview.ShortBy, preview.Demand, preview.OnHand, preview.IsRouted));
-        Assert.Empty(await _stock.ReadShortProductsAsync());
+        Assert.Empty(await _shortfalls.ReadShortProductsAsync());
 
         // Cut-off accepts both orders keeping full quantities Outstanding.
         _clock.Advance(TimeSpan.FromDays(1));
         Assert.Equal(2, await _acceptance.AcceptDueAsync());
 
-        ShortProductSummary queued = Assert.Single(await _stock.ReadShortProductsAsync());
+        ShortProductSummary queued = Assert.Single(await _shortfalls.ReadShortProductsAsync());
         Assert.Equal((_eachProduct, 16m, 10m, 6m, 2, false),
             (queued.ProductId, queued.TotalOutstanding, queued.OnHand, queued.ShortBy, queued.WaitingOrderCount, queued.IsRunOut));
 
@@ -118,19 +120,19 @@ public sealed class StockShortfallTests : IAsyncLifetime
 
         // Replenishing OnHand clears the shortfall live.
         await _stock.SetOnHandAsync(_eachProduct, 16m, "ho-1");
-        Assert.Empty(await _stock.ReadShortProductsAsync());
+        Assert.Empty(await _shortfalls.ReadShortProductsAsync());
         Assert.Empty((await _headOfficeOrders.FindAsync(first))!.StockShortfalls);
 
         // Lowering OnHand again brings it back; full despatch of one order clears it.
         await _stock.SetOnHandAsync(_eachProduct, 10m, "ho-1");
-        Assert.Single(await _stock.ReadShortProductsAsync());
+        Assert.Single(await _shortfalls.ReadShortProductsAsync());
         int secondRev = (await _db.LocationOrders.AsNoTracking().SingleAsync(o => o.Id == second)).Revision;
         RecordDespatchResult despatched = await _despatches.RecordAsync(
             second,
             "ho-1",
             new NewDespatch(Guid.NewGuid(), secondRev, _calendar.Today, [new DespatchEntry(_eachProduct, 8m)]));
         Assert.Equal(RecordDespatchStatus.Done, despatched.Status);
-        Assert.Empty(await _stock.ReadShortProductsAsync());
+        Assert.Empty(await _shortfalls.ReadShortProductsAsync());
         Assert.Empty((await _headOfficeOrders.FindAsync(first))!.StockShortfalls);
     }
 
@@ -201,7 +203,7 @@ public sealed class StockShortfallTests : IAsyncLifetime
         Assert.Equal(2, await _acceptance.AcceptDueAsync());
 
         // Accepted demand (6) + public order (2) - RunOutQuantity (5) = 3 oversold. Effective on hand = 6 - 3 = 3.
-        ShortProductSummary queued = Assert.Single(await _stock.ReadShortProductsAsync());
+        ShortProductSummary queued = Assert.Single(await _shortfalls.ReadShortProductsAsync());
         Assert.Equal((6m, 3m, 3m, 2, true),
             (queued.TotalOutstanding, queued.OnHand, queued.ShortBy, queued.WaitingOrderCount, queued.IsRunOut));
 
@@ -214,7 +216,7 @@ public sealed class StockShortfallTests : IAsyncLifetime
             first,
             "ho-1",
             new NewDespatch(Guid.NewGuid(), firstRev, _calendar.Today, [new DespatchEntry(_eachProduct, 4m)]));
-        ShortProductSummary afterPartial = Assert.Single(await _stock.ReadShortProductsAsync());
+        ShortProductSummary afterPartial = Assert.Single(await _shortfalls.ReadShortProductsAsync());
         Assert.Equal((2m, 0m, 2m, 1),
             (afterPartial.TotalOutstanding, afterPartial.OnHand, afterPartial.ShortBy, afterPartial.WaitingOrderCount));
         Assert.Empty((await _headOfficeOrders.FindAsync(first))!.StockShortfalls);
@@ -226,7 +228,7 @@ public sealed class StockShortfallTests : IAsyncLifetime
             second,
             "ho-1",
             new NewDespatch(Guid.NewGuid(), secondRev, _calendar.Today, [new DespatchEntry(_eachProduct, 2m)]));
-        Assert.Empty(await _stock.ReadShortProductsAsync());
+        Assert.Empty(await _shortfalls.ReadShortProductsAsync());
     }
 
     [Fact]
@@ -253,7 +255,7 @@ public sealed class StockShortfallTests : IAsyncLifetime
         await AddOrderAsync(_location, LocationOrderState.Accepted, (_kgProduct, UnitOfMeasure.Kilogram, 2m));
         await AddOrderAsync(_location, LocationOrderState.Accepted, (_kgProduct, UnitOfMeasure.Kilogram, 2m));
 
-        IReadOnlyList<ShortProductSummary> ranked = await _stock.ReadShortProductsAsync();
+        IReadOnlyList<ShortProductSummary> ranked = await _shortfalls.ReadShortProductsAsync();
         Assert.Equal([_kgProduct, _eachProduct], ranked.Select(p => p.ProductId));
         Assert.Equal(4m, ranked[1].TotalOutstanding); // Cancelled & Rejected excluded.
     }
@@ -288,7 +290,7 @@ public sealed class StockShortfallTests : IAsyncLifetime
         await AddOrderAsync(_location, LocationOrderState.Accepted, (twoOrders, UnitOfMeasure.Each, 2m));
         await AddOrderAsync(_location, LocationOrderState.Accepted, (twoOrders, UnitOfMeasure.Each, 2m));
 
-        IReadOnlyList<ShortProductSummary> ranked = await _stock.ReadShortProductsAsync();
+        IReadOnlyList<ShortProductSummary> ranked = await _shortfalls.ReadShortProductsAsync();
         Assert.Equal([twoOrders, oneOlder, oneNewer], ranked.Select(p => p.ProductId));
         Assert.Equal((4m, 1m, 3m, 2),
             (ranked[0].TotalOutstanding, ranked[0].OnHand, ranked[0].ShortBy, ranked[0].WaitingOrderCount));
@@ -326,14 +328,14 @@ public sealed class StockShortfallTests : IAsyncLifetime
         Assert.Equal((120m, 180m, 1), (state.OnHand, state.TotalOutstanding, state.WaitingOrderCount));
         Assert.Equal([earlier.Delivery.Id, later.Delivery.Id], state.Incoming.Select(d => d.Id));
 
-        ShortProductSummary queued = Assert.Single(await _stock.ReadShortProductsAsync());
+        ShortProductSummary queued = Assert.Single(await _shortfalls.ReadShortProductsAsync());
         Assert.Equal((250m, new DateOnly(2026, 10, 28)), (queued.IncomingTotal, queued.NextIncomingOn));
 
         // Soft removal excludes the delivery immediately and refuses a second removal.
         Assert.True(await _stock.RemoveIncomingAsync(_eachProduct, earlier.Delivery.Id));
         Assert.False(await _stock.RemoveIncomingAsync(_eachProduct, earlier.Delivery.Id));
 
-        ShortProductSummary afterRemove = Assert.Single(await _stock.ReadShortProductsAsync());
+        ShortProductSummary afterRemove = Assert.Single(await _shortfalls.ReadShortProductsAsync());
         Assert.Equal((50m, new DateOnly(2026, 11, 5)), (afterRemove.IncomingTotal, afterRemove.NextIncomingOn));
         Assert.Single((await _stock.FindStockAsync(_eachProduct))!.Incoming);
     }

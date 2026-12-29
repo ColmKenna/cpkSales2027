@@ -20,7 +20,8 @@ public sealed class HeadOfficeOrderStoreTests : IAsyncLifetime
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
     private HeadOfficeOrderStore _store = null!;
-    private StockAllocationStore _stock = null!;
+    private ProductStockStore _stock = null!;
+    private AllocationReleaseStore _releases = null!;
     private int _shop;
     private Guid _product;
 
@@ -29,7 +30,9 @@ public sealed class HeadOfficeOrderStoreTests : IAsyncLifetime
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
         _store = new HeadOfficeOrderStore(_db, TestCutOff.At(17, _clock), new BusinessCalendar(_clock));
-        _stock = new StockAllocationStore(_db, _clock);
+        _stock = new ProductStockStore(_db, _clock);
+        _releases = new AllocationReleaseStore(
+            _db, new AllocationViewService(_db, new StockShortfallQueryService(_db)), _clock);
 
         var geography = new GeographyStore(_db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
@@ -160,9 +163,9 @@ public sealed class HeadOfficeOrderStoreTests : IAsyncLifetime
         await _stock.SetOnHandAsync(watchZ, 10m, "ho-1");
         await _stock.SetOnHandAsync(watchA, 10m, "ho-1");
         Assert.Equal(ReleaseAllocationStatus.Released,
-            (await _stock.ReleaseAsync(watchZ, Guid.NewGuid(), "ho-1", [new(acceptedOrder, 2m)])).Status);
+            (await _releases.ReleaseAsync(watchZ, Guid.NewGuid(), "ho-1", [new(acceptedOrder, 2m)])).Status);
         Assert.Equal(ReleaseAllocationStatus.Released,
-            (await _stock.ReleaseAsync(watchA, Guid.NewGuid(), "ho-1", [new(acceptedOrder, 1m)])).Status);
+            (await _releases.ReleaseAsync(watchA, Guid.NewGuid(), "ho-1", [new(acceptedOrder, 1m)])).Status);
 
         HeadOfficeOrderDetails acceptedDetails = (await _store.FindAsync(acceptedOrder))!;
         Assert.Equal([watchA, watchZ], acceptedDetails.WarehouseReleases.Select(release => release.ProductId));

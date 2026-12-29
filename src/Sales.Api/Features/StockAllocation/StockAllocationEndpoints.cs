@@ -27,7 +27,11 @@ internal static class StockAllocationEndpoints
 
     public static IServiceCollection AddStockAllocationFeature(this IServiceCollection services)
     {
-        services.AddScoped<StockAllocationStore>();
+        services.AddScoped<ProductStockStore>();
+        services.AddScoped<StockShortfallQueryService>();
+        services.AddScoped<AllocationViewService>();
+        services.AddScoped<AllocationDraftStore>();
+        services.AddScoped<AllocationReleaseStore>();
         return services;
     }
 
@@ -49,7 +53,7 @@ internal static class StockAllocationEndpoints
     private static async Task<IResult> PreviewReleaseAsync(
         Guid productId,
         PreviewReleaseRequest request,
-        StockAllocationStore store,
+        AllocationReleaseStore store,
         CancellationToken cancellationToken)
     {
         if (request.Entries is { } entries &&
@@ -71,7 +75,7 @@ internal static class StockAllocationEndpoints
         Guid productId,
         ConfirmReleaseRequest request,
         ClaimsPrincipal user,
-        StockAllocationStore store,
+        AllocationReleaseStore store,
         CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty)
@@ -107,7 +111,7 @@ internal static class StockAllocationEndpoints
         Guid productId,
         int[]? includeIncoming,
         bool? ignoreDraft,
-        StockAllocationStore store,
+        AllocationViewService store,
         CancellationToken cancellationToken) =>
         await store.ReadAllocationViewAsync(productId, includeIncoming, ignoreDraft == true, cancellationToken) is { } view
             ? Results.Ok(view)
@@ -117,7 +121,7 @@ internal static class StockAllocationEndpoints
         Guid productId,
         SaveDraftRequest request,
         ClaimsPrincipal user,
-        StockAllocationStore store,
+        AllocationDraftStore store,
         CancellationToken cancellationToken)
     {
         if (request.Entries is { } entries &&
@@ -141,20 +145,20 @@ internal static class StockAllocationEndpoints
     }
 
     private static async Task<IResult> DiscardDraftAsync(
-        Guid productId, StockAllocationStore store, CancellationToken cancellationToken) =>
+        Guid productId, AllocationDraftStore store, CancellationToken cancellationToken) =>
         await store.DiscardDraftAsync(productId, cancellationToken)
             ? Results.Ok(new DiscardedAllocationDraft(productId))
             : Results.NotFound();
 
     private static async Task<IResult> ListShortProductsAsync(
-        StockAllocationStore store, CancellationToken cancellationToken)
+        StockShortfallQueryService store, CancellationToken cancellationToken)
     {
         IReadOnlyList<ShortProductSummary> items = await store.ReadShortProductsAsync(cancellationToken);
         return Results.Ok(new ShortProductQueue(items.Count, items));
     }
 
     private static async Task<IResult> FindStockAsync(
-        Guid productId, StockAllocationStore store, CancellationToken cancellationToken) =>
+        Guid productId, ProductStockStore store, CancellationToken cancellationToken) =>
         await store.FindStockAsync(productId, cancellationToken) is { } state
             ? Results.Ok(state)
             : Results.NotFound();
@@ -163,7 +167,7 @@ internal static class StockAllocationEndpoints
         Guid productId,
         SetOnHandRequest request,
         ClaimsPrincipal user,
-        StockAllocationStore store,
+        ProductStockStore store,
         CancellationToken cancellationToken)
     {
         if (request.OnHand is not { } onHand || onHand < 0m || onHand > StockLimits.MaxOnHand ||
@@ -187,7 +191,7 @@ internal static class StockAllocationEndpoints
         Guid productId,
         AddIncomingRequest request,
         ClaimsPrincipal user,
-        StockAllocationStore store,
+        ProductStockStore store,
         CancellationToken cancellationToken)
     {
         if (request.Quantity is not { } quantity || quantity <= 0m || quantity > StockLimits.MaxIncomingQuantity ||
@@ -216,7 +220,7 @@ internal static class StockAllocationEndpoints
     }
 
     private static async Task<IResult> RemoveIncomingAsync(
-        Guid productId, int incomingId, StockAllocationStore store, CancellationToken cancellationToken) =>
+        Guid productId, int incomingId, ProductStockStore store, CancellationToken cancellationToken) =>
         await store.RemoveIncomingAsync(productId, incomingId, cancellationToken)
             ? Results.Ok(new RemovedIncoming(incomingId))
             : Results.NotFound();

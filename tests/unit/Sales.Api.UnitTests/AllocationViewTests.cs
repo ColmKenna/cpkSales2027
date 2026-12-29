@@ -16,7 +16,8 @@ public sealed class AllocationViewTests : IAsyncLifetime
     private readonly FakeTimeProvider _clock = new(Morning);
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
-    private StockAllocationStore _stock = null!;
+    private ProductStockStore _stock = null!;
+    private AllocationViewService _views = null!;
     private BusinessCalendar _calendar = null!;
     private int _location;
     private Guid _spf30;
@@ -29,7 +30,8 @@ public sealed class AllocationViewTests : IAsyncLifetime
         _database = await OrderingTestDatabase.CreateAsync();
         _db = _database.CreateContext();
         _calendar = new BusinessCalendar(_clock);
-        _stock = new StockAllocationStore(_db, _clock);
+        _stock = new ProductStockStore(_db, _clock);
+        _views = new AllocationViewService(_db, new StockShortfallQueryService(_db));
 
         var geography = new GeographyStore(_db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
@@ -58,7 +60,7 @@ public sealed class AllocationViewTests : IAsyncLifetime
     [Fact]
     public void Should_ComputeTwoPassCompleteWhatYouCanProposedSplit()
     {
-        Dictionary<int, decimal> split = StockAllocationStore.ComputeProposedSplit(
+        Dictionary<int, decimal> split = StockQuantityCalculator.ComputeProposedSplit(
             100m, [(1, 60m), (2, 50m), (3, 30m)]);
         Assert.Equal(60m, split[1]);
         Assert.Equal(10m, split[2]);
@@ -68,7 +70,7 @@ public sealed class AllocationViewTests : IAsyncLifetime
     [Fact]
     public async Task Should_PrioritizeSoleBlockersThenOldest_IncludeIncomingPools_And_IgnoreCancelledOrRejected()
     {
-        Assert.Null(await _stock.ReadAllocationViewAsync(Guid.NewGuid()));
+        Assert.Null(await _views.ReadAllocationViewAsync(Guid.NewGuid()));
 
         await _stock.SetOnHandAsync(_spf30, 120m, "ho-1");
         await _stock.SetOnHandAsync(_otherShort, 1m, "ho-1");
@@ -99,7 +101,7 @@ public sealed class AllocationViewTests : IAsyncLifetime
         AddIncomingResult incoming = await _stock.AddIncomingAsync(
             _spf30, 200m, new DateOnly(2026, 10, 28), "PO-1", "ho-1");
 
-        AllocationView view = (await _stock.ReadAllocationViewAsync(_spf30))!;
+        AllocationView view = (await _views.ReadAllocationViewAsync(_spf30))!;
         Assert.Equal((180m, 120m, 60m, 120m, 3, 2),
             (view.TotalOutstanding, view.EffectiveOnHand, view.ShortBy, view.PoolAvailable,
                 view.CompleteOrderCount, view.StillShortOrderCount));
@@ -109,7 +111,7 @@ public sealed class AllocationViewTests : IAsyncLifetime
         Assert.Equal([40m, 40m, 40m, 0m, 0m], view.Orders.Select(o => o.ProposedQuantity));
 
         // Including the Incoming 200 delivery raises pool to 320 -> all 5 orders complete.
-        AllocationView withIncoming = (await _stock.ReadAllocationViewAsync(_spf30, [incoming.Delivery!.Id]))!;
+        AllocationView withIncoming = (await _views.ReadAllocationViewAsync(_spf30, [incoming.Delivery!.Id]))!;
         Assert.Equal((320m, 5, 0), (withIncoming.PoolAvailable, withIncoming.CompleteOrderCount, withIncoming.StillShortOrderCount));
         Assert.Equal([incoming.Delivery.Id], withIncoming.IncludedIncomingIds);
     }
@@ -127,7 +129,7 @@ public sealed class AllocationViewTests : IAsyncLifetime
         });
         await _db.SaveChangesAsync();
 
-        AllocationView view = (await _stock.ReadAllocationViewAsync(_kgProduct))!;
+        AllocationView view = (await _views.ReadAllocationViewAsync(_kgProduct))!;
         Assert.Equal([first, second], view.Orders.Select(o => o.OrderId));
         Assert.Equal([8.5m, 2m], view.Orders.Select(o => o.ProposedQuantity));
         Assert.All(view.Orders, o => Assert.True(o.IsLocationClosed));

@@ -424,7 +424,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
 
     private Task<IReadOnlyList<StockShortfallProduct>> ReadStockShortfallsAsync(
         OrderSnapshot order, int orderId, ILookup<Guid, LineDespatch> despatches, CancellationToken cancellationToken) =>
-        StockAllocationStore.ReadOrderShortfallsAsync(
+        StockShortfallQueryService.ReadOrderShortfallsAsync(
             db,
             orderId,
             order.State,
@@ -447,7 +447,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
         if (order.State != LocationOrderState.Accepted)
             return [];
 
-        Dictionary<Guid, decimal> queued = await StockAllocationStore.ReadOrderWarehouseReleasesAsync(
+        Dictionary<Guid, decimal> queued = await StockQuantityCalculator.ReadOrderWarehouseReleasesAsync(
             db, orderId, despatches, cancellationToken);
         if (queued.Count == 0)
             return [];
