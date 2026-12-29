@@ -5,6 +5,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
+using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Visits;
 using Sales.Platform.IntegrationTests;
 
@@ -704,6 +705,59 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
             .ExecuteUpdateAsync(o => o.SetProperty(x => x.State, LocationOrderState.Accepted));
         Assert.Equal(DraftOrderStatus.Closed,
             (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, null, LocationOrderState.Pending)).Status);
+    }
+
+    [Fact]
+    public async Task Should_AddOnlyMissingLinesAndPreserveExistingQuantities_When_BuyerAddsLines()
+    {
+        int customerId = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.CustomerId).SingleAsync();
+        int contactId = (await new ContactStore(_db).AddAsync(customerId, _shop, "Buyer")).Contact!.Id;
+        Contact contact = await _db.Contacts.SingleAsync(c => c.Id == contactId);
+        var buyer = new CustomerAccess
+        {
+            ContactId = contact.Id,
+            Contact = contact,
+            LocationId = _shop,
+            Email = "buyer@example.org",
+            RequestedBy = Colm,
+            State = AccessState.Active,
+            EmailSent = true
+        };
+        _db.CustomerAccesses.Add(buyer);
+        await _db.SaveChangesAsync();
+
+        Guid unavailable = (await new CatalogStore(_db, TimeProvider.System).TryAddAsync("DIS-1", "Old Item", 4m)).Item!.Id;
+
+        DraftOrderResult first = await _store.AddLinesAsync(_shop, buyer, [new OrderEntry(_plasters, 4m)]);
+        Assert.Equal(DraftOrderStatus.Done, first.Status);
+        Assert.NotNull(first.OrderId);
+
+        DraftOrderResult second = await _store.AddLinesAsync(
+            _shop, buyer, [new OrderEntry(_plasters, 99m), new OrderEntry(_gauze, 3m)]);
+        Assert.Equal(DraftOrderStatus.Done, second.Status);
+        Assert.Equal(first.OrderId, second.OrderId);
+
+        LocationOrder stored = await ReadStoredAsync(first.OrderId.Value);
+        Assert.Equal(4m, stored.Lines.Single(l => l.ProductId == _plasters).Quantity);
+        Assert.Equal(3m, stored.Lines.Single(l => l.ProductId == _gauze).Quantity);
+
+        await MakeUnavailableAsync(unavailable);
+        DraftOrderResult refused = await _store.AddLinesAsync(_shop, buyer, [new OrderEntry(unavailable, 2m)]);
+        Assert.Equal(DraftOrderStatus.ProductUnavailable, refused.Status);
+        Assert.Equal(2, (await ReadStoredAsync(first.OrderId.Value)).Lines.Count);
+    }
+
+    [Fact]
+    public async Task Should_KeepRevisionUnchanged_When_NoOpChangeOccurs()
+    {
+        int order = await StartAsync(Guid.NewGuid(), _plasters, 6);
+        int initialRevision = (await ReadStoredAsync(order)).Revision;
+
+        Assert.Equal(DraftOrderStatus.Done, (await _store.RemoveLineAsync(_shop, Colm, order, _gauze)).Status);
+        Assert.Equal(initialRevision, (await ReadStoredAsync(order)).Revision);
+
+        Assert.Equal(DraftOrderStatus.Done, (await _store.SetFlagAsync(_shop, Colm, order, isFlagged: false, null)).Status);
+        Assert.Equal(initialRevision, (await ReadStoredAsync(order)).Revision);
     }
 
     private Task SetPriceAsync(Guid product, decimal price) => _db.CatalogItems.Where(item => item.Id == product)
