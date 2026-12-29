@@ -11,12 +11,13 @@ else
     <nav class="path" aria-label="Breadcrumb">
         <a href="">Home</a>
         <a href="locations">Find a Location</a>
-        <a href="@($"locations/{position.LocationId}")">@position.Location</a>
+        <LocationLink Id="position.LocationId" Name="@position.Location" />
         <span aria-current="page">@position.Title</span>
     </nav>
     <h1 tabindex="-1">@position.Title</h1>
     <p>@position.Location, @position.Place</p>
     <WorkActions @key="position.Id" Work="position" />
+    <SnapshotNotices Work="position" />
     <section class="card">
         <h2>Details</h2>
         <dl class="summary">

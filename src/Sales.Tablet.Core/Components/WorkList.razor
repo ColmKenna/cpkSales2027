@@ -11,6 +11,7 @@
                         <strong>@item.Title</strong>
                         @item.About · @(item.SavedAt is { } savedAt ? WorkText.Format(savedAt) : $"Started {WorkText.Format(item.StartedAt)}") · @item.StateText
                     </a>
+                    <SnapshotNotices Work="item" />
                 </li>
             }
         </ul>

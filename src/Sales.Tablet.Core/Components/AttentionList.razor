@@ -12,6 +12,7 @@
                     <strong>@item.Title</strong>
                     <div>@item.About · @WorkText.Format(item.SavedAt ?? item.StartedAt)</div>
                     <div><RefusalReason Work="item" /></div>
+                    <SnapshotNotices Work="item" />
                     @if (_deleting == item.Id)
                     {
                         <DeleteQuestion Work="item" Deleted="Settled" Keep="() => _deleting = null" />

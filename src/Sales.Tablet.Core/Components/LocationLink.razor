@@ -1,7 +1,7 @@
 @* A visit can be at a location that the rep has no access to any more, which is then not on the tablet. *@
-@inject TabletDay Day
+@inherits DayView
 
-@if (Day.Snapshot?.Locations.Any(location => location.Match.Id == Id) == true)
+@if (Day.Snapshot?.FindLocation(Id) is not null)
 {
     <a href="@($"locations/{Id}")">@Name</a>
 }

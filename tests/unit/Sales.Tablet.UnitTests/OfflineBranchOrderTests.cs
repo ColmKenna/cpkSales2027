@@ -160,14 +160,18 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
         await ClickAsync("Split Review");
         await ClickAsync("Save for the website");
         _tablet.Refusals["captured-branch-orders"] = HttpStatusCode.ServiceUnavailable;
+        _tablet.Day = rep => WithChain(Days.Of(rep, _tablet.Clock.GetUtcNow()), Quay, Square, Station)
+            .With(Days.Cream, product => product with { Availability = AvailabilityNames.TemporarilyUnavailable });
         await ClickAsync("Sync");
         Assert.Contains("1 Multi-branch order could not be sent.", Text("main"));
         Assert.Contains("this Multi-branch order may have arrived", Text("main"));
+        Assert.Equal("Hand Cream — Temporarily out of stock.", Text(".snapshot-notice"));
 
         _tablet.Refusals.Clear();
         await ClickAsync("Sync");
 
         Assert.Equal(WorkState.Sent, Assert.Single(Orders.All).State);
+        Assert.Empty(_screen.FindAll(".snapshot-notice"));
         Assert.Single(_tablet.OthersSent.Select(sent => sent.Work.GetProperty("submissionId").GetGuid()).Distinct());
     }
 

@@ -140,6 +140,31 @@ public sealed class OfflineProspectingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepTheLinkOnAProspect_When_AProductLeavesTheSnapshot()
+    {
+        await GoAsync("leads");
+        await ClickAsync("Visit", "Visit: New chemist, Main Street Arklow");
+        await _screen.Find("#susceptibility-low").ChangeAsync("Low");
+        await ClickAsync("Add what they sell");
+        await _screen.Find("#note-text-0").InputAsync("Rival plasters");
+        await ClickAsync("Products");
+        await _screen.Find("#note-0-search").InputAsync("Plasters");
+        await ClickAsync("Add", "Add Plasters");
+        await ClickAsync("Done");
+
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with { Products = [] };
+        await ClickAsync("Sync");
+        Assert.Contains("No longer available to you.", _screen.Find("#competitor-notes").TextContent);
+        await ClickAsync("Save Prospect");
+        Assert.Equal("Plasters — No longer available to you.", _screen.Find(".snapshot-notice").TextContent);
+
+        await ClickAsync("Sync");
+        JsonElement note = Assert.Single(Assert.Single(_tablet.OthersSent).Work.GetProperty("sells").EnumerateArray());
+        Assert.Equal(Days.Plasters.Id, Assert.Single(note.GetProperty("productIds").EnumerateArray()).GetGuid());
+        Assert.Empty(_screen.FindAll(".snapshot-notice"));
+    }
+
+    [Fact]
     public async Task Should_OfferTheTownsOfThatName_When_ALeadCanMeanTwo()
     {
         await GoAsync("leads");
@@ -274,6 +299,30 @@ public sealed class OfflineProspectingTests : IAsyncLifetime
 
         Assert.Contains(expected, _screen.Find("#position").TextContent);
         Assert.Empty(Day.Unsent);
+    }
+
+    [Fact]
+    public async Task Should_DropTheLocationLinkButKeepThePosition_When_TheLocationIsReassigned()
+    {
+        _tablet.Position = new PositionResult(PositionStatus.Found, InTown);
+        await GoAsync("locations/1");
+        await ClickAsync("Set location from GPS");
+        await GoAsync(Assert.Single(Day.Unsent).Page);
+        Assert.Single(_screen.FindAll("a[href='locations/1']"));
+
+        _tablet.Refusals["positions"] = HttpStatusCode.ServiceUnavailable;
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with { Locations = [] };
+        await ClickAsync("Sync");
+
+        Assert.Empty(_screen.FindAll("a[href='locations/1']"));
+        Assert.Contains("Murphy's Pharmacy", _screen.Find(".path").TextContent);
+        Assert.Equal("No longer assigned to you.", _screen.Find(".snapshot-notice").TextContent);
+        Assert.Single(Day.Unsent);
+
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow());
+        await ClickAsync("Sync");
+        Assert.Single(_screen.FindAll("a[href='locations/1']"));
+        Assert.Empty(_screen.FindAll(".snapshot-notice"));
     }
 
     [Fact]

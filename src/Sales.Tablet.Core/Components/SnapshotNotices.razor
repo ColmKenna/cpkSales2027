@@ -1,0 +1,27 @@
+@inject TabletDay Day
+
+@if (Work.IsUnsent && Day.Snapshot is { } snapshot)
+{
+    @if (!ProductsOnly && Work is LocationWork item)
+    {
+        @if (snapshot.FindLocation(item.LocationId) is not { } location)
+        {
+            <div class="notice snapshot-notice">No longer assigned to you.</div>
+        }
+        else if (location.Match.IsClosed)
+        {
+            <div class="notice snapshot-notice">Head Office closed this Location for good.</div>
+        }
+    }
+    @foreach (string notice in ProductChanges.For(Work, snapshot))
+    {
+        <div class="notice snapshot-notice">@notice</div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public CapturedWork Work { get; set; } = null!;
+
+    /// <summary>The parent page already explains what a change of Location means for this work.</summary>
+    [Parameter] public bool ProductsOnly { get; set; }
+}

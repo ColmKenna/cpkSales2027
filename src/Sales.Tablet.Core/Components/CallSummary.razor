@@ -3,6 +3,7 @@
     CountedProduct[] stock = [.. Call.Recorded.OrderBy(line => line.IsBlank)];
     int notChecked = stock.Count(line => line.IsBlank);
 }
+<SnapshotNotices Work="Call" ProductsOnly />
 <dl class="summary">
     @if (Call.SavedAt is { } savedAt)
     {

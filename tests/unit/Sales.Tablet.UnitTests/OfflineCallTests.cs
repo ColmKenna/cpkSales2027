@@ -485,6 +485,47 @@ public sealed class OfflineCallTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_RecheckNoticesWithoutChangingTheCall_When_ARefusedCallIsRetried()
+    {
+        await RecordAsync(1);
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        await CountAsync(Days.Cream, "7");
+        await CountAsync(Days.Plasters, "2");
+        await ClickAsync("Save Call");
+        await ClickAsync("Save Call");
+        Assert.Empty(_screen.FindAll(".snapshot-notice"));
+
+        _tablet.CallStatus = _ => HttpStatusCode.BadRequest;
+        RepSnapshot ChangedDay(string rep) => Days.Of(rep, _tablet.Clock.GetUtcNow()) with
+        {
+            Locations = [],
+            Products = [Days.Plasters with { Availability = AvailabilityNames.Unavailable }]
+        };
+        _tablet.Day = ChangedDay;
+        await SyncAsync();
+        Assert.Contains("Hand Cream — No longer available to you.", _screen.Find("main").TextContent);
+        Assert.Contains("Plasters — Unavailable now.", _screen.Find("main").TextContent);
+
+        await GoAsync("sync");
+        Assert.Equal(3, _screen.FindAll("#attention .snapshot-notice").Count);
+        Assert.Contains("No longer assigned to you.", _screen.Find("#attention").TextContent);
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow());
+        await SyncAsync();
+        Assert.Empty(_screen.FindAll(".snapshot-notice"));
+        Assert.Single(_tablet.CallsSent);
+
+        await ClickAsync("Mark ready to send");
+        _tablet.CallStatus = _ => null;
+        _tablet.Day = ChangedDay;
+        await SyncAsync();
+        Assert.Equal(WorkState.Sent, Assert.Single(Calls.All).State);
+        Assert.Equal(_tablet.CallsSent[0].Call.GetRawText(), _tablet.CallsSent[1].Call.GetRawText());
+        Assert.Empty(_screen.FindAll(".snapshot-notice"));
+        await GoAsync(Assert.Single(Calls.All).Page);
+        Assert.Empty(_screen.FindAll(".snapshot-notice"));
+    }
+
+    [Fact]
     public async Task Should_KeepTheCallAndSayWhatChanged_When_ANewSnapshotDiffers()
     {
         await RecordAsync(1);

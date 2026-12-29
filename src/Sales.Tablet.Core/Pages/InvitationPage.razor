@@ -15,6 +15,7 @@ else
     <h1 tabindex="-1">@invitation.Title</h1>
     <p>@invitation.Location, @invitation.Place</p>
     <WorkActions @key="invitation.Id" Work="invitation" />
+    <SnapshotNotices Work="invitation" />
     <section class="card">
         <h2>Details</h2>
         <p>The customer's last invitation to order online expired, and they asked for a new one. You approved it on @WorkText.Format(invitation.SavedAt ?? invitation.StartedAt).</p>

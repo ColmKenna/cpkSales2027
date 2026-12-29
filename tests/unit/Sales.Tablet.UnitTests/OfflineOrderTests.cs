@@ -404,6 +404,10 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Contains("Correct or remove the lines that have a problem.", Text("main"));
         Assert.Null(open.Agreed);
 
+        await GoAsync("sync");
+        Assert.Contains("Hand Cream — Unavailable now.", Text($"a[href='{ready.Page}'] + .snapshot-notice"));
+        Assert.Contains("Plasters — No longer available to you.", _screen.Find($"a[href='{open.Page}']").ParentElement!.TextContent);
+        await GoAsync(open.Page);
         await ClickAsync("Remove", "Remove Plasters");
         await ClickAsync("Remove", "Remove Hand Cream");
         await _screen.Find("#product-search").InputAsync("cream");

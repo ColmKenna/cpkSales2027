@@ -42,7 +42,13 @@
                         @foreach (LinkedProduct product in note.Products.ToArray())
                         {
                             <li>
-                                <div><strong>@product.Name</strong></div>
+                                <div>
+                                    <strong>@product.Name</strong>
+                                    @if (ProductChanges.Describe(Day.Snapshot!.FindProduct(product.Id)) is { } change)
+                                    {
+                                        <div class="source">@(change).</div>
+                                    }
+                                </div>
                                 <button type="button" class="btn btn-secondary" aria-label="Remove @product.Name from note @(i + 1)"
                                         @onclick="() => SetAsync(() => note.Products.Remove(product))">Remove</button>
                             </li>
