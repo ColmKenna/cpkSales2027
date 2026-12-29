@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228140826_IndexPromotionLifecycle";
+    public override string LastMigrationId => "20261228220553_CoverLocationHistoryQueries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2442,8 +2442,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("FollowUpOfId");
 
-                b.HasIndex("LocationId");
-
                 b.HasIndex("OneOffVisitId");
 
                 b.HasIndex("SnapshotId");
@@ -2452,6 +2450,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique();
+
+                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Channel", "FollowUpOfId", "RepId" });
 
                 b.ToTable("Calls");
             });
@@ -2800,8 +2802,6 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("HeldAtUtc")
                     .HasFilter("HeldAtUtc IS NOT NULL");
 
-                b.HasIndex("LocationId");
-
                 b.HasIndex("SnapshotId");
 
                 b.HasIndex("CustomerContactId", "CapturedAtUtc")
@@ -2821,6 +2821,10 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("SubmissionId IS NOT NULL");
 
                 b.HasIndex("State", "SubmittedAtUtc");
+
+                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "CallId", "State", "Despatched", "RepId", "OrderedById", "CustomerContactId" });
 
                 b.HasIndex("State", "AttributedRepId", "CapturedAtUtc");
 
