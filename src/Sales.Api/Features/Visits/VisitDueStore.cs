@@ -61,16 +61,30 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
     public async Task<bool> UpdateAsync(int locationId, CancellationToken cancellationToken) =>
         await UpdateBatchAsync([locationId], cancellationToken) != 0;
 
+    private readonly record struct DisplacedDay(
+        DateOnly Day, DateTimeOffset? SetAtUtc, int? SequenceNumber, int? Minutes);
+
     private async Task<int> UpdateBatchAsync(int[] locationIds, CancellationToken cancellationToken)
     {
+        DateOnly today = _calendar.Today;
+
         // Recheck the whole batch under the caller's lock, including changes made since the polling read.
         List<Changes> current = await FindChangesAsync(locationIds, true, cancellationToken);
         if (current.Count == 0)
             return 0;
 
         HashSet<int> byOthers = await ReadOtherRepsVisitsAsync(current, cancellationToken);
+        Dictionary<int, (int Id, DateTimeOffset CapturedAtUtc)[]> calls =
+            await ReadMatchingCallsAsync(current, today, cancellationToken);
+        List<(int LocationId, DisplacedDay Day)> displaced = [];
         foreach (Changes changes in current)
-            await ApplyAsync(changes, byOthers, cancellationToken);
+        {
+            RemoveAndResize(changes, byOthers, today, displaced);
+            AddMissing(changes, calls, today);
+        }
+
+        if (displaced.Count > 0)
+            await RestoreDisplacedDaysAsync(displaced, byOthers, today, cancellationToken);
 
         await db.SaveChangesAsync(cancellationToken);
         return current.Count;
@@ -93,15 +107,56 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         ];
     }
 
-    private async Task ApplyAsync(Changes changes, HashSet<int> byOthers, CancellationToken cancellationToken)
+    private async Task<Dictionary<int, (int Id, DateTimeOffset CapturedAtUtc)[]>> ReadMatchingCallsAsync(
+        List<Changes> current, DateOnly today, CancellationToken cancellationToken)
     {
-        int locationId = changes.LocationId;
+        List<int> locations = [];
+        DateOnly? firstStart = null;
+        foreach (Changes changes in current)
+        {
+            bool needsCalls = false;
+            foreach (CyclePeriod period in changes.Missing)
+            {
+                if (period.StartsOn > today)
+                    continue;
+
+                needsCalls = true;
+                if (firstStart is null || period.StartsOn < firstStart)
+                    firstStart = period.StartsOn;
+            }
+
+            if (needsCalls)
+                locations.Add(changes.LocationId);
+        }
+
+        if (firstStart is null)
+            return [];
+
+        DateTimeOffset earliest = BusinessCalendar.StartOf(firstStart.Value);
+        return (await db.Calls.AsNoTracking()
+                .Where(call => locations.Contains(call.LocationId) && call.Channel == CallChannel.InPerson &&
+                    call.OneOffVisitId == null && call.CapturedAtUtc >= earliest)
+                .OrderBy(call => call.CapturedAtUtc)
+                .Select(call => new { call.LocationId, call.Id, call.CapturedAtUtc })
+                .ToListAsync(cancellationToken))
+            .GroupBy(call => call.LocationId)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Select(call => (call.Id, call.CapturedAtUtc)).ToArray());
+    }
+
+    private void RemoveAndResize(
+        Changes changes,
+        HashSet<int> byOthers,
+        DateOnly today,
+        List<(int LocationId, DisplacedDay Day)> displaced)
+    {
         db.VisitDues.RemoveRange(changes.Unwanted);
-        List<(DateOnly Day, DateTimeOffset? SetAtUtc, int? SequenceNumber, int? Minutes)> planned =
-        [
-            .. changes.Unwanted.Where(due => due.ScheduledOn is not null && !byOthers.Contains(due.Id))
-                .Select(due => (due.ScheduledOn!.Value, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes))
-        ];
+        foreach (VisitDue due in changes.Unwanted)
+            if (due.ScheduledOn is { } day && day >= today && !byOthers.Contains(due.Id))
+                displaced.Add((changes.LocationId,
+                    new DisplacedDay(day, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes)));
+
         foreach ((VisitDue due, DateOnly endsOn) in changes.Resized)
         {
             // A deadline that a manager extended stays, unless the period lasts longer than that now.
@@ -111,46 +166,66 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             // The day that was on time is in a later period now.
             if (due.ScheduledOn is { } day && day <= oldDeadline && day > due.EndsOn)
             {
-                if (!byOthers.Contains(due.Id))
-                    planned.Add((day, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes));
+                if (day >= today && !byOthers.Contains(due.Id))
+                    displaced.Add((changes.LocationId,
+                        new DisplacedDay(day, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes)));
                 (due.ScheduledOn, due.Minutes) = (null, null);
             }
         }
+    }
 
+    private void AddMissing(
+        Changes changes,
+        Dictionary<int, (int Id, DateTimeOffset CapturedAtUtc)[]> callsByLocation,
+        DateOnly today)
+    {
+        (int Id, DateTimeOffset CapturedAtUtc)[] calls =
+            callsByLocation.GetValueOrDefault(changes.LocationId) ?? [];
         foreach (CyclePeriod period in changes.Missing)
         {
             // A visit in the period may have come before the visit due, such as when the frequency has just changed.
-            DateTimeOffset startsAt = BusinessCalendar.StartOf(period.StartsOn);
-            int? callId = period.StartsOn > _calendar.Today
-                ? null
-                : await db.Calls
-                    .Where(call => call.LocationId == locationId && call.Channel == CallChannel.InPerson &&
-                        call.OneOffVisitId == null && call.CapturedAtUtc >= startsAt)
-                    .OrderBy(call => call.CapturedAtUtc)
-                    .Select(call => (int?)call.Id)
-                    .FirstOrDefaultAsync(cancellationToken);
+            int? callId = FindPriorCall(calls, period.StartsOn, today);
             db.VisitDues.Add(new VisitDue
             {
-                LocationId = locationId,
+                LocationId = changes.LocationId,
                 StartsOn = period.StartsOn,
                 EndsOn = period.EndsOn,
                 State = callId is null ? VisitDueState.Open : VisitDueState.Done,
                 CallId = callId
             });
         }
+    }
 
+    private static int? FindPriorCall(
+        (int Id, DateTimeOffset CapturedAtUtc)[] calls, DateOnly startsOn, DateOnly today)
+    {
+        if (startsOn > today || calls.Length == 0)
+            return null;
+
+        DateTimeOffset startsAt = BusinessCalendar.StartOf(startsOn);
+        foreach ((int id, DateTimeOffset capturedAtUtc) in calls)
+            if (capturedAtUtc >= startsAt)
+                return id;
+
+        return null;
+    }
+
+    private async Task RestoreDisplacedDaysAsync(
+        List<(int LocationId, DisplacedDay Day)> displaced,
+        HashSet<int> byOthers,
+        DateOnly today,
+        CancellationToken cancellationToken)
+    {
         // The rep still plans to visit on the days that they chose, so the visits of those periods take them over.
-        planned.RemoveAll(visit => visit.Day < _calendar.Today);
-        if (planned.Count > 0)
-        {
-            await db.VisitDues.Where(due => due.LocationId == locationId && !due.IsOneOff).LoadAsync(cancellationToken);
-            foreach ((DateOnly day, DateTimeOffset? setAtUtc, int? sequenceNumber, int? minutes) in planned)
-                if (db.VisitDues.Local.SingleOrDefault(due =>
-                        due.LocationId == locationId && due.StartsOn <= day && due.PeriodEndsOn >= day &&
-                        due.NeedsDay(_calendar.Today) && !byOthers.Contains(due.Id)) is { } due)
-                    (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes) =
-                        (day, setAtUtc, sequenceNumber, minutes);
-        }
+        int[] locationIds = [.. displaced.Select(item => item.LocationId).Distinct()];
+        await db.VisitDues.Where(due => locationIds.Contains(due.LocationId) && !due.IsOneOff)
+            .LoadAsync(cancellationToken);
+        foreach ((int locationId, DisplacedDay planned) in displaced)
+            if (db.VisitDues.Local.SingleOrDefault(due =>
+                    due.LocationId == locationId && due.StartsOn <= planned.Day && due.PeriodEndsOn >= planned.Day &&
+                    due.NeedsDay(today) && !byOthers.Contains(due.Id)) is { } due)
+                (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes) =
+                    (planned.Day, planned.SetAtUtc, planned.SequenceNumber, planned.Minutes);
     }
 
     /// <param name="Unwanted">Visits that are not overdue and don't belong to the location's periods any more.</param>
@@ -201,27 +276,38 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         List<Changes> all = [];
         foreach (var location in locations)
         {
-            // A location that was reopened waits for its next period.
-            DateOnly? reopenedOn = location.ReopenedAtUtc is { } reopenedAt
-                ? DateOnly.FromDateTime(BusinessCalendar.ToLocal(reopenedAt).DateTime)
-                : null;
             int? everyWeeks = location.IsClosed ? null : location.Own?.EveryWeeks ?? location.ProfileEveryWeeks;
-            CyclePeriod[] wanted = everyWeeks is not { } weeks
-                ? []
-                :
-                [
-                    .. VisitCycle.PeriodsFrom(
-                            today, location.Own?.CycleStart ?? VisitPlanRules.UsualCycleStart, weeks)
-                        .Where(period => reopenedOn is null || period.StartsOn > reopenedOn)
-                        .Where(period => !closures[location.Id].Any(
-                            closure => closure.StartsOn <= period.StartsOn && closure.EndsOn >= period.EndsOn))
-                ];
+            CyclePeriod[] wanted = WantedPeriods(
+                everyWeeks, location.Own?.CycleStart, location.ReopenedAtUtc, closures[location.Id], today);
             Changes changes = Compare(location.Id, wanted, dues[location.Id], today);
             if (changes is not { Unwanted: [], Resized: [], Missing: [] })
                 all.Add(changes);
         }
 
         return all;
+    }
+
+    private static CyclePeriod[] WantedPeriods(
+        int? everyWeeks,
+        DateOnly? cycleStart,
+        DateTimeOffset? reopenedAtUtc,
+        IEnumerable<TemporaryClosure> closures,
+        DateOnly today)
+    {
+        if (everyWeeks is not { } weeks)
+            return [];
+
+        // A location that was reopened waits for its next period.
+        DateOnly? reopenedOn = reopenedAtUtc is { } reopenedAt
+            ? DateOnly.FromDateTime(BusinessCalendar.ToLocal(reopenedAt).DateTime)
+            : null;
+        return
+        [
+            .. VisitCycle.PeriodsFrom(today, cycleStart ?? VisitPlanRules.UsualCycleStart, weeks)
+                .Where(period => reopenedOn is null || period.StartsOn > reopenedOn)
+                .Where(period => !closures.Any(
+                    closure => closure.StartsOn <= period.StartsOn && closure.EndsOn >= period.EndsOn))
+        ];
     }
 
     private static Changes Compare(int locationId, CyclePeriod[] wanted, IEnumerable<VisitDue> dues, DateOnly today)

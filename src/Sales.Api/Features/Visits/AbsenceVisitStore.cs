@@ -200,10 +200,6 @@ internal sealed class AbsenceVisitStore(
         {
             if (await FindAsync(absenceId, cancellation) is not { } absence || absence.Days != seen)
                 return new DecideVisitsResult(DecideVisitsStatus.AbsenceChanged);
-            if (decision.Kind == AbsenceDecision.Cover &&
-                (decision.CoveringRep is null || decision.CoveringRep.Id == absence.RepId))
-                return new DecideVisitsResult(
-                    DecideVisitsStatus.NotAllowed, Problem: "Choose another rep to cover the visit.");
 
             HashSet<int> chosenIds = [.. visitIds];
             AffectedVisit[] chosen =
@@ -211,24 +207,41 @@ internal sealed class AbsenceVisitStore(
                 .. absence.Visits.Where(visit =>
                     chosenIds.Contains(visit.Id) && (!onlyUndecided || visit.NeedsDecision))
             ];
-            if (decision is { Kind: AbsenceDecision.Extend, ExtendTo: { } newDeadline } &&
-                chosen.Select(visit => AbsenceRules.FindExtensionProblem(
-                        newDeadline, visit.EndsOn, seen.EndsOn, _calendar.Today))
-                    .FirstOrDefault(problem => problem is not null) is { } problem)
+            if (await FindDecisionProblemAsync(absence, seen, chosen, decision, cancellation) is { } problem)
                 return new DecideVisitsResult(DecideVisitsStatus.NotAllowed, Problem: problem);
-            if (decision is { Kind: AbsenceDecision.Cover, CoveringRep.Id: { } coveringRepId })
-            {
-                (DateOnly, DateOnly)[] daysOff = [.. (await ReadDaysOffAsync([coveringRepId], cancellation))[coveringRepId]];
-                if (chosen.Select(visit => AbsenceRules.FindCoverProblem(
-                            visit.StartsOn, visit.EndsOn, seen.EndsOn, _calendar.Today, daysOff))
-                        .FirstOrDefault(found => found is not null) is { } coverProblem)
-                    return new DecideVisitsResult(DecideVisitsStatus.NotAllowed, Problem: coverProblem);
-            }
 
             await SaveDecisionAsync(absenceId, chosen, decision, userId, cancellation);
             return new DecideVisitsResult(
                 DecideVisitsStatus.Decided, chosen.Length, chosenIds.Count - chosen.Length);
         }, cancellationToken);
+    }
+
+    private async Task<string?> FindDecisionProblemAsync(
+        AbsenceDecisions absence,
+        AbsentDays seen,
+        AffectedVisit[] chosen,
+        VisitDecision decision,
+        CancellationToken cancellation)
+    {
+        if (decision.Kind == AbsenceDecision.Cover &&
+            (decision.CoveringRep is null || decision.CoveringRep.Id == absence.RepId))
+            return "Choose another rep to cover the visit.";
+
+        if (decision is { Kind: AbsenceDecision.Extend, ExtendTo: { } newDeadline })
+            return chosen.Select(visit => AbsenceRules.FindExtensionProblem(
+                    newDeadline, visit.EndsOn, seen.EndsOn, _calendar.Today))
+                .FirstOrDefault(problem => problem is not null);
+
+        if (decision is { Kind: AbsenceDecision.Cover, CoveringRep.Id: { } coveringRepId } && chosen.Length > 0)
+        {
+            (DateOnly, DateOnly)[] daysOff =
+                [.. (await ReadDaysOffAsync([coveringRepId], cancellation))[coveringRepId]];
+            return chosen.Select(visit => AbsenceRules.FindCoverProblem(
+                    visit.StartsOn, visit.EndsOn, seen.EndsOn, _calendar.Today, daysOff))
+                .FirstOrDefault(found => found is not null);
+        }
+
+        return null;
     }
 
     private async Task SaveDecisionAsync(
@@ -239,13 +252,32 @@ internal sealed class AbsenceVisitStore(
             .ToDictionaryAsync(visit => visit.VisitDueId, cancellation);
         int[] chosenVisitIds = [.. chosen.Select(visit => visit.Id)];
 
+        await EndSupersededCoversAsync(absenceId, chosenVisitIds, cancellation);
+        List<int> handedOver = RecordDecisions(absenceId, chosen, decision, saved, userId);
+
+        await db.SaveChangesAsync(cancellation);
+        await ClearDaysAsync(handedOver, cancellation);
+        await UpdateDeadlinesAsync(chosenVisitIds, cancellation);
+    }
+
+    private async Task EndSupersededCoversAsync(
+        int absenceId, int[] chosenVisitIds, CancellationToken cancellation)
+    {
         // A cover because of an earlier absence is over, and must not come back when the deadline moves.
         foreach (AbsenceVisit ended in await db.AbsenceVisits
                      .Where(visit => visit.AbsenceId != absenceId && chosenVisitIds.Contains(visit.VisitDueId) &&
                          visit.Decision == AbsenceDecision.Cover)
                      .ToListAsync(cancellation))
             (ended.Decision, ended.CoveringRepId) = (AbsenceDecision.Keep, null);
+    }
 
+    private List<int> RecordDecisions(
+        int absenceId,
+        AffectedVisit[] chosen,
+        VisitDecision decision,
+        Dictionary<int, AbsenceVisit> saved,
+        string userId)
+    {
         List<int> handedOver = [];
         foreach (AffectedVisit visit in chosen)
         {
@@ -262,9 +294,7 @@ internal sealed class AbsenceVisitStore(
             (row.DecidedById, row.DecidedAtUtc) = (userId, timeProvider.GetUtcNow());
         }
 
-        await db.SaveChangesAsync(cancellation);
-        await ClearDaysAsync(handedOver, cancellation);
-        await UpdateDeadlinesAsync(chosenVisitIds, cancellation);
+        return handedOver;
     }
 
     /// <summary>Takes visits off their day, because it was chosen by a rep who doesn't make them any more.</summary>
