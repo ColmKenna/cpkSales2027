@@ -185,7 +185,16 @@ public sealed record SnapshotLocation(
 /// <param name="AgreedRanges">Oldest first.</param>
 /// <param name="IsOrderStarted">Whether the rep had a multi-branch order there on the website.</param>
 public sealed record SnapshotChain(
-    ChainBranchDto[] Branches, int ClosedBranches, SnapshotRange[] AgreedRanges, bool IsOrderStarted);
+    ChainBranchDto[] Branches, int ClosedBranches, SnapshotRange[] AgreedRanges, bool IsOrderStarted)
+{
+    public ReviewedRange[] ReviewedRanges { get; init; } = [];
+}
+
+/// <summary>Agreed ranges can be removed, other active ranges added, unless a decision is pending.</summary>
+public sealed record ReviewedRange(int Id, string Name, bool IsArchived, bool IsAgreed, bool CanAdd, bool IsWaiting)
+{
+    [JsonIgnore] public bool CanPropose => !IsWaiting && (IsAgreed || CanAdd);
+}
 
 public sealed record SnapshotRange(int Id, string Name, Guid[] ProductIds);
 

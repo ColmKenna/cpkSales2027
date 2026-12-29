@@ -20,6 +20,7 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
         LastCheckedAt = location.LastCheckedAt,
         Campaigns = location.Campaigns,
         OneOffs = location.OneOffs,
+        ReviewedRanges = location.Chain?.ReviewedRanges ?? [],
         Stock =
         [
             .. location.Suggested.Select(suggested => (Product: snapshot.FindProduct(suggested.Id), suggested.SourceText))
@@ -54,6 +55,7 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
             LastCheckedAt = location.LastCheckedAt,
             Campaigns = location.Campaigns,
             OneOffs = location.OneOffs,
+            ReviewedRanges = location.Chain?.ReviewedRanges ?? [],
             Stock =
             [
                 .. products.Where(lines => lines.All(line => line.IsBlank))

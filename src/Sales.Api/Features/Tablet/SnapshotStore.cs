@@ -181,6 +181,11 @@ internal sealed class SnapshotStore(
             .GroupBy(l => l.MasterLocationId!.Value)
             .Select(branches => new { MasterId = branches.Key, Count = branches.Count() })
             .ToDictionaryAsync(chain => chain.MasterId, chain => chain.Count, cancellationToken);
+        if (branchesOf.Count == 0)
+            return new Dictionary<int, SnapshotChain>();
+
+        ILookup<int, ReviewedRange> reviews = await calls.ReadChainReviewsAsync(
+            [.. branchesOf.Keys], repId, cancellationToken);
         HashSet<int> started = await db.MultiBranchOrders.Where(order => order.RepId == repId)
             .Select(order => order.MasterLocationId)
             .ToHashSetAsync(cancellationToken);
@@ -200,7 +205,10 @@ internal sealed class SnapshotStore(
                 branches,
                 count - branches.Count,
                 [.. agreed.Select(range => new SnapshotRange(range.Id, range.Name, [.. productsOf[range.Id]]))],
-                started.Contains(masterId));
+                started.Contains(masterId))
+            {
+                ReviewedRanges = [.. reviews[masterId]]
+            };
         }
 
         return chainOf;

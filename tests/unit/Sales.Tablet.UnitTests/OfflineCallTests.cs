@@ -5,6 +5,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
+using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Work;
 using App = Sales.Tablet.Core.App;
 
@@ -28,6 +29,79 @@ public sealed class OfflineCallTests : IAsyncLifetime
     {
         await _app.DisposeAsync();
         _tablet.Dispose();
+    }
+
+    [Fact]
+    public async Task Should_SendOnlyTheChosenRangeChanges_When_AReviewSurvivesARestartAndANewSnapshot()
+    {
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(1, row => row with
+        {
+            Chain = new SnapshotChain([], 0, [], false)
+            {
+                ReviewedRanges =
+                [
+                    new(5, "Everyday", false, true, false, false),
+                    new(6, "Christmas", false, false, true, false),
+                    new(7, "Summer", false, false, true, true)
+                ]
+            }
+        });
+        await SyncAsync();
+        _tablet.IsOnline = false;
+        await RecordAsync(1);
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        Assert.Contains("Waiting for Head Office: Summer", _screen.Find("#range-review").TextContent);
+        Assert.DoesNotContain("Summer", _screen.Find("#add-range").TextContent);
+        await _screen.Find("#add-range").ChangeAsync("6");
+        await ClickAsync("Undo", "Undo proposal for Christmas");
+        await _screen.Find("#remove-range").ChangeAsync("5");
+        await _screen.Find("#add-range").ChangeAsync("6");
+        Guid snapshot = Assert.Single(Calls.All).SnapshotId;
+
+        await RestartAsync();
+        _tablet.IsOnline = true;
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow());
+        await SyncAsync();
+        Assert.Empty(_tablet.CallsSent);
+        await GoAsync("locations/1");
+        await FollowAsync("Continue Call");
+        await ClickAsync("Save Call");
+        Assert.Contains("Add Christmas", _screen.Find(".summary").TextContent);
+        Assert.Contains("Remove Everyday", _screen.Find(".summary").TextContent);
+        await ClickAsync("Save Call");
+        await SyncAsync();
+
+        JsonElement call = Assert.Single(_tablet.CallsSent).Call;
+        Assert.Equal(snapshot, call.GetProperty("captured").GetProperty("snapshotId").GetGuid());
+        Assert.Equal([(5, "Remove"), (6, "Assign")], call.GetProperty("rangeChanges").EnumerateArray()
+            .Select(change => (change.GetProperty("rangeId").GetInt32(), change.GetProperty("kind").GetString())));
+    }
+
+    [Fact]
+    public async Task Should_OfferEachRangeOnce_When_AnotherCallIsWaitingForSync()
+    {
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(1, row => row with
+        {
+            Chain = new SnapshotChain([], 0, [], false)
+            {
+                ReviewedRanges =
+                [
+                    new(5, "Everyday", true, true, false, false),
+                    new(6, "Christmas", false, false, true, false)
+                ]
+            }
+        });
+        await SyncAsync();
+        await RecordAsync(1);
+        await _screen.Find("#channel-phone").ChangeAsync("Phone");
+        await _screen.Find("#add-range").ChangeAsync("6");
+        await ClickAsync("Save Call");
+        Assert.Single(Calls.Ready);
+
+        await RecordAsync(1);
+        Assert.Empty(_screen.FindAll("#add-range"));
+        Assert.Contains("Already proposed on another Call on this tablet: Christmas", _screen.Find("#range-review").TextContent);
+        Assert.Contains("Everyday (archived)", _screen.Find("#remove-range").TextContent);
     }
 
     [Fact]

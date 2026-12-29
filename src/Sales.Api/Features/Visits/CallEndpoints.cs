@@ -143,8 +143,8 @@ internal static class CallEndpoints
             return (nameof(SaveCall.SubmissionId), "Give the call an id.");
         if (FindProblem(call.Channel, call.PitchNotes, call.Stock) is { } problem)
             return problem;
-        if (call.Captured is not null && (call.Order.Count > 0 || call.RangeChanges.Count > 0))
-            return (nameof(SaveCall.Captured), "Leave the order and range changes out of a call from a tablet.");
+        if (call.Captured is not null && call.Order.Count > 0)
+            return (nameof(SaveCall.Captured), "Send tablet orders separately from calls.");
         if (call.Order.Any(line => line is null))
             return (nameof(SaveCall.Order), "Leave out empty lines.");
         if (call.Order.DistinctBy(line => line.ProductId).Count() != call.Order.Count)

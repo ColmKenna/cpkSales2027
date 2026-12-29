@@ -130,7 +130,10 @@ internal readonly record struct RangeChange(int RangeId, RangeChangeKind Kind);
 /// <param name="IsWaiting">Whether Head Office has still to decide a change for it here. Until then nobody can propose another.</param>
 internal sealed record ReviewedRange(int Id, string Name, bool IsArchived, bool IsAgreed, bool CanAdd, bool IsWaiting)
 {
-    public bool Allows(RangeChangeKind kind) => !IsWaiting && (kind == RangeChangeKind.Assign ? CanAdd : IsAgreed);
+    public RangeChange? AllowedChange() => IsWaiting ? null
+        : IsAgreed ? new RangeChange(Id, RangeChangeKind.Remove)
+        : CanAdd ? new RangeChange(Id, RangeChangeKind.Assign)
+        : null;
 }
 
 /// <summary>A campaign that a call to a location can have an outcome for.</summary>
@@ -226,6 +229,9 @@ internal sealed class CallStore(
         {
             if (await db.FindCapturedAtAsync(repId, captured, locationId, now, cancellationToken) is not { } capturedAt)
                 return new SaveCallResult(SaveCallStatus.NotInSnapshot);
+            if (submission.RangeChanges.Count > 0 && !await CouldProposeAsync(
+                    locationId, repId, captured.SnapshotId, submission.RangeChanges, cancellationToken))
+                return new SaveCallResult(SaveCallStatus.RangesChanged);
             now = capturedAt;
         }
         else if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
@@ -263,7 +269,7 @@ internal sealed class CallStore(
                     new SaveCallResult(SaveCallStatus.VisitChanged);
 
             // The first copy of this submission can have proposed the same just now.
-            if (!await CanProposeAsync(locationId, repId, submission.RangeChanges, cancellation))
+            if (submission.Captured is null && !await CanProposeAsync(locationId, repId, submission.RangeChanges, cancellation))
                 return await FindSavedAsync(locationId, repId, submission, originalId, cancellation) ??
                     new SaveCallResult(SaveCallStatus.RangesChanged);
 
@@ -457,28 +463,29 @@ internal sealed class CallStore(
     public async Task<IReadOnlyList<ReviewedRange>?> ReadReviewedRangesAsync(
         int locationId, string repId, CancellationToken cancellationToken = default) =>
         await coverage.IsAssignedAsync(locationId, repId, cancellationToken)
-            ? await ReviewedRanges(locationId, repId).ToListAsync(cancellationToken)
+            ? [.. (await ReadChainReviewsAsync([locationId], repId, cancellationToken))[locationId]]
             : null;
 
-    private IQueryable<ReviewedRange> ReviewedRanges(int locationId, string repId)
+    /// <summary>Reads all the requested chains together. The caller has checked the rep's access to the locations.</summary>
+    public async Task<ILookup<int, ReviewedRange>> ReadChainReviewsAsync(
+        int[] locationIds, string repId, CancellationToken cancellationToken)
     {
         IQueryable<ProductRange> active = products.RangesOf(repId);
-        IQueryable<AgreedRange> agreed = db.AgreedRanges.Where(a => a.MasterLocationId == locationId);
-        IQueryable<ProposedRangeChange> waiting = db.RangeProposals
-            .Where(proposal => proposal.Call.LocationId == locationId && proposal.DecidedAtUtc == null)
-            .SelectMany(proposal => proposal.Changes);
-        return products.NameableTo(repId)
-            .Where(range => db.Locations.Any(branch => branch.MasterLocationId == locationId) &&
-                (active.Any(a => a.Id == range.Id) || agreed.Any(a => a.RangeId == range.Id)))
-            .OrderBy(range => range.NormalizedName)
-            .ThenBy(range => range.Id)
-            .Select(range => new ReviewedRange(
-                range.Id,
-                range.Name,
-                range.IsArchived,
-                agreed.Any(a => a.RangeId == range.Id),
-                active.Any(a => a.Id == range.Id) && !agreed.Any(a => a.RangeId == range.Id),
-                waiting.Any(change => change.RangeId == range.Id)));
+        var reviews =
+            from master in db.Locations.AsNoTracking()
+            where locationIds.Contains(master.Id) && db.Locations.Any(branch => branch.MasterLocationId == master.Id)
+            from range in products.NameableTo(repId)
+            let agreed = db.AgreedRanges.Any(a => a.MasterLocationId == master.Id && a.RangeId == range.Id)
+            where agreed || active.Any(a => a.Id == range.Id)
+            orderby range.NormalizedName, range.Id
+            select new
+            {
+                master.Id,
+                Range = new ReviewedRange(range.Id, range.Name, range.IsArchived, agreed, !agreed,
+                    db.RangeProposals.Any(proposal => proposal.Call.LocationId == master.Id &&
+                        proposal.DecidedAtUtc == null && proposal.Changes.Any(change => change.RangeId == range.Id)))
+            };
+        return (await reviews.ToListAsync(cancellationToken)).ToLookup(row => row.Id, row => row.Range);
     }
 
     private async Task<bool> CanProposeAsync(
@@ -487,9 +494,22 @@ internal sealed class CallStore(
         if (changes.Count == 0)
             return true;
 
-        Dictionary<int, ReviewedRange> ranges = await ReviewedRanges(locationId, repId)
-            .ToDictionaryAsync(range => range.Id, cancellationToken);
-        return changes.All(change => ranges.GetValueOrDefault(change.RangeId)?.Allows(change.Kind) == true);
+        ILookup<int, ReviewedRange> reviews = await ReadChainReviewsAsync([locationId], repId, cancellationToken);
+        Dictionary<int, ReviewedRange> ranges = reviews[locationId].ToDictionary(range => range.Id);
+        return changes.All(change => ranges.GetValueOrDefault(change.RangeId)?.AllowedChange() == change);
+    }
+
+    /// <summary>Only a tablet call with a proposal needs the packed snapshot. Later changes cannot invalidate it.</summary>
+    private async Task<bool> CouldProposeAsync(
+        int locationId, string repId, Guid snapshotId, IReadOnlyList<RangeChange> changes, CancellationToken cancellationToken)
+    {
+        byte[]? packed = await db.RepSnapshots.AsNoTracking()
+            .Where(snapshot => snapshot.Id == snapshotId && snapshot.RepId == repId)
+            .Select(snapshot => snapshot.Prices)
+            .SingleOrDefaultAsync(cancellationToken);
+        return packed is not null &&
+            SnapshotFacts.Unpack(packed).RangeChanges.TryGetValue(locationId, out RangeChange[]? allowed) &&
+            changes.All(allowed.Contains);
     }
 
     /// <summary>

@@ -1,0 +1,122 @@
+@inject TabletDay Day
+
+<section class="card" id="range-review">
+    <h2>Range Review</h2>
+    @if (_available.Length > 0 || Call.ProposedRangeIds.Count > 0)
+    {
+        <p>Changes apply to the whole chain and need Head Office confirmation. Sync to send your proposal.</p>
+    }
+    else
+    {
+        <p>No ranges are available for a new proposal on this Call.</p>
+    }
+    <FieldProblem Id="range-error" Text="@Problem" />
+    @if (_waiting.Length > 0)
+    {
+        <p>Waiting for Head Office: @string.Join(", ", _waiting).</p>
+    }
+    @if (_elsewhere.Length > 0)
+    {
+        <p>Already proposed on another Call on this tablet: @string.Join(", ", _elsewhere).</p>
+    }
+    @if (Call.ProposedRangeIds.Count > 0)
+    {
+        <ul class="products" role="list">
+            @foreach (ReviewedRange range in Call.ProposedRanges)
+            {
+                <li @key="range.Id">
+                    <div>@(range.IsAgreed ? "Remove" : "Add") <strong>@range.Name</strong></div>
+                    <button type="button" class="btn btn-secondary" aria-label="Undo proposal for @range.Name"
+                            @onclick="() => UndoAsync(range.Id)">Undo</button>
+                </li>
+            }
+        </ul>
+    }
+    @if (Call.ProposedRangeIds.Count >= CallLimits.MaxRangeChanges)
+    {
+        <p role="status">A Call can propose up to @CallLimits.MaxRangeChanges Range changes.</p>
+    }
+    else
+    {
+        @if (_remove.Length > 0)
+        {
+            <div class="field">
+                <label for="remove-range">Remove an Agreed Range</label>
+                <select id="remove-range" aria-describedby="range-error" @onchange="ProposeAsync">
+                    <option value="">Choose a range</option>
+                    @foreach (ReviewedRange range in _remove)
+                    {
+                        <option @key="range.Id" value="@range.Id">@range.Name@(range.IsArchived ? " (archived)" : null)</option>
+                    }
+                </select>
+            </div>
+        }
+        @if (_add.Length > 0)
+        {
+            <div class="field">
+                <label for="add-range">Add a range</label>
+                <select id="add-range" aria-describedby="range-error" @onchange="ProposeAsync">
+                    <option value="">Choose a range</option>
+                    @foreach (ReviewedRange range in _add)
+                    {
+                        <option @key="range.Id" value="@range.Id">@range.Name</option>
+                    }
+                </select>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public CapturedCall Call { get; set; } = null!;
+    [Parameter, EditorRequired] public EventCallback Changed { get; set; }
+    [Parameter] public string? Problem { get; set; }
+
+    private ReviewedRange[] _available = [];
+    private ReviewedRange[] _add = [];
+    private ReviewedRange[] _remove = [];
+    private string[] _waiting = [];
+    private string[] _elsewhere = [];
+
+    // The form keys this component by snapshot. Typing in other fields needn't scan the catalogue again.
+    protected override void OnInitialized()
+    {
+        // A refresh can take choices away, but never changes what was already proposed on this Call.
+        RepSnapshot snapshot = Day.Snapshot!;
+        ReviewedRange[] current = snapshot.FindLocation(Call.LocationId)?.Chain?.ReviewedRanges ?? [];
+        HashSet<int> elsewhere = [.. Day.Calls.All.Where(other => other.Id != Call.Id &&
+            other.LocationId == Call.LocationId && (other.IsUnsent || other.SentDuring == snapshot.Id))
+            .SelectMany(other => other.ProposedRangeIds)];
+        HashSet<(int, bool)> original = [.. Call.ReviewedRanges.Where(range => range.CanPropose)
+            .Select(range => (range.Id, range.IsAgreed))];
+        ReviewedRange[] available = [.. current.Where(range => range.CanPropose &&
+            original.Contains((range.Id, range.IsAgreed)))];
+        _waiting = [.. current.Where(range => range.IsWaiting).Select(range => range.Name)];
+        _elsewhere = [.. available.Where(range => elsewhere.Contains(range.Id)).Select(range => range.Name)];
+        _available = [.. available.Where(range => !elsewhere.Contains(range.Id))];
+        UpdateChoices();
+    }
+
+    private void UpdateChoices()
+    {
+        _add = [.. _available.Where(range => range.CanAdd && !Call.ProposedRangeIds.Contains(range.Id))];
+        _remove = [.. _available.Where(range => range.IsAgreed && !Call.ProposedRangeIds.Contains(range.Id))];
+    }
+
+    private Task ProposeAsync(ChangeEventArgs args)
+    {
+        if (!int.TryParse(args.Value as string, out int id) || !Array.Exists(_available, range => range.Id == id) ||
+            Call.ProposedRangeIds.Count >= CallLimits.MaxRangeChanges || !Call.ProposedRangeIds.Add(id))
+            return Task.CompletedTask;
+
+        UpdateChoices();
+        return Changed.InvokeAsync();
+    }
+
+    private Task UndoAsync(int id)
+    {
+        Call.ProposedRangeIds.Remove(id);
+        UpdateChoices();
+        return Changed.InvokeAsync();
+    }
+}

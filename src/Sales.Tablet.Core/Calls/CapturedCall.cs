@@ -39,6 +39,14 @@ public sealed class CapturedCall : LocationWork
     public List<CountedProduct> Stock { get; init; } = [];
     public List<CapturedNote> CompetitorNotes { get; init; } = [];
 
+    /// <summary>The chain and its agreements can change while the Call is on the tablet.</summary>
+    public ReviewedRange[] ReviewedRanges { get; init; } = [];
+    public HashSet<int> ProposedRangeIds { get; init; } = [];
+
+    [JsonIgnore]
+    public IEnumerable<ReviewedRange> ProposedRanges =>
+        ReviewedRanges.Where(range => ProposedRangeIds.Contains(range.Id));
+
     /// <summary>The campaigns that it can have an outcome for.</summary>
     public CallCampaignDto[] Campaigns { get; init; } = [];
 
@@ -107,12 +115,19 @@ public sealed class CapturedCall : LocationWork
         if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
             problems[nameof(PitchNotes)] = $"Enter up to {CallLimits.MaxPitchNotesLength} characters.";
         else if (string.IsNullOrWhiteSpace(PitchNotes) && CompetitorNotes.Count == 0 && Outcomes.Count == 0 &&
+                 ProposedRangeIds.Count == 0 &&
                  (IsVisit ? Stock.All(line => line.IsBlank) : !Recorded.Any()))
             problems[nameof(PitchNotes)] =
                 (IsVisit
                     ? "Enter pitch notes or a competitor note, or count a product or tick Low."
                     : "Enter pitch notes, or add a competitor note or a product.") +
-                (Campaigns.Length > 0 ? " A campaign outcome is enough too." : null);
+                (Campaigns.Length > 0 ? " A campaign outcome is enough too." : null) +
+                (Array.Exists(ReviewedRanges, range => range.CanPropose) ? " A Range change is enough too." : null);
+
+        if (ProposedRangeIds.Count > CallLimits.MaxRangeChanges)
+            problems[nameof(ProposedRangeIds)] = $"Propose up to {CallLimits.MaxRangeChanges} Range changes.";
+        else if (ProposedRangeIds.Count > 0 && ProposedRanges.Count(range => range.CanPropose) != ProposedRangeIds.Count)
+            problems[nameof(ProposedRangeIds)] = "Choose only Ranges available for review on this Call.";
 
         foreach (CountedProduct line in Stock)
         {

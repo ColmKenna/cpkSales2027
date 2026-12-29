@@ -12,6 +12,7 @@ internal sealed record CallUpload(
     int? FollowUpOf,
     int[] OutcomeIds,
     int? OneOffVisitId,
+    RangeChangeUpload[] RangeChanges,
     Capture Captured)
 {
     public static CallUpload Of(CapturedCall call) => new(
@@ -23,8 +24,11 @@ internal sealed record CallUpload(
         call.FollowUpOf,
         [.. call.Outcomes.Values],
         call.OneOff?.OneOff.Id,
+        [.. call.ProposedRanges.Select(range => new RangeChangeUpload(range.Id, range.IsAgreed ? "Remove" : "Assign"))],
         new Capture(call.SnapshotId, call.SavedAt!.Value));
 }
+
+internal sealed record RangeChangeUpload(int RangeId, string Kind);
 
 /// <summary>A note on a Call or about what a Prospect sells, as the server takes it.</summary>
 internal sealed record NoteUpload(string Text, NoteLink Link, Guid[] ProductIds, int? CategoryId)

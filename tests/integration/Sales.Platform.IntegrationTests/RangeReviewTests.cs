@@ -1,3 +1,4 @@
+extern alias Tablet;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +7,9 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
+using Tablet::Sales.Tablet.Core.Calls;
+using Tablet::Sales.Tablet.Core.Day;
+using Tablet::Sales.Tablet.Core.Work;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -13,6 +17,60 @@ namespace Sales.Platform.IntegrationTests;
 public sealed class RangeReviewTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private const string Worklist = "/head-office/worklist";
+
+    [Fact]
+    public async Task Should_KeepOneRangeProposal_When_TheChainChangesBeforeTheTabletSyncs()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        (int everyday, int christmas, _) = await AddChainAsync(master, "Offline");
+        RepSnapshot day = await site.DownloadAsync(rep);
+        SnapshotLocation location = day.FindLocation(master)!;
+        var book = new CallBook(
+            new WorkFiles<CapturedCall>(RepTablet.Settings(), "calls", TabletJson.Default.CapturedCall),
+            TimeProvider.System);
+        CapturedCall call = book.Start(day, location);
+        call.Channel = CapturedCall.Phone;
+        call.ProposedRangeIds.UnionWith([everyday, christmas]);
+        call.SavedAt = day.TakenAt;
+        Assert.Empty(call.FindProblems());
+
+        await SetArchivedAsync(christmas, true);
+        await site.AssignAsync(master, site.CreateAccount(["Field Salesperson"]).Subject);
+        SentWork saved = await site.SendAcceptedAsync(call, rep);
+        Assert.Contains("LocationReassigned", saved.Changes);
+        Assert.Equal(saved.Id, (await site.SendAcceptedAsync(call, rep)).Id);
+        Assert.Equal(saved.Id, await ReadCallIdAsync(master));
+
+        using HttpClient office = site.Browser(site.CreateAccount(["Head Office User"]));
+        string worklist = await ReadAsync(office, Worklist);
+        Assert.Contains("Offline Christmas", worklist);
+        Assert.Contains("Remove: Offline everyday", worklist);
+    }
+
+    [Fact]
+    public async Task Should_RejectChangesThatWereNotOfferedOnTheTablet_EvenWhenTheyArePossibleNow()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        RepSnapshot before = await site.DownloadAsync(rep);
+        (int everyday, int christmas, int summer) = await AddChainAsync(master, "Unavailable");
+        await ProposeAsync(rep, master, everyday, summer);
+        RepSnapshot day = await site.DownloadAsync(rep);
+        Assert.True(day.FindLocation(master)!.Chain!.ReviewedRanges.Single(range => range.Id == summer).IsWaiting);
+        using HttpClient api = site.Api(rep);
+        await AssertStatusAsync(HttpStatusCode.PreconditionFailed, SendAsync(before, christmas, "Assign"));
+        await AssertStatusAsync(HttpStatusCode.PreconditionFailed, SendAsync(day, christmas, "Remove"));
+        await AssertStatusAsync(HttpStatusCode.PreconditionFailed, SendAsync(day, summer, "Assign"));
+        await AssertStatusAsync(HttpStatusCode.PreconditionFailed, SendAsync(day, everyday, "Remove"));
+        await AssertStatusAsync(HttpStatusCode.OK, SendAsync(day, christmas, "Assign"));
+
+        Task<HttpResponseMessage> SendAsync(RepSnapshot snapshot, int rangeId, string kind) =>
+            api.PostAsJsonAsync($"/api/v1/staff/rep/locations/{master}/calls", new
+            {
+                submissionId = Guid.NewGuid(), channel = "Phone",
+                captured = new { snapshotId = snapshot.Id, at = snapshot.TakenAt },
+                rangeChanges = new[] { new { rangeId, kind } }
+            });
+    }
 
     [Fact]
     public async Task Should_PutTheProposalOnTopOfTheWorklist_When_ARepReviewsTheRangesOfAChain()

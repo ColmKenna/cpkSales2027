@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Tablet;
 
@@ -18,6 +19,9 @@ internal sealed record SnapshotFacts(
     PromotionFacts[] Promotions,
     PricedLocation[] Locations)
 {
+    /// <summary>Allowed changes by Master Location. Older snapshots allowed no proposals.</summary>
+    public Dictionary<int, RangeChange[]> RangeChanges { get; init; } = [];
+
     public static SnapshotFacts Of(SnapshotContent content) => new(
         content.Pricing.DiscountPercent,
         content.Pricing.FreePerMonth,
@@ -44,7 +48,14 @@ internal sealed record SnapshotFacts(
         [
             .. content.Locations.Select(location =>
                 new PricedLocation(location.Match.Id, location.CustomerId, [.. location.PriceTierIds]))
-        ]);
+        ])
+    {
+        RangeChanges = content.Locations.Where(location => location.Chain is not null)
+            .ToDictionary(location => location.Match.Id, location => location.Chain!.ReviewedRanges
+                .Select(range => range.AllowedChange())
+                .OfType<RangeChange>()
+                .ToArray())
+    };
 
     /// <summary>Works out what things cost at a location on a day, or returns null when the snapshot does not have it.</summary>
     public SnapshotPrices? PricesAt(int locationId, DateOnly day)

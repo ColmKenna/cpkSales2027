@@ -50,6 +50,19 @@
             </ul>
         </dd>
     }
+    @if (Call.ProposedRangeIds.Count > 0)
+    {
+        <dt>Range Review</dt>
+        <dd>
+            <ul class="counts">
+                @foreach (ReviewedRange range in Call.ProposedRanges)
+                {
+                    <li>@(range.IsAgreed ? "Remove" : "Add") <strong>@range.Name</strong></li>
+                }
+            </ul>
+            <p class="source">@(Call.IsUnsent ? "Subject to Head Office confirmation after Sync." : "Open on the website to see the Head Office decision.")</p>
+        </dd>
+    }
     @if (stock.Length > 0)
     {
         <dt>@(Call.IsVisit ? "Stock Check" : "Stock mentioned")</dt>

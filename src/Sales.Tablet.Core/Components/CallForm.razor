@@ -68,6 +68,10 @@
             }
         </section>
     }
+    @if (Call.ReviewedRanges.Length > 0)
+    {
+        <RangeReview @key="Day.Snapshot!.Id" Call="Call" Changed="KeepAsync" Problem="@Problem(nameof(Call.ProposedRangeIds))" />
+    }
     <section class="card stock" id="stock">
         <h2>@(Call.IsVisit ? "Stock Check" : "Stock mentioned")</h2>
         @if (Call.IsVisit)

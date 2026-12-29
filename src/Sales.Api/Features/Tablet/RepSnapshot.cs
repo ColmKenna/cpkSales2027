@@ -8,8 +8,8 @@ namespace Sales.Api.Features.Tablet;
 
 /// <summary>
 ///     Says that a rep downloaded their day to a tablet, and when. What they record offline names the snapshot that they
-///     had, so that it can be checked against how things were then. Of the content, only the locations and
-///     what prices follow from are kept.
+///     had, so that it can be checked against how things were then. The server keeps locations, pricing facts and
+///     the range changes that the rep could propose.
 /// </summary>
 internal sealed class RepSnapshot
 {
@@ -24,7 +24,7 @@ internal sealed class RepSnapshot
     public required int[] LocationIds { get; init; }
 
     /// <summary>
-    ///     What its prices follow from, as <see cref="SnapshotFacts.Pack" /> makes it. Null for one that was taken before
+    ///     Pricing and range review facts, as <see cref="SnapshotFacts.Pack" /> makes them. Null for one taken before
     ///     the tablet could take orders.
     /// </summary>
     public byte[]? Prices { get; init; }
@@ -105,7 +105,11 @@ internal sealed record SnapshotChain(
     IReadOnlyList<ChainBranch> Branches,
     int ClosedBranches,
     IReadOnlyList<SnapshotRange> AgreedRanges,
-    bool IsOrderStarted);
+    bool IsOrderStarted)
+{
+    /// <summary>The ranges the rep can review on a call, including changes awaiting Head Office.</summary>
+    public IReadOnlyList<ReviewedRange> ReviewedRanges { get; init; } = [];
+}
 
 /// <param name="ProductIds">Its products that are among the snapshot's.</param>
 internal sealed record SnapshotRange(int Id, string Name, IReadOnlyList<Guid> ProductIds);
