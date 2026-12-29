@@ -132,43 +132,50 @@ internal sealed class BranchOrderHandoverStore(OrderingDbContext db, CoverageSto
         foreach (int id in added)
             order.Branches.Add(new MultiBranchOrderBranch { LocationId = id });
 
+        ZeroAddedBranchesOnUntouchedLines(order, sent, added);
+        foreach (CapturedBranchLine own in sent.Lines)
+            MergeBranchLine(order, own, sent.BranchIds, others);
+    }
+
+    private static void ZeroAddedBranchesOnUntouchedLines(
+        MultiBranchOrder order, CapturedBranchOrder sent, int[] added)
+    {
         foreach (MultiBranchOrderLine line in order.Lines.Where(line =>
                      sent.Lines.All(own => own.ProductId != line.ProductId)))
-        foreach (int id in added)
-            Set(line, id, 0m);
+            foreach (int id in added)
+                SetAdjustment(line, id, 0m);
+    }
 
-        foreach (CapturedBranchLine own in sent.Lines)
-        {
-            MultiBranchOrderLine? line = order.Lines.SingleOrDefault(l => l.ProductId == own.ProductId);
-            (int Id, decimal Quantity)[] kept =
-            [
-                .. others.Select(id => (id, line?.Unit == own.Unit ? MultiBranchOrderStore.QuantityFor(line, id) : 0m))
-            ];
-            if (line is null)
-                order.Lines.Add(line = new MultiBranchOrderLine
-                {
-                    ProductId = own.ProductId, Quantity = own.Quantity, Unit = own.Unit
-                });
-            (line.Quantity, line.Unit) = (own.Quantity, own.Unit);
-            foreach (int id in sent.BranchIds)
+    private static void MergeBranchLine(
+        MultiBranchOrder order, CapturedBranchLine own, IReadOnlyList<int> sentBranchIds, int[] others)
+    {
+        MultiBranchOrderLine? line = order.Lines.SingleOrDefault(l => l.ProductId == own.ProductId);
+        (int Id, decimal Quantity)[] kept =
+        [
+            .. others.Select(id => (id, line?.Unit == own.Unit ? MultiBranchOrderStore.QuantityFor(line, id) : 0m))
+        ];
+        if (line is null)
+            order.Lines.Add(line = new MultiBranchOrderLine
             {
-                if (own.Adjustments.Any(adjusted => adjusted.BranchId == id))
-                    Set(line, id, own.QuantityFor(id));
-                else if (line.Adjustments.SingleOrDefault(a => a.LocationId == id) is { } old)
-                    line.Adjustments.Remove(old);
-            }
+                ProductId = own.ProductId, Quantity = own.Quantity, Unit = own.Unit
+            });
+        (line.Quantity, line.Unit) = (own.Quantity, own.Unit);
+        foreach (int id in sentBranchIds)
+            if (own.Adjustments.Any(adjusted => adjusted.BranchId == id))
+                SetAdjustment(line, id, own.QuantityFor(id));
+            else if (line.Adjustments.SingleOrDefault(a => a.LocationId == id) is { } old)
+                line.Adjustments.Remove(old);
 
-            foreach ((int id, decimal quantity) in kept)
-                if (quantity != MultiBranchOrderStore.QuantityFor(line, id))
-                    Set(line, id, quantity);
-        }
+        foreach ((int id, decimal quantity) in kept)
+            if (quantity != MultiBranchOrderStore.QuantityFor(line, id))
+                SetAdjustment(line, id, quantity);
+    }
 
-        static void Set(MultiBranchOrderLine line, int branchId, decimal quantity)
-        {
-            if (line.Adjustments.SingleOrDefault(a => a.LocationId == branchId) is { } known)
-                known.Quantity = quantity;
-            else
-                line.Adjustments.Add(new MultiBranchOrderAdjustment { LocationId = branchId, Quantity = quantity });
-        }
+    private static void SetAdjustment(MultiBranchOrderLine line, int branchId, decimal quantity)
+    {
+        if (line.Adjustments.SingleOrDefault(a => a.LocationId == branchId) is { } known)
+            known.Quantity = quantity;
+        else
+            line.Adjustments.Add(new MultiBranchOrderAdjustment { LocationId = branchId, Quantity = quantity });
     }
 }

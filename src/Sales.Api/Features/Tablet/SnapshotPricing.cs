@@ -113,8 +113,22 @@ internal sealed class SnapshotPricingStore(OrderingDbContext db, DraftOrderStore
     private async Task<IReadOnlyList<SnapshotPromotion>> ReadPromotionsAsync(
         int[] customerIds, int[] tierIds, IReadOnlyList<CountableProduct> products, CancellationToken cancellationToken)
     {
-        DateOnly today = calendar.Today, last = today.AddDays(DaysAfter);
-        List<Promotion> promotions = await db.Promotions.AsNoTracking()
+        List<Promotion> promotions = await LoadActivePromotionsAsync(
+            customerIds, tierIds, calendar.Today, cancellationToken);
+        ILookup<int, Guid> inRanges = await LoadRangeProductsAsync(promotions, cancellationToken);
+        CategoryHierarchy? tree = promotions.Any(p => p is MixAndMatchPromotion { CategoryId: not null })
+            ? await CategoryStore.LoadHierarchyAsync(db, cancellationToken)
+            : null;
+        var context = new PromotionMappingContext(
+            customerIds, tierIds, products, [.. products.Select(product => product.Id)], inRanges, tree);
+        return [.. promotions.Select(promotion => DescribePromotion(promotion, context)).OfType<SnapshotPromotion>()];
+    }
+
+    private Task<List<Promotion>> LoadActivePromotionsAsync(
+        int[] customerIds, int[] tierIds, DateOnly today, CancellationToken cancellationToken)
+    {
+        DateOnly last = today.AddDays(DaysAfter);
+        return db.Promotions.AsNoTracking()
             .NotOver(today)
             .Where(p => p.StartsOn <= last &&
                 ((!p.PriceTiers.Any() && !p.Customers.Any()) ||
@@ -127,7 +141,11 @@ internal sealed class SnapshotPricingStore(OrderingDbContext db, DraftOrderStore
             .Include(p => p.Customers)
             .OrderBy(p => p.Id)
             .ToListAsync(cancellationToken);
+    }
 
+    private async Task<ILookup<int, Guid>> LoadRangeProductsAsync(
+        List<Promotion> promotions, CancellationToken cancellationToken)
+    {
         int?[] rangeIds =
         [
             .. promotions.Select(p => p switch
@@ -137,59 +155,68 @@ internal sealed class SnapshotPricingStore(OrderingDbContext db, DraftOrderStore
                 _ => null
             }).Where(id => id is not null).Distinct()
         ];
-        ILookup<int, Guid> inRanges = (await db.RangeProducts.AsNoTracking()
+        return (await db.RangeProducts.AsNoTracking()
                 .Where(link => rangeIds.Contains(link.RangeId))
                 .ToListAsync(cancellationToken))
             .ToLookup(link => link.RangeId, link => link.ProductId);
-        CategoryHierarchy? tree = promotions.Any(p => p is MixAndMatchPromotion { CategoryId: not null })
-            ? await CategoryStore.LoadHierarchyAsync(db, cancellationToken)
-            : null;
-        HashSet<Guid> visible = [.. products.Select(product => product.Id)];
-        return [.. promotions.Select(Describe).OfType<SnapshotPromotion>()];
-
-        // The rep must not learn the name of a product that they may not see, or of a range or category that has only
-        // such products. A promotion on them does nothing for an order of theirs either.
-        SnapshotPromotion? Describe(Promotion promotion)
-        {
-            IEnumerable<Guid> counting = promotion switch
-            {
-                BuyXGetYPromotion { TriggerRangeId: { } range } => inRanges[range],
-                BuyXGetYPromotion { TriggerProductId: { } bought } => [bought],
-                MixAndMatchPromotion { RangeId: { } range } => inRanges[range],
-                MixAndMatchPromotion { CategoryId: { } category } => ProductsBeneath(category),
-                MixAndMatchPromotion mix => mix.NamedProductIds,
-                _ => []
-            };
-            Guid[] productIds = [.. counting.Where(visible.Contains)];
-            bool canUse = promotion switch
-            {
-                MixAndMatchPromotion => productIds.Length > 0,
-                BuyXGetYPromotion => productIds.Length > 0 && promotion.NamedProductIds.All(visible.Contains),
-                _ => promotion.NamedProductIds.All(visible.Contains)
-            };
-            return !canUse
-                ? null
-                : new SnapshotPromotion(
-                    promotion.Id,
-                    PromotionTerms.Of(promotion, visible.Contains),
-                    promotion.StartsOn,
-                    promotion.EndsOn,
-                    promotion.PriceTiers.Count == 0 && promotion.Customers.Count == 0,
-                    [.. promotion.PriceTiers.Select(chosen => chosen.TierId).Intersect(tierIds)],
-                    [.. promotion.Customers.Select(chosen => chosen.CustomerId).Intersect(customerIds)],
-                    productIds,
-                    (promotion as BuyXGetYPromotion)?.RewardProductId,
-                    [
-                        .. ((promotion as BundlePromotion)?.Items ?? [])
-                            .Select(item => new SnapshotBundleItem(item.ProductId, item.Quantity, item.Unit))
-                    ]);
-        }
-
-        IEnumerable<Guid> ProductsBeneath(int categoryId)
-        {
-            HashSet<int> beneath = [.. tree!.WithDescendants(tree.Find(categoryId)!).Select(node => node.Id)];
-            return products.Where(product => product.CategoryId is { } id && beneath.Contains(id))
-                .Select(product => product.Id);
-        }
     }
+
+    // The rep must not learn the name of a product that they may not see, or of a range or category that has only
+    // such products. A promotion on them does nothing for an order of theirs either.
+    private static SnapshotPromotion? DescribePromotion(Promotion promotion, PromotionMappingContext context)
+    {
+        Guid[] productIds = [.. ReadCountingProducts(promotion, context).Where(context.Visible.Contains)];
+        return !CanUsePromotion(promotion, productIds, context.Visible)
+            ? null
+            : new SnapshotPromotion(
+                promotion.Id,
+                PromotionTerms.Of(promotion, context.Visible.Contains),
+                promotion.StartsOn,
+                promotion.EndsOn,
+                promotion.PriceTiers.Count == 0 && promotion.Customers.Count == 0,
+                [.. promotion.PriceTiers.Select(chosen => chosen.TierId).Intersect(context.TierIds)],
+                [.. promotion.Customers.Select(chosen => chosen.CustomerId).Intersect(context.CustomerIds)],
+                productIds,
+                (promotion as BuyXGetYPromotion)?.RewardProductId,
+                [
+                    .. ((promotion as BundlePromotion)?.Items ?? [])
+                        .Select(item => new SnapshotBundleItem(item.ProductId, item.Quantity, item.Unit))
+                ]);
+    }
+
+    private static IEnumerable<Guid> ReadCountingProducts(Promotion promotion, PromotionMappingContext context) =>
+        promotion switch
+        {
+            BuyXGetYPromotion { TriggerRangeId: { } range } => context.InRanges[range],
+            BuyXGetYPromotion { TriggerProductId: { } bought } => [bought],
+            MixAndMatchPromotion { RangeId: { } range } => context.InRanges[range],
+            MixAndMatchPromotion { CategoryId: { } category } =>
+                ReadProductsBeneath(category, context.Tree!, context.Products),
+            MixAndMatchPromotion mix => mix.NamedProductIds,
+            _ => []
+        };
+
+    private static bool CanUsePromotion(Promotion promotion, Guid[] productIds, HashSet<Guid> visible) =>
+        promotion switch
+        {
+            MixAndMatchPromotion => productIds.Length > 0,
+            BuyXGetYPromotion => productIds.Length > 0 && promotion.NamedProductIds.All(visible.Contains),
+            _ => promotion.NamedProductIds.All(visible.Contains)
+        };
+
+    private static IEnumerable<Guid> ReadProductsBeneath(
+        int categoryId, CategoryHierarchy tree, IReadOnlyList<CountableProduct> products)
+    {
+        HashSet<int> beneath = [.. tree.WithDescendants(tree.Find(categoryId)!).Select(node => node.Id)];
+        return products.Where(product => product.CategoryId is { } id && beneath.Contains(id))
+            .Select(product => product.Id);
+    }
+
+    private sealed record PromotionMappingContext(
+        int[] CustomerIds,
+        int[] TierIds,
+        IReadOnlyList<CountableProduct> Products,
+        HashSet<Guid> Visible,
+        ILookup<int, Guid> InRanges,
+        CategoryHierarchy? Tree);
 }

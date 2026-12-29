@@ -98,6 +98,22 @@ internal sealed class CapturedMoveStore(
             CapturedAtUtc = capturedAt
         };
 
+        MoveContext context = await LoadMoveContextAsync(locationId, repId, move, today, cancellationToken);
+        var state = new MoveApplyState(row, context, move, repId, capturedAt, now, [], []);
+        foreach (SeenVisit seen in move.Visits)
+            ApplySeenVisit(state, seen);
+
+        row.Changes = [.. state.Changes];
+        await conflicts.EndEarlierAsync(
+            [.. row.Conflicts.Select(conflict => conflict.VisitDueId).OfType<int>()], cancellationToken);
+        db.VisitMoves.Add(row);
+        await db.SaveChangesAsync(cancellationToken);
+        return row;
+    }
+
+    private async Task<MoveContext> LoadMoveContextAsync(
+        int locationId, string repId, CapturedMove move, DateOnly today, CancellationToken cancellationToken)
+    {
         // The visits that a changed plan put in place of those that the rep saw can take the day over.
         int[] seenIds = [.. move.Visits.Select(visit => visit.Id)];
         List<VisitDue> visits = await db.VisitDues
@@ -116,70 +132,89 @@ internal sealed class CapturedMoveStore(
         bool isClosed = await db.TemporaryClosures.AnyAsync(
             closure => closure.LocationId == locationId && closure.StartsOn <= move.Day && closure.EndsOn >= move.Day,
             cancellationToken);
-
-        HashSet<CaptureChange> changes = [];
-        HashSet<int> done = [];
-        foreach (SeenVisit seen in move.Visits)
-        {
-            DateOnly? day = seen.StartsOn <= move.Day ? move.Day : null;
-            VisitDue? due = visits.Find(visit => visit.Id == seen.Id) ??
-                (move.OneOffId is null
-                    ? visits.Find(visit => visit.CampaignId == null && !seenIds.Contains(visit.Id) &&
-                        visit.StartsOn <= day && visit.EndsOn >= day)
-                    : null);
-            if (due is not null && !done.Add(due.Id))
-                continue;
-
-            if (due?.State is VisitDueState.Done or VisitDueState.Missed)
-                changes.Add(CaptureChange.VisitSettled);
-            else if (FindReason(due, seen, day) is { } reason)
-                // A rep who only takes a visit off its day wants nothing that the office's version doesn't have.
-                RaiseConflict(due, day, reason);
-            else if (due is null || due.ScheduledOn == day)
-                continue;
-            else if (due.ScheduledAtUtc > capturedAt)
-                changes.Add(CaptureChange.VisitMovedLater);
-            else if (day is not null && isOff)
-                RaiseConflict(due, day, ScheduleConflictReason.DayOff);
-            else if (day is not null && isClosed)
-                RaiseConflict(due, day, ScheduleConflictReason.Closed);
-            else
-                (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber) = (day, capturedAt, null);
-        }
-
-        row.Changes = [.. changes];
-        await conflicts.EndEarlierAsync(
-            [.. row.Conflicts.Select(conflict => conflict.VisitDueId).OfType<int>()], cancellationToken);
-        db.VisitMoves.Add(row);
-        await db.SaveChangesAsync(cancellationToken);
-        return row;
-
-        // Why the visit can't get the day, whichever day that is on the office's side.
-        ScheduleConflictReason? FindReason(VisitDue? due, SeenVisit seen, DateOnly? day) =>
-            due is null ? ScheduleConflictReason.WindowMoved
-            : due.State == VisitDueState.Cancelled ? ScheduleConflictReason.Cancelled
-            : makers[due.Id] != repId
-                ? covers.ContainsKey(due.Id) ? ScheduleConflictReason.Covered : ScheduleConflictReason.Reassigned
-            : due.ScheduledAtUtc > capturedAt ? null
-            : day < due.StartsOn || (day > due.EndsOn && day <= seen.EndsOn) ||
-            (covers.TryGetValue(due.Id, out VisitCover? cover) && day > cover.EndsOn)
-                ? ScheduleConflictReason.WindowMoved
-            : null;
-
-        void RaiseConflict(VisitDue? due, DateOnly? day, ScheduleConflictReason reason)
-        {
-            if (day is not null)
-                row.Conflicts.Add(new ScheduleConflict
-                {
-                    VisitDueId = due?.Id,
-                    Reason = reason,
-                    RaisedAtUtc = now,
-                    State = due?.State,
-                    StartsOn = due?.StartsOn,
-                    EndsOn = due?.EndsOn,
-                    ScheduledOn = due?.ScheduledOn,
-                    MakerId = due is null ? null : makers[due.Id]
-                });
-        }
+        return new MoveContext(visits, seenIds, makers, covers, isOff, isClosed);
     }
+
+    private static VisitDue? ResolveDueVisit(MoveContext context, CapturedMove move, SeenVisit seen, DateOnly? day) =>
+        context.Visits.Find(visit => visit.Id == seen.Id) ??
+        (move.OneOffId is null
+            ? context.Visits.Find(visit => visit.CampaignId == null && !context.SeenIds.Contains(visit.Id) &&
+                visit.StartsOn <= day && visit.EndsOn >= day)
+            : null);
+
+    private static void ApplySeenVisit(MoveApplyState state, SeenVisit seen)
+    {
+        DateOnly? day = seen.StartsOn <= state.Move.Day ? state.Move.Day : null;
+        VisitDue? due = ResolveDueVisit(state.Context, state.Move, seen, day);
+        if (due is not null && !state.Done.Add(due.Id))
+            return;
+
+        if (due?.State is VisitDueState.Done or VisitDueState.Missed)
+            state.Changes.Add(CaptureChange.VisitSettled);
+        else if (FindConflictReason(state, due, seen, day) is { } reason)
+            // A rep who only takes a visit off its day wants nothing that the office's version doesn't have.
+            RaiseConflict(state, due, day, reason);
+        else if (due is null || due.ScheduledOn == day)
+            return;
+        else if (due.ScheduledAtUtc > state.CapturedAt)
+            state.Changes.Add(CaptureChange.VisitMovedLater);
+        else if (day is not null && state.Context.IsOff)
+            RaiseConflict(state, due, day, ScheduleConflictReason.DayOff);
+        else if (day is not null && state.Context.IsClosed)
+            RaiseConflict(state, due, day, ScheduleConflictReason.Closed);
+        else
+            (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber) = (day, state.CapturedAt, null);
+    }
+
+    // Why the visit can't get the day, whichever day that is on the office's side.
+    private static ScheduleConflictReason? FindConflictReason(
+        MoveApplyState state, VisitDue? due, SeenVisit seen, DateOnly? day) =>
+        due is null ? ScheduleConflictReason.WindowMoved
+        : due.State == VisitDueState.Cancelled ? ScheduleConflictReason.Cancelled
+        : state.Context.Makers[due.Id] != state.RepId
+            ? state.Context.Covers.ContainsKey(due.Id)
+                ? ScheduleConflictReason.Covered
+                : ScheduleConflictReason.Reassigned
+        : due.ScheduledAtUtc > state.CapturedAt ? null
+        : day < due.StartsOn || (day > due.EndsOn && day <= seen.EndsOn) ||
+        (state.Context.Covers.TryGetValue(due.Id, out VisitCover? cover) && day > cover.EndsOn)
+            ? ScheduleConflictReason.WindowMoved
+        : null;
+
+    private static void RaiseConflict(
+        MoveApplyState state, VisitDue? due, DateOnly? day, ScheduleConflictReason reason)
+    {
+        if (day is null)
+            return;
+
+        state.Row.Conflicts.Add(new ScheduleConflict
+        {
+            VisitDueId = due?.Id,
+            Reason = reason,
+            RaisedAtUtc = state.Now,
+            State = due?.State,
+            StartsOn = due?.StartsOn,
+            EndsOn = due?.EndsOn,
+            ScheduledOn = due?.ScheduledOn,
+            MakerId = due is null ? null : state.Context.Makers[due.Id]
+        });
+    }
+
+    private sealed record MoveContext(
+        List<VisitDue> Visits,
+        int[] SeenIds,
+        IReadOnlyDictionary<int, string?> Makers,
+        Dictionary<int, VisitCover> Covers,
+        bool IsOff,
+        bool IsClosed);
+
+    private sealed record MoveApplyState(
+        VisitMove Row,
+        MoveContext Context,
+        CapturedMove Move,
+        string RepId,
+        DateTimeOffset CapturedAt,
+        DateTimeOffset Now,
+        HashSet<CaptureChange> Changes,
+        HashSet<int> Done);
 }
