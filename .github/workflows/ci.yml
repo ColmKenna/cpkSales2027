@@ -85,55 +85,6 @@ jobs:
       - name: Run test suite
         run: dotnet test Sales.slnx --no-build --verbosity normal
 
-  # samples:begin template:begin
-  # These jobs test the template itself. Renaming a project or removing the samples deletes them.
-  rename-smoke-test:
-    name: Rename Script Smoke Test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
-
-      # ubuntu-latest ships PowerShell (pwsh) already; no install step needed.
-      #
-      # -SkipTests: the harness renames to two different prefixes and builds both,
-      # proving the rename produces a compiling solution under a new namespace without
-      # doubling this job's runtime by re-running the full suite (already covered, once,
-      # by build-and-test above) inside a renamed copy.
-      - name: Verify clone-and-rename script
-        run: pwsh -File scripts/tests/test-rename.ps1 -SkipTests
-
-  sample-free-test:
-    name: Test Without Samples
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
-
-      # What most new projects start from. The full suite runs here because the smoke test above
-      # only builds its copies, so a test that depends on the original names would go unnoticed.
-      - name: Rename the projects and remove the samples
-        run: |
-          pwsh -File scripts/rename-template.ps1 -NewPrefix Contoso.Identity
-          pwsh -File scripts/remove-samples.ps1 -Force
-
-      - name: Build solution
-        run: dotnet build Contoso.Identity.slnx
-
-      - name: Run test suite
-        run: dotnet test Contoso.Identity.slnx --no-build --verbosity normal
-
-  # samples:end template:end
   admin-ui:
     name: Admin Console Tests
     runs-on: ubuntu-latest
