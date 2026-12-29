@@ -249,7 +249,7 @@ public class UsersDetailsIntegrationTests(AdminPageFactory<IUserDetailsService> 
         using HttpResponseMessage response = await httpClient.GetAsync("/Admin/Users/Details?id=test-user&tab=roles");
         IDocument document = await GetDocumentAsync(response);
 
-        Assert.Equal(new[] { "Overview", "Roles", "Claims", "Access & grants", "Danger Zone" },
+        Assert.Equal(["Overview", "Roles", "Claims", "Access & grants", "Danger Zone"],
             document.QuerySelectorAll("#user-details-tabs > ck-tab")
                 .Select(tab => tab.GetAttribute("label")));
 

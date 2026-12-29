@@ -140,7 +140,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
 
             Assert.NotNull(result);
             Assert.True(result.IsInteractive);
-            Assert.Equal(new[] { "openid", $"{tag}.read" }, result.AllowedScopes);
+            Assert.Equal(["openid", $"{tag}.read"], result.AllowedScopes);
         });
 
         Assert.Equal(5, capture.ReadCount);
@@ -166,7 +166,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
 
             AdminMutationResult updateResult = await service.UpdateClientPermissionsAsync(ClientId.Create(clientId),
-                ScopeSet.FromStrings(new[] { $"{tag}.read" }));
+                ScopeSet.FromStrings([$"{tag}.read"]));
             Assert.True(updateResult.Succeeded, updateResult.ErrorMessage);
 
             ClientPermissionsModel? result = await service.GetClientPermissionsAsync(ClientId.Create(clientId));
@@ -195,7 +195,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
 
             AdminMutationResult updateResult = await service.UpdateClientPermissionsAsync(ClientId.Create(clientId),
-                ScopeSet.FromStrings(new[] { "openid", "profile", $"{tag}.write" }));
+                ScopeSet.FromStrings(["openid", "profile", $"{tag}.write"]));
             Assert.True(updateResult.Succeeded, updateResult.ErrorMessage);
 
             ClientPermissionsModel? result = await service.GetClientPermissionsAsync(ClientId.Create(clientId));
@@ -226,7 +226,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
 
             AdminMutationResult updateResult = await service.UpdateClientPermissionsAsync(ClientId.Create(clientId),
-                ScopeSet.FromStrings(new[] { "openid", $"{tag}.write" }));
+                ScopeSet.FromStrings(["openid", $"{tag}.write"]));
             Assert.True(updateResult.Succeeded, updateResult.ErrorMessage);
 
             ClientPermissionsModel? result = await service.GetClientPermissionsAsync(ClientId.Create(clientId));
@@ -243,7 +243,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
         {
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
             AdminMutationResult result = await service.UpdateClientPermissionsAsync(
-                ClientId.Create("non-existent-client-id-xyz"), ScopeSet.FromStrings(new[] { "openid" }));
+                ClientId.Create("non-existent-client-id-xyz"), ScopeSet.FromStrings(["openid"]));
             Assert.Equal(AdminMutationStatus.NotFound, result.Status);
         });
     }
@@ -267,7 +267,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
             AdminMutationResult result = await service.UpdateClientPermissionsAsync(
                 ClientId.Create(clientId),
-                ScopeSet.FromStrings(new[] { "openid", "scope.that.is.not.configured" }));
+                ScopeSet.FromStrings(["openid", "scope.that.is.not.configured"]));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
             Assert.True(result.Errors.ContainsKey("AllowedScopes"));
@@ -337,7 +337,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
             AdminMutationResult result = await service.UpdateClientPermissionsAsync(
                 ClientId.Create(clientId),
-                ScopeSet.FromStrings(new[] { "openid", $"{tag}.read", $"{tag}.write" }));
+                ScopeSet.FromStrings(["openid", $"{tag}.read", $"{tag}.write"]));
 
             Assert.True(result.Succeeded, result.ErrorMessage);
         });
@@ -413,7 +413,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
         await _factory.RunInScopeAsync(async sp =>
         {
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
-            ScopeSet requestedScopes = ScopeSet.FromStrings(new[] { "OPENID", $"{tag}.READ" });
+            ScopeSet requestedScopes = ScopeSet.FromStrings(["OPENID", $"{tag}.READ"]);
             AdminMutationResult result = await service.UpdateClientPermissionsAsync(
                 ClientId.Create(clientId),
                 requestedScopes);
@@ -453,7 +453,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
             AdminMutationResult result = await service.UpdateClientPermissionsAsync(
                 ClientId.Create(clientId),
-                ScopeSet.FromStrings(new[] { $"{tag}.read" }));
+                ScopeSet.FromStrings([$"{tag}.read"]));
 
             Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);
             Assert.True(result.Errors.TryGetValue("AllowedScopes", out string[]? messages));
@@ -490,7 +490,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
             updateResult = await service.UpdateClientPermissionsAsync(
                 ClientId.Create(clientId),
-                ScopeSet.FromStrings(new[] { "openid", $"{tag}.write" }));
+                ScopeSet.FromStrings(["openid", $"{tag}.write"]));
         });
 
         Assert.True(updateResult.Succeeded, updateResult.ErrorMessage);
@@ -537,12 +537,12 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             Assert.Equal(
                 new[] { "openid", $"{tag}.write" }.Order(StringComparer.Ordinal),
                 persisted.AllowedScopes.Select(s => s.Scope).Order(StringComparer.Ordinal));
-            Assert.Equal(new[] { "https://example.com/signout" },
+            Assert.Equal(["https://example.com/signout"],
                 persisted.PostLogoutRedirectUris.Select(u => u.PostLogoutRedirectUri));
-            Assert.Equal(new[] { "https://example.com" },
+            Assert.Equal(["https://example.com"],
                 persisted.AllowedCorsOrigins.Select(o => o.Origin));
             Assert.Contains(persisted.Claims, c => c.Type == "tenant" && c.Value == "acme");
-            Assert.Equal(new[] { "google" },
+            Assert.Equal(["google"],
                 persisted.IdentityProviderRestrictions.Select(r => r.Provider));
             Assert.Contains(persisted.Properties, p => p.Key == "custom:tag" && p.Value == "keep-me");
         });
@@ -580,7 +580,7 @@ public class ClientPermissionsServiceTests : IClassFixture<AdminWebFactory>
             IClientPermissionsService service = sp.GetRequiredService<IClientPermissionsService>();
             result = await service.UpdateClientPermissionsAsync(
                 ClientId.Create(clientId),
-                ScopeSet.FromStrings(new[] { "openid", $"{tag}.write" }));
+                ScopeSet.FromStrings(["openid", $"{tag}.write"]));
         });
 
         Assert.Equal(AdminMutationStatus.ValidationFailed, result.Status);

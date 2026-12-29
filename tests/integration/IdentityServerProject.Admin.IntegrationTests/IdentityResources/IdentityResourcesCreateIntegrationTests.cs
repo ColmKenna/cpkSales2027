@@ -63,15 +63,15 @@ public class IdentityResourcesCreateIntegrationTests : IClassFixture<AdminWebFac
     {
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/IdentityResources/Create");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.Name", "custom.scope"),
             new KeyValuePair<string, string>("Input.DisplayName", "Custom Scope"),
             new KeyValuePair<string, string>("Input.Description", "A custom scope"),
             new KeyValuePair<string, string>("Input.Enabled", "true"),
             new KeyValuePair<string, string>("Input.ShowInDiscoveryDocument", "true"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         using var request = CreatePostWithAntiforgery("/Admin/IdentityResources/Create", cookie, content);
         using HttpResponseMessage response = await _client.SendAsync(request);
@@ -100,15 +100,15 @@ public class IdentityResourcesCreateIntegrationTests : IClassFixture<AdminWebFac
     {
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/IdentityResources/Create");
 
-        var createContent = new FormUrlEncodedContent(new[]
-        {
+        var createContent = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.Name", "custom.profile.scope"),
             new KeyValuePair<string, string>("Input.DisplayName", "Custom Profile"),
             new KeyValuePair<string, string>("Input.UserClaims[0]", "department"),
             new KeyValuePair<string, string>("Input.UserClaims[1]", "region"),
             new KeyValuePair<string, string>("Input.Enabled", "true"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         using var request = CreatePostWithAntiforgery("/Admin/IdentityResources/Create", cookie, createContent);
         using HttpResponseMessage response = await _client.SendAsync(request);
@@ -146,12 +146,12 @@ public class IdentityResourcesCreateIntegrationTests : IClassFixture<AdminWebFac
 
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/IdentityResources/Create");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.Name", "existing.resource"),
             new KeyValuePair<string, string>("Input.DisplayName", "Duplicate"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         using var request = CreatePostWithAntiforgery("/Admin/IdentityResources/Create", cookie, content);
         using HttpResponseMessage response = await _client.SendAsync(request);
@@ -168,11 +168,11 @@ public class IdentityResourcesCreateIntegrationTests : IClassFixture<AdminWebFac
     {
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(_client, "/Admin/IdentityResources/Create");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.Name", ""),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         using var request = CreatePostWithAntiforgery("/Admin/IdentityResources/Create", cookie, content);
         using HttpResponseMessage response = await _client.SendAsync(request);

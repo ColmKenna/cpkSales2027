@@ -90,8 +90,8 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
             _client, "/Admin/IdentityResources/Edit?name=test.update");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Input.DisplayName", "Updated Name"),
             new KeyValuePair<string, string>("Input.Description", "Updated description"),
             new KeyValuePair<string, string>("Input.Enabled", "true"),
@@ -99,7 +99,7 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
             new KeyValuePair<string, string>("Input.Emphasize", "true"),
             new KeyValuePair<string, string>("Input.ShowInDiscoveryDocument", "true"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         _client.DefaultRequestHeaders.Add("Cookie", cookie);
 
@@ -141,11 +141,11 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
             _client, "/Admin/IdentityResources/Edit?name=test.openid.protection");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Claim.ClaimType", "openid"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         _client.DefaultRequestHeaders.Add("Cookie", cookie);
 
@@ -179,11 +179,11 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
             _client, "/Admin/IdentityResources/Edit?name=test.add.claim");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("Claim.ClaimType", "email"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         _client.DefaultRequestHeaders.Add("Cookie", cookie);
 
@@ -228,11 +228,11 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
             _client, "/Admin/IdentityResources/Edit?name=test.openid.removal");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("claimType", "openid"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         _client.DefaultRequestHeaders.Add("Cookie", cookie);
 
@@ -286,11 +286,11 @@ public class IdentityResourcesEditIntegrationTests : IClassFixture<AdminWebFacto
         (string token, string cookie) = await ExtractAntiForgeryTokenAndCookieAsync(
             _client, "/Admin/IdentityResources/Edit?name=test.remove.claim");
 
-        var content = new FormUrlEncodedContent(new[]
-        {
+        var content = new FormUrlEncodedContent(
+        [
             new KeyValuePair<string, string>("claimType", "phone_number"),
             new KeyValuePair<string, string>("__RequestVerificationToken", token)
-        });
+        ]);
 
         _client.DefaultRequestHeaders.Add("Cookie", cookie);
 

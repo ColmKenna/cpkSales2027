@@ -46,7 +46,7 @@ public sealed class ReservedClaimTypePolicy
     ///     (say) the role claim type has both the default and its override blocked.
     /// </summary>
     private static readonly string[] WellKnownReservedTypes =
-    {
+    [
         // WS-* URI forms — what ASP.NET Identity authorization reads when nothing overrides it.
         ClaimTypes.Role,
         ClaimTypes.NameIdentifier,
@@ -60,7 +60,7 @@ public sealed class ReservedClaimTypePolicy
         "amr",
         "idp",
         "auth_time"
-    };
+    ];
 
     private readonly FrozenSet<string> _reservedTypes;
 

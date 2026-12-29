@@ -69,8 +69,8 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
             ClientName = "Token Settings Update Client",
             RequireClientSecret = false,
             RequirePkce = true,
-            AllowedGrantTypes = new[] { "authorization_code" },
-            RedirectUris = new[] { "https://example.test/callback" },
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://example.test/callback"],
             AccessTokenLifetime = 3600,
             IdentityTokenLifetime = 300,
             RequireConsent = false,
@@ -136,8 +136,8 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
             ClientName = "Disable Offline Access Client",
             RequireClientSecret = false,
             RequirePkce = true,
-            AllowedGrantTypes = new[] { "authorization_code" },
-            RedirectUris = new[] { "https://example.test/callback" },
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://example.test/callback"],
             AllowOfflineAccess = true,
             RefreshTokenUsage = TokenUsage.OneTimeOnly,
             RefreshTokenExpiration = TokenExpiration.Sliding,
@@ -205,8 +205,8 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
             ClientName = "Token Settings Validation Client",
             RequireClientSecret = false,
             RequirePkce = true,
-            AllowedGrantTypes = new[] { "authorization_code" },
-            RedirectUris = new[] { "https://example.test/callback" },
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://example.test/callback"],
             AccessTokenLifetime = 3600,
             IdentityTokenLifetime = 300
         });
@@ -242,12 +242,12 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
             ClientName = "Confidential Token Settings Client",
             RequireClientSecret = true,
             RequirePkce = true,
-            AllowedGrantTypes = new[] { "authorization_code" },
-            RedirectUris = new[] { "https://example.test/callback" },
-            PostLogoutRedirectUris = new[] { "https://example.test/signout" },
-            AllowedCorsOrigins = new[] { "https://example.test" },
-            AllowedScopes = new[] { "openid", "profile" },
-            ClientSecrets = new[] { new Secret("hashed_secret") },
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://example.test/callback"],
+            PostLogoutRedirectUris = ["https://example.test/signout"],
+            AllowedCorsOrigins = ["https://example.test"],
+            AllowedScopes = ["openid", "profile"],
+            ClientSecrets = [new Secret("hashed_secret")],
             Properties = new Dictionary<string, string> { ["custom:tag"] = "keep-me" },
             AccessTokenLifetime = 3600,
             IdentityTokenLifetime = 300,
@@ -317,7 +317,7 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
             Assert.Equal(172800, persisted.AbsoluteRefreshTokenLifetime);
             Assert.Equal(72000, persisted.SlidingRefreshTokenLifetime);
 
-            Assert.Equal(new[] { "authorization_code" }, persisted.AllowedGrantTypes.Select(g => g.GrantType));
+            Assert.Equal(["authorization_code"], persisted.AllowedGrantTypes.Select(g => g.GrantType));
             Assert.Single(persisted.RedirectUris);
             Assert.Single(persisted.PostLogoutRedirectUris);
             Assert.Single(persisted.AllowedCorsOrigins);
@@ -337,8 +337,8 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
             ClientName = "Invalid Config Token Settings Client",
             RequireClientSecret = true,
             RequirePkce = true,
-            AllowedGrantTypes = new[] { "authorization_code" },
-            RedirectUris = new[] { "https://example.test/callback" },
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://example.test/callback"],
             ClientSecrets = [],
             AccessTokenLifetime = 3600,
             IdentityTokenLifetime = 300,
@@ -395,8 +395,8 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
             ClientName = "Token Settings Validation Client",
             RequireClientSecret = false,
             RequirePkce = true,
-            AllowedGrantTypes = new[] { "authorization_code" },
-            RedirectUris = new[] { "https://example.test/callback" },
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://example.test/callback"],
             AccessTokenLifetime = 3600,
             IdentityTokenLifetime = 300
         });
@@ -468,8 +468,8 @@ public class ClientTokenSettingsServiceTests : IClassFixture<AdminWebFactory>
             ClientName = "Null Refresh Token Fallback Client",
             RequireClientSecret = false,
             RequirePkce = true,
-            AllowedGrantTypes = new[] { "authorization_code" },
-            RedirectUris = new[] { "https://example.test/callback" },
+            AllowedGrantTypes = ["authorization_code"],
+            RedirectUris = ["https://example.test/callback"],
             AccessTokenLifetime = 3600,
             IdentityTokenLifetime = 300,
             AllowOfflineAccess = false,
