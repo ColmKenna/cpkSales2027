@@ -41,26 +41,23 @@ internal sealed partial class DraftOrderStore
     /// <param name="isReviewed">
     ///     Tells whether these lines, without the free rewards of offers, and these offers are what the taker reviewed.
     /// </param>
-    public async Task<DraftOrderStatus> FixAsync(
+    public Task<DraftOrderStatus> FixAsync(
         LocationOrder order,
         OrderTaker taker,
         Func<IReadOnlyList<ReviewedLine>, IReadOnlyList<ReviewedOffer>, bool> isReviewed,
-        CancellationToken cancellationToken = default)
-    {
-        Guid[] productIds = [.. order.Lines.Select(line => line.ProductId).Distinct()];
-        Dictionary<Guid, RepProduct> sold =
-            (await products.ReadAtAsync(order.LocationId, taker.RepId, productIds, cancellationToken))
-            .ToDictionary(product => product.Id);
-        return await FixPricedAsync(order, taker, sold, isReviewed, cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        FixPricedAsync(order, taker, branch: null, isReviewed, cancellationToken);
 
     internal async Task<DraftOrderStatus> FixPricedAsync(
         LocationOrder order,
         OrderTaker taker,
-        IReadOnlyDictionary<Guid, RepProduct> sold,
+        BuyerBranch? branch,
         Func<IReadOnlyList<ReviewedLine>, IReadOnlyList<ReviewedOffer>, bool> isReviewed,
         CancellationToken cancellationToken)
     {
+        IReadOnlyDictionary<Guid, RepProduct> sold = branch?.Products ?? (await products.ReadAtAsync(
+            order.LocationId, taker.RepId, [.. order.Lines.Select(line => line.ProductId).Distinct()], cancellationToken))
+            .ToDictionary(product => product.Id);
         if (order.Lines.Any(line => !sold.ContainsKey(line.ProductId)))
             return DraftOrderStatus.ProductUnavailable;
 
@@ -71,7 +68,7 @@ internal sealed partial class DraftOrderStore
         DraftOrderStatus status = Fix(
             order,
             sold,
-            await FindOffersAsync(order, sold, cancellationToken),
+            branch?.Input.FindOffers() ?? await FindOffersAsync(order, sold, cancellationToken),
             await ReadDiscountPercentAsync(taker.RepId, cancellationToken),
             isReviewed,
             timeProvider.GetUtcNow());

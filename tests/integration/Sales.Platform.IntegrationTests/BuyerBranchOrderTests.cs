@@ -126,6 +126,49 @@ public sealed partial class BuyerBranchOrderTests(StaffSite site, ITestOutputHel
     }
 
     [Fact]
+    public async Task Should_KeepBundleSuggestionsLocal_When_AnotherBranchOrdersTheMissingProduct()
+    {
+        (_, int master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        string key = Key();
+        int[] branches = await AddBranchesAsync(db, master, $"{key} Arklow", $"{key} Bray");
+        using HttpClient browser = site.Browser();
+        int contact = await browser.InviteBuyerAsync(db, master);
+        CustomerAccess buyer = await db.CustomerAccesses.AsNoTracking().Include(a => a.Contact)
+            .SingleAsync(a => a.ContactId == contact);
+        Guid[] items = await site.AddProductsAsync($"{key} gel", $"{key} balm", $"{key} gift", $"{key} restricted");
+        await site.RestrictAsync(items[3]);
+        int tier = (await new PriceTierStore(db).AddAsync($"{key} tier", 0m))!.Id;
+        db.CustomerPriceTiers.Add(new CustomerPriceTier { CustomerId = buyer.Contact.CustomerId, TierId = tier });
+        await db.SaveChangesAsync();
+        var reach = new NewReach(null, null, [tier], []);
+        var promotions = scope.ServiceProvider.GetRequiredService<PromotionStore>();
+        const UnitOfMeasure each = UnitOfMeasure.Each;
+        await promotions.AddBundleAsync($"{key} pair", 1.5m, [new(items[0], 1m, each), new(items[1], 1m, each)], reach);
+        await promotions.AddAsync(new NewPromotion($"{key} free", items[1], null, 1m, each, items[2], 1m, each, 0m, null), reach);
+        await promotions.AddMixAndMatchAsync(new NewMixAndMatch($"{key} mix", 2, 1.75m, null, null, [items[0], items[3]]), reach);
+
+        var orders = scope.ServiceProvider.GetRequiredService<MultiBranchOrderStore>();
+        var checkout = scope.ServiceProvider.GetRequiredService<BuyerBranchOrderStore>();
+        OrderTaker taker = OrderTaker.From(buyer);
+        Assert.Equal(MultiBranchStatus.Done, await orders.SetBranchesAsync(master, taker, branches));
+        Assert.Equal(MultiBranchStatus.Done, await orders.SetLineAsync(master, taker, items[0], 0m, each, [new(branches[0], 1m)]));
+        Assert.Equal(MultiBranchStatus.Done, await orders.SetLineAsync(master, taker, items[1], 0m, each, [new(branches[1], 1m)]));
+
+        // Trying the missing balm for Arklow must not bring in Bray's more valuable free gift.
+        SplitReview review = (await checkout.ReviewAsync(master, buyer)).Review!;
+        BuyerOrder arklow = review.Branches[0].Order;
+        Assert.Empty(arklow.Offers);
+        DraftOfferWithinReach pair = Assert.Single(arklow.WithinReach, offer => offer.Terms is BundleTerms);
+        Assert.Equal(items[1], Assert.Single(pair.Missing).Product?.Id);
+        MixAndMatchTerms mix = Assert.Single(arklow.WithinReach.Select(offer => offer.Terms).OfType<MixAndMatchTerms>());
+        Assert.Equal([$"{key} gel"], mix.ProductNames);
+        Assert.IsType<BuyXGetYTerms>(Assert.Single(review.Branches[1].Order.Offers).Terms);
+        Assert.Equal(MultiBranchStatus.Done, await checkout.PlaceAsync(master, buyer, review.Id, review.Seen));
+    }
+
+    [Fact]
     public async Task Should_PlaceAnOrderForEachBranch_When_TheBuyerOrdersForSeveral()
     {
         (StaffSite.Account rep, int master) = await site.AddRepAsync();
