@@ -180,105 +180,82 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>Puts the popover's product on the order, or changes how much of it is ordered.</summary>
-    public async Task<IActionResult> OnPostSetAsync(CancellationToken cancellationToken)
-    {
-        if (ProductId is not { } productId || (OrderId is null && SubmissionId == Guid.Empty))
-            return BadRequest();
+    public Task<IActionResult> OnPostSetAsync(CancellationToken cancellationToken) =>
+        SetLineAsync(ProductId, isFree: false, cancellationToken);
 
+    public Task<IActionResult> OnPostFreeAsync(CancellationToken cancellationToken) =>
+        SetLineAsync(FreeFor, isFree: true, cancellationToken);
+
+    private async Task<IActionResult> SetLineAsync(Guid? id, bool isFree, CancellationToken cancellationToken)
+    {
+        if (id is not { } productId || (OrderId is null && SubmissionId == Guid.Empty))
+            return BadRequest();
         if (Units.Read(OrderQuantity) is not { } quantity)
-            return await ShowQuantityProblemAsync(cancellationToken) ?? Page();
+            return await ShowQuantityProblemAsync(isFree, cancellationToken) ?? Page();
 
         var line = new OrderEntryDto(productId, quantity, OrderUnit ?? Units.Each);
-        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(OrderId is { } orderId
-            ? api.SetOrderLineAsync(
-                new SeenOrder(LocationId, orderId, WasPending), line, ReadSeenPrice(quantity), Replaces, cancellationToken)
-            : api.StartOrderAsync(LocationId, SubmissionId, line, Replaces, cancellationToken));
+        var result = await ReadAccessAsync(SaveLineAsync(line, quantity, isFree, cancellationToken));
         if (result.Value is { } changed)
-            return ShowAgain(changed, Replaces ?? productId);
+            return ShowAgain(changed, isFree ? productId : Replaces ?? productId, isFree);
 
-        // Trying again from the same popover sends the same submission id, so it cannot start a second order.
         if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
         {
             ModelState.AddModelError(nameof(OrderQuantity), UnfinishedMessage);
             return await ShowAsync(cancellationToken);
         }
 
-        // The API refuses a quantity that the product can have only when the order can hold no more products.
-        if (result.StatusCode == HttpStatusCode.BadRequest &&
-            await ShowQuantityProblemAsync(cancellationToken) is { } page)
-            return page;
         if (result.StatusCode == HttpStatusCode.BadRequest)
-            ErrorMessage = FullMessage;
+        {
+            if (await ShowQuantityProblemAsync(isFree, cancellationToken) is { } page)
+                return page;
+            ErrorMessage = !isFree || Free is not null
+                ? FullMessage
+                : "Nothing was saved, because the product is not being discontinued any more or you have nothing left to give this month.";
+        }
+
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
-            ErrorMessage = "Nothing was saved, because the price of the product or how it is sold changed after this page opened. " +
-                "Check them now, then add it again.";
+            ErrorMessage = isFree
+                ? "Nothing was saved, because how the product is sold changed after this page opened. Check it now, then try again."
+                : "Nothing was saved, because the price of the product or how it is sold changed after this page opened. " +
+                  "Check them now, then add it again.";
 
         IActionResult failure = await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
-        if (failure is PageResult && result.StatusCode == HttpStatusCode.UnprocessableEntity &&
+        if (!isFree && failure is PageResult && result.StatusCode == HttpStatusCode.UnprocessableEntity &&
             FindLine(productId)?.Product is { IsOrderable: false } product)
             ErrorMessage = $"Nothing was saved. {product.Name} is {product.AvailabilityText}: {product.UnavailableReason}. " +
                 "You can lower its quantity but not raise it.";
         return failure;
     }
 
-    public async Task<IActionResult> OnPostRemoveAsync(CancellationToken cancellationToken)
+    private Task<ApiCallResult<ChangedOrderDto>> SaveLineAsync(
+        OrderEntryDto line, decimal quantity, bool isFree, CancellationToken cancellationToken)
     {
-        if (ProductId is not { } productId || OrderId is not { } orderId)
-            return BadRequest();
+        if (OrderId is not { } orderId)
+            return isFree
+                ? api.StartFreeOrderAsync(LocationId, SubmissionId, line, cancellationToken)
+                : api.StartOrderAsync(LocationId, SubmissionId, line, Replaces, cancellationToken);
 
-        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
-            api.RemoveOrderLineAsync(new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
-
-        return result.Value is null
-            ? await ShowNotRemovedAsync(result.StatusCode, cancellationToken)
-            : ShowAgain(result.Value, productId);
+        var order = new SeenOrder(LocationId, orderId, WasPending);
+        return isFree
+            ? api.SetFreeLineAsync(order, line, cancellationToken)
+            : api.SetOrderLineAsync(order, line, ReadSeenPrice(quantity), Replaces, cancellationToken);
     }
 
-    /// <summary>Gives the popover's product free of charge, or changes how much. It applies at once.</summary>
-    public async Task<IActionResult> OnPostFreeAsync(CancellationToken cancellationToken)
+    public Task<IActionResult> OnPostRemoveAsync(CancellationToken cancellationToken) =>
+        RemoveLineAsync(ProductId, isFree: false, cancellationToken);
+
+    public Task<IActionResult> OnPostRemoveFreeAsync(CancellationToken cancellationToken) =>
+        RemoveLineAsync(FreeFor, isFree: true, cancellationToken);
+
+    private async Task<IActionResult> RemoveLineAsync(Guid? id, bool isFree, CancellationToken cancellationToken)
     {
-        if (FreeFor is not { } productId || (OrderId is null && SubmissionId == Guid.Empty))
-            return BadRequest();
-        if (Units.Read(OrderQuantity) is not { } quantity)
-            return await ShowFreeProblemAsync(cancellationToken) ?? Page();
-
-        var line = new OrderEntryDto(productId, quantity, OrderUnit ?? Units.Each);
-        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(OrderId is { } orderId
-            ? api.SetFreeLineAsync(new SeenOrder(LocationId, orderId, WasPending), line, cancellationToken)
-            : api.StartFreeOrderAsync(LocationId, SubmissionId, line, cancellationToken));
-        if (result.Value is { } changed)
-            return ShowAgain(changed, productId, isFree: true);
-
-        if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
-        {
-            ModelState.AddModelError(nameof(OrderQuantity), UnfinishedMessage);
-            return await ShowAsync(cancellationToken);
-        }
-
-        // The API compares the quantity with the product and with what is left this month now, and so does the page.
-        if (result.StatusCode == HttpStatusCode.BadRequest)
-        {
-            if (await ShowFreeProblemAsync(cancellationToken) is { } page)
-                return page;
-            ErrorMessage = Free is not null
-                ? FullMessage
-                : "Nothing was saved, because the product is not being discontinued any more or you have nothing left to give this month.";
-        }
-
-        if (result.StatusCode == HttpStatusCode.PreconditionFailed)
-            ErrorMessage = "Nothing was saved, because how the product is sold changed after this page opened. " +
-                "Check it now, then try again.";
-        return await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
-    }
-
-    /// <summary>Takes back what the rep gives of a product free of charge.</summary>
-    public async Task<IActionResult> OnPostRemoveFreeAsync(CancellationToken cancellationToken)
-    {
-        if (FreeFor is not { } productId || OrderId is not { } orderId)
+        if (id is not { } productId || OrderId is not { } orderId)
             return BadRequest();
 
-        ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
-            api.RemoveFreeLineAsync(new SeenOrder(LocationId, orderId, WasPending), productId, cancellationToken));
+        var order = new SeenOrder(LocationId, orderId, WasPending);
+        var result = await ReadAccessAsync(isFree
+            ? api.RemoveFreeLineAsync(order, productId, cancellationToken)
+            : api.RemoveOrderLineAsync(order, productId, cancellationToken));
         return result.Value is null
             ? await ShowNotRemovedAsync(result.StatusCode, cancellationToken)
             : ShowAgain(result.Value, productId);
@@ -566,28 +543,15 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     ///     Shows the popover again with what is wrong with the quantity. Returns null when nothing is, or when the
     ///     product is no longer on the page.
     /// </summary>
-    private async Task<IActionResult?> ShowQuantityProblemAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> ShowQuantityProblemAsync(bool isFree, CancellationToken cancellationToken)
     {
         IActionResult page = await ShowAsync(cancellationToken);
         if (page is not PageResult)
             return page;
-        if (Popover?.Product.Measure.FindProblem(Units.Read(OrderQuantity)) is not { } problem)
-            return null;
 
-        ModelState.AddModelError(nameof(OrderQuantity), problem);
-        return page;
-    }
-
-    /// <summary>
-    ///     Shows the popover for giving a product free of charge again with what is wrong with the quantity. Returns null
-    ///     when nothing is, or when it can no longer be open.
-    /// </summary>
-    private async Task<IActionResult?> ShowFreeProblemAsync(CancellationToken cancellationToken)
-    {
-        IActionResult page = await ShowAsync(cancellationToken);
-        if (page is not PageResult)
-            return page;
-        if (Free?.FindProblem(Units.Read(OrderQuantity)) is not { } problem)
+        decimal? quantity = Units.Read(OrderQuantity);
+        string? problem = isFree ? Free?.FindProblem(quantity) : Popover?.Product.Measure.FindProblem(quantity);
+        if (problem is null)
             return null;
 
         ModelState.AddModelError(nameof(OrderQuantity), problem);
@@ -677,6 +641,10 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         return RedirectToPage("./LocationHub", new { LocationId });
     }
 
+    private Task<ApiCallResult<RepProductMatchesDto>> FindProductsAsync(int? brandId, CancellationToken cancellationToken) =>
+        api.FindRepProductsAsync(LocationId, Search, CategoryId, RangeId, Pages, cancellationToken,
+            excludeUnavailable: string.IsNullOrWhiteSpace(Search), brandId: brandId, separateAgreed: true);
+
     private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken)
     {
         if (Search?.Length > CatalogLimits.MaxNameLength)
@@ -694,16 +662,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         {
             categoriesTask = api.GetRepCategoriesAsync(cancellationToken);
             rangesTask = api.GetRepRangesAsync(cancellationToken);
-            foundTask = api.FindRepProductsAsync(
-                LocationId,
-                Search,
-                CategoryId,
-                RangeId,
-                Pages,
-                cancellationToken,
-                excludeUnavailable: string.IsNullOrWhiteSpace(Search),
-                brandId: requestedBrandId,
-                separateAgreed: true);
+            foundTask = FindProductsAsync(requestedBrandId, cancellationToken);
             await Task.WhenAll(orderTask, categoriesTask, rangesTask, foundTask);
         }
 
@@ -754,16 +713,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 return StaffAccessFilter.Failure(ranges.StatusCode);
             ApiCallResult<RepProductMatchesDto> found = BrandId == requestedBrandId
                 ? RecordAccess(await foundTask!)
-                : await ReadAccessAsync(api.FindRepProductsAsync(
-                    LocationId,
-                    Search,
-                    CategoryId,
-                    RangeId,
-                    Pages,
-                    cancellationToken,
-                    excludeUnavailable: string.IsNullOrWhiteSpace(Search),
-                    brandId: null,
-                    separateAgreed: true));
+                : await ReadAccessAsync(FindProductsAsync(null, cancellationToken));
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Categories = categories.Value;
@@ -771,6 +721,12 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             Found = found.Value;
         }
 
+        OpenPopover();
+        return Page();
+    }
+
+    private void OpenPopover()
+    {
         if (ProductId is { } productId)
         {
             LowProductDto? low = Array.Find(Order.Low?.Items ?? [], item => item.Product.Id == productId);
@@ -819,8 +775,6 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                     : line is null || line.Unit != given.Measure.Unit ? null : Units.Format(line.Quantity),
                 line is not null);
         }
-
-        return Page();
 
         // The order comes first, because a line on a pending order keeps how it is sold.
         RepProductDto? FindShown(Guid id) =>

@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.Models;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
@@ -1181,7 +1180,7 @@ public class UserDetailsServiceTests : IClassFixture<AdminWebFactory>
 
             Assert.NotNull(details);
             Assert.Equal(2, details!.PersistedGrantCount);
-            Assert.Equal(new[] { roleA, roleB }, details.AssignedRoles);
+            Assert.Equal([roleA, roleB], details.AssignedRoles);
             Assert.Equal(2, details.Claims.Count);
             Assert.True(identityCapture.ReadCount <= 2,
                 $"Expected at most 2 IdentityDb reads, got {identityCapture.ReadCount}.");

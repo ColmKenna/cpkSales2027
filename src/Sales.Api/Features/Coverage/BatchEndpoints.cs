@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using Sales.Api.Auth;
-using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;

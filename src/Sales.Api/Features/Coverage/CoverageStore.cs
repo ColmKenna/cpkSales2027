@@ -20,7 +20,16 @@ internal sealed record CoveredPlace(CoverageLevel Level, int Id, string Name, st
 internal sealed record TerritoryPage(IReadOnlyList<CoveredPlace> Path, IReadOnlyList<CoveredPlace> Items, string? Next);
 
 /// <summary>A number of locations with one owner. RepId and RepName are null when they are unassigned.</summary>
-internal sealed record OwnedLocations(string? RepId, string? RepName, int Count);
+internal sealed record OwnedLocations(string? RepId, string? RepName, int Count)
+{
+    internal static OwnedLocations[] Combine(IEnumerable<(string? RepId, string? RepName, int Count)> parts) =>
+    [
+        .. parts.GroupBy(part => part.RepId)
+            .Select(group => new OwnedLocations(group.Key, group.First().RepName, group.Sum(part => part.Count)))
+            .OrderByDescending(owned => owned.Count)
+            .ThenBy(owned => owned.RepName, StringComparer.CurrentCultureIgnoreCase)
+    ];
+}
 
 /// <summary>
 ///     What an assignment would do to the locations in a place. Moving ones change owner, and are grouped by
@@ -388,16 +397,7 @@ internal sealed class CoverageStore(
         DateTimeOffset now = timeProvider.GetUtcNow();
         if (current is not null)
             current.EndedAtUtc = now;
-        db.TerritoryAssignments.Add(new TerritoryAssignment
-        {
-            RegionId = place.Level == CoverageLevel.Region ? place.Id : null,
-            CountyId = place.Level == CoverageLevel.County ? place.Id : null,
-            TownId = place.Level == CoverageLevel.Town ? place.Id : null,
-            LocationId = place.Level == CoverageLevel.Location ? place.Id : null,
-            RepId = repId,
-            AssignedById = assignedById,
-            AssignedAtUtc = now
-        });
+        db.TerritoryAssignments.Add(TerritoryAssignment.Start(place, repId, assignedById, now));
         await db.SaveNewOwnersAsync(
             db.Locations.Where(IsLocationWithin(place)),
             new BusinessCalendar(timeProvider).Today,
@@ -447,10 +447,7 @@ internal sealed class CoverageStore(
             .Select(a => new { a.RegionId, a.CountyId, a.TownId, a.LocationId, a.RepId, RepName = a.Rep.Name })
             .ToListAsync(cancellationToken);
         return rows.ToDictionary(
-            row => row.RegionId is { } region ? new PlaceKey(CoverageLevel.Region, region)
-                : row.CountyId is { } county ? new PlaceKey(CoverageLevel.County, county)
-                : row.TownId is { } town ? new PlaceKey(CoverageLevel.Town, town)
-                : new PlaceKey(CoverageLevel.Location, row.LocationId!.Value),
+            row => TerritoryAssignment.PlaceOf(row.RegionId, row.CountyId, row.TownId, row.LocationId),
             row => new Holder(row.RepId, row.RepName));
 
         int?[] IdsAt(CoverageLevel level) =>
@@ -497,14 +494,7 @@ internal sealed class CoverageStore(
     }
 
     private static OwnedLocations[] Summarize(IEnumerable<(Holder? Owner, int Count)> parts) =>
-    [
-        .. parts
-            .GroupBy(part => part.Owner?.RepId)
-            .Select(group => new OwnedLocations(
-                group.Key, group.First().Owner?.RepName, group.Sum(part => part.Count)))
-            .OrderByDescending(owned => owned.Count)
-            .ThenBy(owned => owned.RepName, StringComparer.CurrentCultureIgnoreCase)
-    ];
+        OwnedLocations.Combine(parts.Select(part => (part.Owner?.RepId, part.Owner?.RepName, part.Count)));
 
     private static Expression<Func<TerritoryAssignment, bool>> IsFor(PlaceKey place)
     {

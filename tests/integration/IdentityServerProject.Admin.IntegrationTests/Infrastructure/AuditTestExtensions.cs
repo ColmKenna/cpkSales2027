@@ -1,5 +1,4 @@
 using IdentityServerProject.Data;
-using IdentityServerProject.Services.AuditLogs;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 

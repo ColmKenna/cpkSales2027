@@ -54,7 +54,7 @@ public sealed class ConfigurationConcurrencyTests
             ConfigurationDbContext db = services.GetRequiredService<ConfigurationDbContext>();
             if (!await db.IdentityResources.AnyAsync(resource => resource.Name == "openid"))
             {
-                db.IdentityResources.Add(new IdentityResource("openid", new[] { "sub" }).ToEntity());
+                db.IdentityResources.Add(new IdentityResource("openid", ["sub"]).ToEntity());
                 await db.SaveChangesAsync();
             }
         });

@@ -1,6 +1,4 @@
-using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 using System.Net;
-using AngleSharp;
 using AngleSharp.Dom;
 using Duende.IdentityServer.EntityFramework.DbContexts;
 using Duende.IdentityServer.EntityFramework.Entities;
@@ -8,6 +6,7 @@ using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using IdentityServerProject.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using static IdentityServerProject.Admin.IntegrationTests.Infrastructure.HtmlTestHelpers;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Shared;
 
@@ -130,7 +129,7 @@ public class ValidationMessageAssociationTests(AdminWebFactory fixture) : IClass
         });
 
         (string Url, int Expected)[] pages =
-        {
+        [
             ("/Admin/ApiScopes/Edit?name=assoc.scope", 3),
             ("/Admin/IdentityResources/Edit?name=assoc.resource", 3),
             ("/Admin/Apis/Editor?name=assoc.api", 8),
@@ -138,7 +137,7 @@ public class ValidationMessageAssociationTests(AdminWebFactory fixture) : IClass
             ("/Admin/Apis/Editor?name=assoc.api&tab=scopes", 9),
             ("/Admin/Clients/Clone/assoc.client", 3),
             ($"/Admin/Users/ResetPassword/{userId}", 2)
-        };
+        ];
 
         foreach ((string url, int expected) in pages)
         {

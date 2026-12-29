@@ -62,7 +62,7 @@ public sealed class SecretRevealServiceTests : IDisposable
         Assert.Equal(Now.AddMinutes(5), stored.ExpiresUtc);
         Assert.DoesNotContain(plaintext, stored.ProtectedPayload, StringComparison.Ordinal);
         Assert.DoesNotContain(ticket.Handle, stored.ProtectedPayload, StringComparison.Ordinal);
-        Assert.All(new[] { stored.ActorSubjectId, stored.Purpose, stored.TargetId, stored.ProtectedPayload },
+        Assert.All([stored.ActorSubjectId, stored.Purpose, stored.TargetId, stored.ProtectedPayload],
             value => Assert.DoesNotContain(ticket.Handle, value, StringComparison.Ordinal));
 
         SecretRevealConsumeResult first = await _service.ConsumeAsync(
@@ -176,7 +176,7 @@ public sealed class SecretRevealServiceTests : IDisposable
         _httpContextAccessor.HttpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity(
-                new[] { new Claim(ClaimTypes.NameIdentifier, subjectId) }, "SecretRevealTests"))
+                [new Claim(ClaimTypes.NameIdentifier, subjectId)], "SecretRevealTests"))
         };
     }
 

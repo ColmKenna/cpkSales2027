@@ -144,11 +144,11 @@ public sealed class VisitPlanTests(StaffSite site) : IClassFixture<StaffSite>
         DateOnly today = new BusinessCalendar(TimeProvider.System).Today, start = today.AddDays(-15);
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(manager, form, await ReadAsync(manager, form),
             ("EveryWeeks", "2"), ("CycleStart", start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))));
-        string current = $@"<th scope=""row"">{Show(today.AddDays(-1))} to {Show(today.AddDays(12))}</th>";
+        string current = $"<th scope=\"row\">{Show(today.AddDays(-1))} to {Show(today.AddDays(12))}</th>";
         string due = await ReadAsync(manager, coverage);
         Assert.Contains(current, due);
-        Assert.Contains($@"<th scope=""row"">{Show(today.AddDays(13))} to {Show(today.AddDays(26))}</th>", due);
-        Assert.DoesNotContain($@"<th scope=""row"">{Show(start)} to", due);
+        Assert.Contains($"<th scope=\"row\">{Show(today.AddDays(13))} to {Show(today.AddDays(26))}</th>", due);
+        Assert.DoesNotContain($"{Show(start)} to", due);
         Assert.Contains($"<p>Visit due: <strong>By {Show(today.AddDays(12))}</strong></p>", await ReadAsync(colm, hub));
         Assert.Contains("1 visit that is due is cancelled, and no more will be due here.",
             await ReadAsync(office, $"{location}?closing=true"));

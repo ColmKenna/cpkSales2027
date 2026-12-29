@@ -118,7 +118,7 @@ public class ClientsDetailsIntegrationTests(AdminPageFactory<IClientDetailsPageS
 
         // Scope chips
         var scopeChips = document.QuerySelectorAll("code.scope-chip").Select(c => c.TextContent.Trim()).ToList();
-        Assert.Equal(new[] { "openid", "profile", "coop.market.api" }, scopeChips);
+        Assert.Equal(["openid", "profile", "coop.market.api"], scopeChips);
     }
 
     [Fact]

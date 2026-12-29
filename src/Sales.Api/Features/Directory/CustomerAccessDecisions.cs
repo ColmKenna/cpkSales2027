@@ -1,6 +1,5 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
-using Sales.Api.Auth;
 using Sales.Api.Data;
 
 namespace Sales.Api.Features.Directory;

@@ -1,10 +1,6 @@
 using Microsoft.EntityFrameworkCore;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
-using Sales.Api.Features.Directory;
-using Sales.Api.Features.Pricing;
-using Sales.Api.Features.SelfService;
 
 namespace Sales.Api.Features.Visits;
 
