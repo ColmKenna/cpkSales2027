@@ -1,17 +1,27 @@
-# Duende IdentityServer with Admin Console
+# Field Sales
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A sign-in server for your applications, with a web console to manage it. It runs **Duende IdentityServer 8** and **ASP.NET Core Identity** on .NET 11, stores its data in SQL Server, and starts locally with one command through .NET Aspire.
+A sales system for a company whose reps visit shops and take orders. It covers the whole job, from planning a visit to despatching the order:
 
-You get:
+| Who | What they do | Where |
+|---|---|---|
+| Field salespeople | Plan visits, record calls and stock checks, take orders and follow up leads | The website, or an Android tablet app that works without a connection |
+| Sales managers | Decide which rep covers each location, run visit campaigns and set targets | The website |
+| Head Office | Look after customers, products, prices and promotions, allocate stock and process orders | The website |
+| Customers | Order online, see their past orders and repeat them | The website, by invitation |
 
-- sign-in, registration, password reset, two-factor sign-in and external providers;
-- an admin console at `/Admin` for clients, APIs, scopes, users, roles, sessions and audit logs;
-- unit, integration and browser tests.
+To see it working, [run it locally](#run-it-locally) and then [try the main features](#5-try-the-field-sales-mvp). The full specifications are in [plandocs](plandocs/00_online_first_spec_pack_index.md).
 
-It also includes sample applications that sign in through the server: a Web API (`Sales.Api`), a Razor Pages web app (`Sales.Web`), and a React app behind a Backend-for-Frontend (`Sales.Spa.Bff`).
+It is built with .NET 11 and SQL Server, and .NET Aspire starts the servers on your machine with one command. The main parts are:
+
+- **Website** (`Sales.Web`): Razor Pages for staff and customers.
+- **API** (`Sales.Api`): the sales rules and data, used by the website and the tablet app.
+- **Tablet app** (`Sales.Tablet`): a .NET MAUI app for the reps.
+- **Identity server** (`IdentityServerProject`): staff sign-in with **Duende IdentityServer 8**, and an admin console at `/Admin` for users, roles and clients.
+
+There is also a small React app (`Sales.Spa.Bff`). It isn't part of the product, but shows how a browser app can sign in and call the API.
 
 > [!IMPORTANT]
 > Duende IdentityServer is a commercial product. It is free for development and testing, but production use usually needs a paid license. See [License](#license).
