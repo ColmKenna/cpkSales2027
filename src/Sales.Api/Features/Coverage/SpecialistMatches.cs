@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Coverage;
 
@@ -42,4 +43,17 @@ internal static class SpecialistMatches
             BrandId = scope.BrandId,
             Brand = scope.Brand!.Name
         };
+
+    /// <summary>The locations that a rep is currently attached to as a specialist.</summary>
+    public static IQueryable<Location> SpecialistLocations(this OrderingDbContext db, string repId) =>
+        from scope in db.SpecialistScopeGroups.AsNoTracking()
+        where scope.Assignment.EndedAtUtc == null && scope.Assignment.RepId == repId
+        from location in db.Locations.AsNoTracking()
+        where (scope.CustomerId == null || scope.CustomerId == location.CustomerId) &&
+            (scope.TownId == null || scope.TownId == location.TownId) &&
+            (scope.CountyId == null || scope.CountyId == location.Town.CountyId) &&
+            (scope.RegionId == null || scope.RegionId == location.Town.County.RegionId) &&
+            !scope.Profiles.Any(asked => !db.LocationProfileLinks.Any(link =>
+                link.LocationId == location.Id && link.ProfileId == asked.ProfileId))
+        select location;
 }
