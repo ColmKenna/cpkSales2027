@@ -24,9 +24,6 @@ public sealed class PriceTierDetailsModel(HeadOfficePriceTierClient api) : Staff
     /// <summary>Text with a decimal point, whatever the server's language is.</summary>
     [BindProperty] public string? PercentOff { get; set; }
 
-    /// <summary>Also set by the pages that create a tier and that set its prices.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public PriceTierPricesDto Details { get; private set; } = null!;

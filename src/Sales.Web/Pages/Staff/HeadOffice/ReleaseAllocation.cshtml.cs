@@ -28,8 +28,6 @@ public sealed class ReleaseAllocationModel(HeadOfficeStockAllocationClient api) 
 
     [BindProperty] public List<ReleaseLineInput> Lines { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? SyntaxError { get; private set; }
     public ReleaseAllocationPreviewDto? Preview { get; private set; }
 

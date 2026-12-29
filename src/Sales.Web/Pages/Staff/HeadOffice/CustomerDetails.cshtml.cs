@@ -26,8 +26,6 @@ public sealed class CustomerDetailsModel(
     [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(CustomerDirectory.MaxNameLength)]
     public string Name { get; set; } = string.Empty;
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public CustomerDetailsDto Details { get; private set; } = null!;
 
     /// <summary>The towns found, or null before a search.</summary>
@@ -62,7 +60,7 @@ public sealed class CustomerDetailsModel(
         return RedirectToPage(new { CustomerId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         Task<ApiCallResult<CustomerDetailsDto>> customerTask =
             customers.GetCustomerAsync(CustomerId, After, cancellationToken);
@@ -73,19 +71,14 @@ public sealed class CustomerDetailsModel(
         if (townsTask is not null)
             await Task.WhenAll(customerTask, townsTask);
 
-        ApiCallResult<CustomerDetailsDto> customer = RecordAccess(await customerTask);
-        if (customer.Value is null)
-            return StaffAccessFilter.Failure(customer.StatusCode);
+        (CustomerDetailsDto? customer, IActionResult? failure) = await ReadOrFailAsync(customerTask);
+        if (failure is not null)
+            return failure;
 
-        Details = customer.Value;
+        Details = customer!;
         if (townsTask is null)
             return Page();
 
-        ApiCallResult<TownMatchesDto> towns = RecordAccess(await townsTask);
-        if (towns.Value is null)
-            return StaffAccessFilter.Failure(towns.StatusCode);
-
-        Towns = towns.Value;
-        return Page();
+        return await LoadPageAsync(townsTask, towns => Towns = towns);
     }
 }

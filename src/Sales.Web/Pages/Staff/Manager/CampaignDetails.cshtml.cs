@@ -20,9 +20,6 @@ public sealed class CampaignDetailsModel(ManagerClient api) : StaffDataPageModel
     /// <summary>The visits that the manager ticked.</summary>
     [BindProperty] public int[] VisitIds { get; set; } = [];
 
-    /// <summary>What the last change did. The page that creates a campaign sets it too.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Why nothing was saved, when the campaign is not as the manager saw it.</summary>
     public string? ChangedMessage { get; private set; }
 
@@ -124,7 +121,7 @@ public sealed class CampaignDetailsModel(ManagerClient api) : StaffDataPageModel
         ? CampaignRules.FindExtensionProblem(endsOn, Details.Campaign.EndsOn, Details.Today)
         : "Enter the new due date.";
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<CampaignDetailsDto> result = await ReadAccessAsync(api.GetCampaignAsync(Id, cancellationToken));
         if (result.Value is null)

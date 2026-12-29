@@ -24,9 +24,6 @@ public sealed class DecideDuplicateModel(HeadOfficeDuplicateClient api) : StaffD
     /// <summary>Who had each Location then, as <see cref="Own" /> gives it. Nothing is handed over when it is somebody else's by now.</summary>
     [BindProperty] public string[] Owners { get; set; } = [];
 
-    /// <summary>Shown on the worklist.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
     public DuplicateReviewDto Review { get; private set; } = null!;
 

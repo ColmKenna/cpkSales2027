@@ -11,8 +11,6 @@ public sealed class SpecialistDetailsModel(ManagerClient api) : StaffDataPageMod
     /// <summary>Whether the manager is asked to confirm that it should end.</summary>
     [BindProperty(SupportsGet = true)] public bool Confirm { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public SpecialistDetailsDto Details { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)

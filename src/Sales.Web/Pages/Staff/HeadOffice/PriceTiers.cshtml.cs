@@ -22,9 +22,6 @@ public sealed class PriceTiersModel(HeadOfficePriceTierClient api) : StaffDataPa
     /// <summary>Text with a decimal point, whatever the server's language is. A price-list tier ignores it.</summary>
     [BindProperty] public string? PercentOff { get; set; }
 
-    /// <summary>Shown by the new tier's page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public PriceTierDto[] Tiers { get; private set; } = [];
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
@@ -57,7 +54,7 @@ public sealed class PriceTiersModel(HeadOfficePriceTierClient api) : StaffDataPa
     internal static decimal? ReadPercentOff(string? text) =>
         Units.Read(text) is { } percent && PriceTierRules.IsDefaultPercentOff(percent) ? percent : null;
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<PriceTierDto[]> result = await ReadAccessAsync(api.GetTiersAsync(cancellationToken));
         if (result.Value is null)

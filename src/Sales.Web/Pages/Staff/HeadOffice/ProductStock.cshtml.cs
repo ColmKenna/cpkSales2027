@@ -19,8 +19,6 @@ public sealed class ProductStockModel(HeadOfficeStockAllocationClient api) : Sta
 
     [BindProperty] public string? IncomingNote { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     [TempData] public string? ProblemMessage { get; set; }
 
     public ProductStockStateDto Stock { get; private set; } = null!;
@@ -125,7 +123,7 @@ public sealed class ProductStockModel(HeadOfficeStockAllocationClient api) : Sta
         return RedirectToPage(new { ProductId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<ProductStockStateDto> result = await ReadAccessAsync(
             api.GetProductStockAsync(ProductId, cancellationToken));

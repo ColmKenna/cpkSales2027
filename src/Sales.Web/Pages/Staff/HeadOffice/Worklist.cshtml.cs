@@ -10,9 +10,6 @@ public sealed class WorklistModel(
     HeadOfficeOrdersClient orders,
     HeadOfficeStockAllocationClient stockAllocation) : StaffDataPageModel
 {
-    /// <summary>What was decided last.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public WaitingRangeProposalsDto Proposals { get; private set; } = null!;
     public WaitingDuplicatesDto Duplicates { get; private set; } = null!;
     public HeldOrderQueueDto HeldOrders { get; private set; } = null!;

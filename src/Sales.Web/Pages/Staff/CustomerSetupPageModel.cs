@@ -8,7 +8,6 @@ public abstract class CustomerSetupPageModel(CustomerAccessClient api, bool mana
 {
     public OrderingContact[] Contacts { get; private set; } = [];
     public bool Manager => manager;
-    [TempData] public string? StatusMessage { get; set; }
     public string? Problem { get; private set; }
 
     public async Task<IActionResult> OnGetAsync(int locationId, CancellationToken token)

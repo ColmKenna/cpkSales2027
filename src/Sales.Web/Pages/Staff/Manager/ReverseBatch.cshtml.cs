@@ -15,15 +15,13 @@ public sealed class ReverseBatchModel(ManagerClient api) : StaffDataPageModel
     /// <summary>The ticked locations. Each key also says who has the location and who would get it.</summary>
     [BindProperty] public List<string> Keys { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public BatchReturnsDto Returns { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadBatchAsync(cancellationToken) is { } failure)
             return failure;
 
         Keys = [.. Returns.Locations.Where(item => item.IsUnchanged).Select(item => item.Key!)];
@@ -37,7 +35,7 @@ public sealed class ReverseBatchModel(ManagerClient api) : StaffDataPageModel
 
         if (Keys.Count == 0)
         {
-            if (await LoadAsync(cancellationToken) is { } failure)
+            if (await LoadBatchAsync(cancellationToken) is { } failure)
                 return failure;
 
             ModelState.AddModelError(nameof(Keys), "Tick at least one Location.");
@@ -48,7 +46,7 @@ public sealed class ReverseBatchModel(ManagerClient api) : StaffDataPageModel
             await ReadAccessAsync(api.ReverseBatchAsync(Id, Keys, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            if (await LoadAsync(cancellationToken) is { } failure)
+            if (await LoadBatchAsync(cancellationToken) is { } failure)
                 return failure;
 
             int gone = Keys.Except(Returns.Locations.Select(item => item.Key)).Count();
@@ -67,7 +65,7 @@ public sealed class ReverseBatchModel(ManagerClient api) : StaffDataPageModel
     }
 
     /// <summary>Reads the batch. Returns what to answer instead of the page when that fails.</summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadBatchAsync(CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid)
             return BadRequest();

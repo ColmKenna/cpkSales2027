@@ -23,21 +23,14 @@ public sealed partial class ProductDetailsModel
         if (StartsOn is { } startsOn)
             return await ScheduleAsync(BasePrice!.Value, startsOn, cancellationToken);
 
-        ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
-            Catalog.ChangeBasePriceAsync(ProductId, BasePrice!.Value, replacesPrice, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ModelState.AddModelError(nameof(BasePrice),
-                "Someone else changed this price while you had the page open, so yours was not saved. " +
-                "The current price is now shown above. Change it again if yours is still right.");
-            return await ShowPageAsync(cancellationToken);
-        }
-
-        if (result.Value is not { } changed)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = $"The base price is now {changed.PriceText}.";
-        return RedirectToPage(new { ProductId });
+        return await FinishPostAsync(
+            Catalog.ChangeBasePriceAsync(ProductId, BasePrice!.Value, replacesPrice, cancellationToken),
+            nameof(BasePrice),
+            "Someone else changed this price while you had the page open, so yours was not saved. " +
+            "The current price is now shown above. Change it again if yours is still right.",
+            changed => $"The base price is now {changed.PriceText}.",
+            _ => RedirectToPage(new { ProductId }),
+            cancellationToken);
     }
 
     public async Task<IActionResult> OnPostCancelScheduledAsync(

@@ -52,12 +52,6 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public int ReviewedRevision { get; set; }
 
-    /// <summary>
-    ///     Shown on the location's page, which reads the same entry. It is shown here when the rep comes from a call that they
-    ///     have just saved.
-    /// </summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Shown on the location's page, when there is nothing to build here any more.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 

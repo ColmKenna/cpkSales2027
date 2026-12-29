@@ -18,9 +18,6 @@ public sealed class OrderDetailsModel(HeadOfficeOrdersClient api) : StaffDataPag
 
     [BindProperty] public string? RejectionReason { get; set; }
 
-    /// <summary>Set by this page or the page that records a despatch.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Set by this page or the page that records a despatch, when it could not.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 
@@ -111,7 +108,7 @@ public sealed class OrderDetailsModel(HeadOfficeOrdersClient api) : StaffDataPag
         return RedirectToPage(new { OrderId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<HeadOfficeOrderDetailsDto> result = await ReadAccessAsync(
             api.GetHeadOfficeOrderAsync(OrderId, cancellationToken));

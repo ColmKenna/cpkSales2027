@@ -29,9 +29,6 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
     /// <summary>How long the visit takes as text, so that what cannot be read is not taken for none.</summary>
     [BindProperty] public string? Minutes { get; set; }
 
-    /// <summary>Shown by the location's page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public OneOffFormDto Form { get; private set; } = null!;
@@ -45,7 +42,7 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
     {
         if (!ModelState.IsValid)
             return BadRequest();
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadFormAsync(cancellationToken) is { } failure)
             return failure;
 
         Key = Guid.NewGuid();
@@ -61,7 +58,7 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
         if (Key == Guid.Empty || ModelState.Any(field => field.Value?.Errors.Count > 0 &&
                 field.Key is not (nameof(StartsOn) or nameof(EndsOn) or nameof(SuggestedOn))))
             return BadRequest();
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadFormAsync(cancellationToken) is { } failure)
             return failure;
 
         int? minutes = ModelState.ReadMinutes(Minutes, nameof(Minutes));
@@ -94,7 +91,7 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
             cancellationToken));
         if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
         {
-            if (await LoadAsync(cancellationToken) is { } gone)
+            if (await LoadFormAsync(cancellationToken) is { } gone)
                 return gone;
 
             if (result.StatusCode == HttpStatusCode.Conflict)
@@ -120,7 +117,7 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
     }
 
     /// <summary>Reads the form. Returns what to answer instead of the page when that fails.</summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadFormAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<OneOffFormDto> result = await ReadAccessAsync(api.GetOneOffFormAsync(Id, cancellationToken));
         if (result.Value is null)

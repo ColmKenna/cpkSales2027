@@ -45,9 +45,6 @@ public sealed class BuildRangeModel(
 
     [BindProperty] public Guid[] ProductIds { get; set; } = [];
 
-    /// <summary>Shown by the Range's own page, which saving leads to.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>The name of the Range to add to.</summary>
     public string? RangeName { get; private set; }
 
@@ -117,7 +114,7 @@ public sealed class BuildRangeModel(
         return RedirectToPage("./RangeDetails", new { rangeId });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         if (RangeId is { } rangeId)
         {

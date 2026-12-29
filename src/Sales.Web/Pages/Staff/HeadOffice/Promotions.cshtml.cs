@@ -14,8 +14,6 @@ public sealed class PromotionsModel(HeadOfficePromotionClient api) : StaffDataPa
     /// <summary>The promotion that the reader is asked about, or that they said to end.</summary>
     [BindProperty(SupportsGet = true)] public int? End { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public PromotionPageDto Promotions { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)

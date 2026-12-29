@@ -18,8 +18,6 @@ public sealed class LocationTargetDetailsModel(ManagerClient api) : StaffDataPag
 
     [BindProperty] public List<TargetFormRows.LocationTargetInputRow> Rows { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ProblemMessage { get; private set; }
 
     public LocationTargetDetailsDto Details { get; private set; } = null!;

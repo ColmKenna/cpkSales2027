@@ -46,7 +46,7 @@ public abstract class ClosurePageModel : StaffDataPageModel
     }
 
     /// <summary>Reads what the page shows.</summary>
-    private protected abstract Task<IActionResult> LoadAsync(CancellationToken cancellationToken);
+    private protected abstract override Task<IActionResult> LoadAsync(CancellationToken cancellationToken);
 
     /// <param name="days">Null to end the closure.</param>
     /// <param name="replaces">The closure that the reader saw, or null for none.</param>

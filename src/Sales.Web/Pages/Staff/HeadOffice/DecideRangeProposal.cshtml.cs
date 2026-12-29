@@ -30,9 +30,6 @@ public sealed class DecideRangeProposalModel(HeadOfficeRangeClient api) : StaffD
     /// <summary>In the same order as the changes of the proposal.</summary>
     [BindProperty] public List<Choice> Choices { get; set; } = [];
 
-    /// <summary>Shown on the worklist.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
     public RangeProposalDetailsDto Proposal { get; private set; } = null!;
 

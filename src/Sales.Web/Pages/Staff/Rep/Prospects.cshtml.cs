@@ -6,8 +6,6 @@ namespace Sales.Web.Pages.Staff.Rep;
 /// <summary>Lists the signed-in rep's prospects, with what each still misses.</summary>
 public sealed class ProspectsModel(RepClient api) : StaffDataPageModel
 {
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Those that still miss something, newest first.</summary>
     public RepProspectDto[] ToFinish { get; private set; } = [];
 

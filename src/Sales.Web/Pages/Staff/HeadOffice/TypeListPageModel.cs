@@ -25,8 +25,6 @@ public abstract class TypeListPageModel(HeadOfficeCustomerClient api, TypeList l
     // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CustomerDirectory.MaxNameLength)] public string? Name { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public TypeList List => list;
@@ -111,7 +109,7 @@ public abstract class TypeListPageModel(HeadOfficeCustomerClient api, TypeList l
         return RedirectToPage();
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<DirectoryTypeDto[]> result = await ReadAccessAsync(
             api.GetTypesAsync(list.Path, cancellationToken));

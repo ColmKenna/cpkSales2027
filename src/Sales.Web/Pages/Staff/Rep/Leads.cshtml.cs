@@ -17,8 +17,6 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
     /// <summary>"scheduled", "dead" or "converted" for those leads. Anything else lists the active and stale ones.</summary>
     [BindProperty(SupportsGet = true)] public string? Show { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public DateOnly Today { get; private set; }
@@ -44,7 +42,7 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         SubmissionId = Guid.NewGuid();
-        return await LoadAsync(cancellationToken) ?? Page();
+        return await LoadLeadsAsync(cancellationToken) ?? Page();
     }
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
@@ -52,7 +50,7 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
         // What the rep entered can be corrected. The submission id is the site's own.
         if (SubmissionId == Guid.Empty)
             return BadRequest();
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadLeadsAsync(cancellationToken) is { } failure)
             return failure;
 
         CheckText(nameof(Description), Description, "Enter what it is and where.");
@@ -120,7 +118,7 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
     {
         SubmissionId = Guid.NewGuid();
         ErrorMessage = error;
-        return await LoadAsync(cancellationToken) ?? Page();
+        return await LoadLeadsAsync(cancellationToken) ?? Page();
     }
 
     private void CheckText(string field, string? text, string missing)
@@ -132,7 +130,7 @@ public sealed class LeadsModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>Reads the rep's leads. Returns what to answer instead of the page when that fails.</summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadLeadsAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RepLeadsDto> result = await ReadAccessAsync(api.GetLeadsAsync(cancellationToken));
         if (result.Value is not { } mine)

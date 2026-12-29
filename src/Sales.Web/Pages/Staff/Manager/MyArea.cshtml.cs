@@ -9,8 +9,6 @@ public sealed class MyAreaModel(ManagerClient api) : StaffDataPageModel
     /// <summary>What is ticked, such as "County-5".</summary>
     [BindProperty] public List<string> Places { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public ManagedAreaChoicesDto Choices { get; private set; } = null!;
 
     public bool IsTicked(ScopeAreaDto area) => Choices.Chosen.Contains(new PlaceKeyDto(area.Level, area.Id));

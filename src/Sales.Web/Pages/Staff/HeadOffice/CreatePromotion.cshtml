@@ -1,10 +1,7 @@
 @page "/head-office/promotions/new"
-@using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.HeadOffice.CreatePromotionModel
 @{
     ViewData["Title"] = "Create a promotion";
-    string? InvalidField(string field) =>
-        ViewData.ModelState.GetFieldValidationState(field) == ModelValidationState.Invalid ? "true" : null;
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -82,7 +79,7 @@
             <div class="field">
                 <label for="name">Promotion name</label>
                 <input id="name" name="Name" value="@Model.Name" required maxlength="@PromotionRules.MaxNameLength"
-                       autocomplete="off" aria-describedby="name-help name-error" aria-invalid="@InvalidField("Name")" />
+                       autocomplete="off" aria-describedby="name-help name-error" aria-invalid="@Model.InvalidField("Name")" />
                 <span id="name-help" class="source">Reps see it on the Order, such as "Summer Aftersun offer".</span>
                 <span id="name-error" asp-validation-for="Name"></span>
             </div>
@@ -91,14 +88,14 @@
                     <label for="buy-quantity">Quantity to buy@(Units.LabelSuffix(Model.UnitToBuy))</label>
                     <input id="buy-quantity" name="BuyQuantity" value="@Model.BuyQuantity" type="text" required
                            inputmode="@Units.InputMode(Model.UnitToBuy)" autocomplete="off"
-                           aria-describedby="buy-quantity-error" aria-invalid="@InvalidField("BuyQuantity")" />
+                           aria-describedby="buy-quantity-error" aria-invalid="@Model.InvalidField("BuyQuantity")" />
                     <span id="buy-quantity-error" asp-validation-for="BuyQuantity"></span>
                 </div>
                 <div class="field">
                     <label for="get-quantity">Quantity to get@(Units.LabelSuffix(get.Measure.Unit))</label>
                     <input id="get-quantity" name="GetQuantity" value="@Model.GetQuantity" type="text" required
                            inputmode="@Units.InputMode(get.Measure.Unit)" autocomplete="off"
-                           aria-describedby="get-quantity-error" aria-invalid="@InvalidField("GetQuantity")" />
+                           aria-describedby="get-quantity-error" aria-invalid="@Model.InvalidField("GetQuantity")" />
                     <span id="get-quantity-error" asp-validation-for="GetQuantity"></span>
                 </div>
             </div>
@@ -110,13 +107,13 @@
             <div class="field discounted-only">
                 <label for="reward-price">Price of the reward@(Units.Per(get.Measure.Unit)), without tax</label>
                 <input id="reward-price" name="RewardPrice" value="@Model.RewardPrice" type="text" inputmode="decimal"
-                       autocomplete="off" aria-describedby="reward-price-error" aria-invalid="@InvalidField("RewardPrice")" />
+                       autocomplete="off" aria-describedby="reward-price-error" aria-invalid="@Model.InvalidField("RewardPrice")" />
                 <span id="reward-price-error" asp-validation-for="RewardPrice"></span>
             </div>
             <div class="field">
                 <label for="max-repeats">Most times on one Order (optional)</label>
                 <input id="max-repeats" name="MaxRepeats" value="@Model.MaxRepeats" type="text" inputmode="numeric"
-                       autocomplete="off" aria-describedby="max-repeats-help max-repeats-error" aria-invalid="@InvalidField("MaxRepeats")" />
+                       autocomplete="off" aria-describedby="max-repeats-help max-repeats-error" aria-invalid="@Model.InvalidField("MaxRepeats")" />
                 <span id="max-repeats-help" class="source">Without a limit, twice the quantity to buy gets twice the reward, and so on.</span>
                 <span id="max-repeats-error" asp-validation-for="MaxRepeats"></span>
             </div>

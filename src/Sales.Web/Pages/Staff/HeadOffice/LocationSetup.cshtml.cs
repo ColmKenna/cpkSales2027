@@ -16,9 +16,6 @@ public sealed class LocationSetupModel(HeadOfficeCustomerClient api) : StaffData
     /// <summary>What the location had when the form was shown.</summary>
     [BindProperty] public SetupForm Replaces { get; set; } = new();
 
-    /// <summary>Shown by the location's page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     [TempData] public string? ErrorMessage { get; set; }
 
     public LocationSetupChoicesDto Choices { get; private set; } = null!;

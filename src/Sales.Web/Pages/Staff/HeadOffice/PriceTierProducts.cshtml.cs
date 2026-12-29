@@ -60,8 +60,6 @@ public sealed class PriceTierProductsModel(
 
     [BindProperty, MaxLength(PriceTierRules.MaxProductsAtOnce)] public List<EnteredTerms> Lines { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public PriceTierDto Tier { get; private set; } = null!;

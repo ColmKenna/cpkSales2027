@@ -6,8 +6,6 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 /// <summary>The exception-only Short Products queue (H-08), ordered by pressure.</summary>
 public sealed class ShortProductsModel(HeadOfficeStockAllocationClient api) : StaffDataPageModel
 {
-    [TempData] public string? StatusMessage { get; set; }
-
     public ShortProductQueueDto Queue { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)

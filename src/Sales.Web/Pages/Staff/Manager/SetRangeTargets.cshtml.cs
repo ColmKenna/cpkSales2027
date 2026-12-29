@@ -20,8 +20,6 @@ public sealed class SetRangeTargetsModel(ManagerClient api) : StaffDataPageModel
 
     [BindProperty] public List<string> CarryForwardRepIds { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ProblemMessage { get; private set; }
 
     public RepRangeTargetSheetDto Sheet { get; private set; } = null!;

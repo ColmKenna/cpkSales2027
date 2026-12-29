@@ -11,9 +11,6 @@ public sealed class LocationProfilesModel(HeadOfficeLocationProfileClient api) :
     [BindProperty, Required(ErrorMessage = "Enter a name."), StringLength(LocationProfileRules.MaxNameLength)]
     public string? Name { get; set; }
 
-    /// <summary>Shown by the new profile's page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public LocationProfileDto[] Profiles { get; private set; } = [];
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
@@ -37,7 +34,7 @@ public sealed class LocationProfilesModel(HeadOfficeLocationProfileClient api) :
         return RedirectToPage("./LocationProfileDetails", new { profileId = profile.Id });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<LocationProfileDto[]> result = await ReadAccessAsync(api.GetProfilesAsync(cancellationToken));
         if (result.Value is null)

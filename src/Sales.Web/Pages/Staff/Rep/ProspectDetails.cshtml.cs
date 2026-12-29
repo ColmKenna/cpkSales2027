@@ -35,8 +35,6 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public string? SusceptibilityNotes { get; set => field = value?.ReplaceLineEndings("\n"); }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     /// <summary>Whether the form that changes the susceptibility is open, because the rep has to correct it.</summary>
@@ -46,7 +44,7 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadProspectAsync(cancellationToken) is { } failure)
             return failure;
 
         ShowSavedDetails();
@@ -76,7 +74,7 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
             switch (result.StatusCode)
             {
                 case HttpStatusCode.Conflict:
-                    if (await LoadAsync(cancellationToken) is { } unread)
+                    if (await LoadProspectAsync(cancellationToken) is { } unread)
                         return unread;
 
                     // What the rep typed is gone, because it was a change to details that are not there any more.
@@ -96,7 +94,7 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
         }
 
         ErrorMessage = "Your changes are not saved yet. Correct what is marked below.";
-        return await LoadAsync(cancellationToken) ?? Page();
+        return await LoadProspectAsync(cancellationToken) ?? Page();
     }
 
     public async Task<IActionResult> OnPostRateAsync(CancellationToken cancellationToken)
@@ -119,7 +117,7 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
 
             if (result.StatusCode != HttpStatusCode.Conflict)
                 return StaffAccessFilter.Failure(result.StatusCode);
-            if (await LoadAsync(cancellationToken) is { } unread)
+            if (await LoadProspectAsync(cancellationToken) is { } unread)
                 return unread;
 
             ShowSavedDetails();
@@ -127,7 +125,7 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
             return Page();
         }
 
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadProspectAsync(cancellationToken) is { } failure)
             return failure;
 
         ShowSavedDetails();
@@ -149,7 +147,7 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
             return RedirectToPage(next == RecordCall ? "./RecordCall" : "./OrderEntry", new { locationId });
         if (result.StatusCode != HttpStatusCode.Conflict)
             return StaffAccessFilter.Failure(result.StatusCode);
-        if (await LoadAsync(cancellationToken) is { } unread)
+        if (await LoadProspectAsync(cancellationToken) is { } unread)
             return unread;
 
         ShowSavedDetails();
@@ -175,7 +173,7 @@ public sealed class ProspectDetailsModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>Reads the prospect. Returns what to answer instead of the page when that fails.</summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadProspectAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<ProspectRecordDto> result = await ReadAccessAsync(api.FindProspectAsync(ProspectId, cancellationToken));
         if (result.Value is not { } prospect)

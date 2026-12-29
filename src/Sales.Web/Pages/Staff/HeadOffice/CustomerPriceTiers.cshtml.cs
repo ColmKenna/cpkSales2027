@@ -15,8 +15,6 @@ public sealed class CustomerPriceTiersModel(HeadOfficePriceTierClient api) : Sta
     /// <summary>The tiers that the Customer had when the form was shown.</summary>
     [BindProperty] public int[] Replaces { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     [TempData] public string? ErrorMessage { get; set; }
 
     public CustomerPriceTiersDto Details { get; private set; } = null!;

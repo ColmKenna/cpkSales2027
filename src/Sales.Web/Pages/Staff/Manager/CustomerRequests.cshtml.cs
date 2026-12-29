@@ -12,8 +12,6 @@ public sealed class CustomerRequestsModel(CustomerAccessClient api) : StaffDataP
 {
     public CustomerRequest[] Requests { get; private set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     [TempData] public string? ProblemMessage { get; set; }
 
     /// <summary>The decline that could not be saved, with what the manager typed.</summary>
@@ -73,7 +71,7 @@ public sealed class CustomerRequestsModel(CustomerAccessClient api) : StaffDataP
 
     private const string Changed = "This request changed while you had the page open, so nothing was saved. These are the requests now.";
 
-    private async Task<IActionResult> LoadAsync(CancellationToken token)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken token)
     {
         var result = await ReadAccessAsync(api.RequestsAsync(true, token));
         if (result.Value == null)

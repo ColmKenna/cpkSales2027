@@ -34,9 +34,6 @@ public sealed class RecordDespatchModel(HeadOfficeOrdersClient api) : StaffDataP
     [BindProperty] public List<EnteredLine> Lines { get; set; } = [];
 
     /// <summary>Shown on the order's own page.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
-    /// <summary>Shown on the order's own page.</summary>
     [TempData] public string? ProblemMessage { get; set; }
 
     public string? ErrorMessage { get; private set; }
@@ -52,7 +49,7 @@ public sealed class RecordDespatchModel(HeadOfficeOrdersClient api) : StaffDataP
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        if (await LoadAsync(cancellationToken) is { } elsewhere)
+        if (await LoadOrderAsync(cancellationToken) is { } elsewhere)
             return elsewhere;
 
         SubmissionId = Guid.CreateVersion7();
@@ -119,7 +116,7 @@ public sealed class RecordDespatchModel(HeadOfficeOrdersClient api) : StaffDataP
     /// <summary>Shows the form as it was filled in, with what is wrong beside each box.</summary>
     private async Task<IActionResult> ShowAsync(string? error, CancellationToken cancellationToken)
     {
-        if (await LoadAsync(cancellationToken) is { } elsewhere)
+        if (await LoadOrderAsync(cancellationToken) is { } elsewhere)
             return elsewhere;
         if (Order.Revision != Revision)
             return ShowOrderInstead();
@@ -160,7 +157,7 @@ public sealed class RecordDespatchModel(HeadOfficeOrdersClient api) : StaffDataP
     ///     Reads the order and lines the boxes up with what is outstanding. Returns where to go instead when there is
     ///     nothing to despatch.
     /// </summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadOrderAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<HeadOfficeOrderDetailsDto> result = await ReadAccessAsync(
             api.GetHeadOfficeOrderAsync(OrderId, cancellationToken));

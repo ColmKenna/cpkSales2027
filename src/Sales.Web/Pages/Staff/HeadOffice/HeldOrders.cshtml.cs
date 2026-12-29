@@ -7,8 +7,6 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 /// <summary>The Held Orders queue (H-06), ordered oldest hold first, where Head Office releases or rejects Orders.</summary>
 public sealed class HeldOrdersModel(HeadOfficeOrdersClient api) : StaffDataPageModel
 {
-    [TempData] public string? StatusMessage { get; set; }
-
     [TempData] public string? ProblemMessage { get; set; }
 
     public HeldOrderQueueDto Queue { get; private set; } = null!;
@@ -67,7 +65,7 @@ public sealed class HeldOrdersModel(HeadOfficeOrdersClient api) : StaffDataPageM
         return RedirectToPage();
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<HeldOrderQueueDto> result = await ReadAccessAsync(api.GetHeldOrdersAsync(cancellationToken));
         if (result.Value is null)

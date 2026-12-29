@@ -18,8 +18,6 @@ public sealed class RestrictionGroupsModel(HeadOfficeRestrictionGroupClient api)
     // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CatalogLimits.MaxRestrictionGroupNameLength)] public string? Name { get; set; }
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public RestrictionGroupDto[] Groups { get; private set; } = [];
@@ -91,7 +89,7 @@ public sealed class RestrictionGroupsModel(HeadOfficeRestrictionGroupClient api)
         return RedirectToPage(new { ConfirmId = (int?)null });
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<RestrictionGroupDto[]> result = await ReadAccessAsync(
             api.GetRestrictionGroupsAsync(cancellationToken));

@@ -72,8 +72,6 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
 
     [BindProperty] public List<OutcomeInput> Outcomes { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     public string? ErrorMessage { get; private set; }
 
     public CampaignFormDto Form { get; private set; } = null!;
@@ -100,7 +98,7 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
-        if (await LoadAsync(cancellationToken) is { } failure)
+        if (await LoadFormAsync(cancellationToken) is { } failure)
             return failure;
 
         Key = Guid.NewGuid();
@@ -117,7 +115,7 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
 
     /// <summary>Asks to confirm what was entered.</summary>
     public async Task<IActionResult> OnPostPreviewAsync(CancellationToken cancellationToken) =>
-        await LoadAsync(cancellationToken) ?? Review();
+        await LoadFormAsync(cancellationToken) ?? Review();
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
@@ -143,7 +141,7 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
             cancellationToken));
         if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
         {
-            if (await LoadAsync(cancellationToken) is { } failure)
+            if (await LoadFormAsync(cancellationToken) is { } failure)
                 return failure;
 
             // Their reps lost them since, which is no choice of a new one.
@@ -236,7 +234,7 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
     }
 
     /// <summary>Reads the form. Returns what to answer instead of the page when that fails.</summary>
-    private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)
+    private async Task<IActionResult?> LoadFormAsync(CancellationToken cancellationToken)
     {
         bool isMine = Area == MyArea;
         PlaceKeyDto? area = isMine || string.IsNullOrEmpty(Area) ? null : PlaceKeyDto.Parse(Area);

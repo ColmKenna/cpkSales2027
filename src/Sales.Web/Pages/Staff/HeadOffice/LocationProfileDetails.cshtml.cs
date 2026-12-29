@@ -41,9 +41,6 @@ public sealed class LocationProfileDetailsModel(
     /// <summary>How many Locations the reader was told are affected.</summary>
     [BindProperty] public int? ExpectedAffected { get; set; }
 
-    /// <summary>Also set by the pages that add a profile and that change a threshold.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public LocationProfileDetailsDto Details { get; private set; } = null!;
 
     public ProductMatchesDto? Found { get; private set; }

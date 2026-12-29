@@ -9,9 +9,6 @@ public sealed class SavedCallModel(RepClient api) : StaffDataPageModel
     [BindProperty(SupportsGet = true)] public int LocationId { get; set; }
     [BindProperty(SupportsGet = true)] public int CallId { get; set; }
 
-    /// <summary>Set when the call has just been corrected.</summary>
-    [TempData] public string? StatusMessage { get; set; }
-
     public SavedCallRecordDto Call { get; private set; } = null!;
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)

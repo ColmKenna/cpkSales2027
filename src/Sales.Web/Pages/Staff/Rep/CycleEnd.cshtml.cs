@@ -29,8 +29,6 @@ public sealed class CycleEndModel(RepClient api) : StaffDataPageModel
 
     [BindProperty] public List<CycleEndChoice> Choices { get; set; } = [];
 
-    [TempData] public string? StatusMessage { get; set; }
-
     /// <summary>Why nothing was saved.</summary>
     public string? Problem { get; private set; }
 
@@ -110,7 +108,7 @@ public sealed class CycleEndModel(RepClient api) : StaffDataPageModel
         return page;
     }
 
-    private async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
+    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
         ApiCallResult<CycleEndDigestDto> result = await ReadAccessAsync(api.GetCycleEndDigestAsync(cancellationToken));
         if (result.Value is null)
