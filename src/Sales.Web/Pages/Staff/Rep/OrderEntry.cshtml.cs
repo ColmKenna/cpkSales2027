@@ -194,13 +194,19 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         if (result.Value is { } changed)
             return ShowAgain(changed, isFree ? productId : Replaces ?? productId, isFree);
 
-        if (result.StatusCode is null or >= HttpStatusCode.InternalServerError)
+        return await HandleSetLineFailureAsync(result.StatusCode, productId, isFree, cancellationToken);
+    }
+
+    private async Task<IActionResult> HandleSetLineFailureAsync(
+        HttpStatusCode? statusCode, Guid productId, bool isFree, CancellationToken cancellationToken)
+    {
+        if (statusCode is null or >= HttpStatusCode.InternalServerError)
         {
             ModelState.AddModelError(nameof(OrderQuantity), UnfinishedMessage);
             return await ShowAsync(cancellationToken);
         }
 
-        if (result.StatusCode == HttpStatusCode.BadRequest)
+        if (statusCode == HttpStatusCode.BadRequest)
         {
             if (await ShowQuantityProblemAsync(isFree, cancellationToken) is { } page)
                 return page;
@@ -208,20 +214,28 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
                 ? FullMessage
                 : "Nothing was saved, because the product is not being discontinued any more or you have nothing left to give this month.";
         }
+        else if (statusCode == HttpStatusCode.PreconditionFailed)
+        {
+            ErrorMessage = GetPreconditionFailedMessage(isFree);
+        }
 
-        if (result.StatusCode == HttpStatusCode.PreconditionFailed)
-            ErrorMessage = isFree
-                ? "Nothing was saved, because how the product is sold changed after this page opened. Check it now, then try again."
-                : "Nothing was saved, because the price of the product or how it is sold changed after this page opened. " +
-                  "Check them now, then add it again.";
-
-        IActionResult failure = await ShowFailureAsync(result.StatusCode, "Nothing was saved.", cancellationToken);
-        if (!isFree && failure is PageResult && result.StatusCode == HttpStatusCode.UnprocessableEntity &&
-            FindLine(productId)?.Product is { IsOrderable: false } product)
-            ErrorMessage = $"Nothing was saved. {product.Name} is {product.AvailabilityText}: {product.UnavailableReason}. " +
-                "You can lower its quantity but not raise it.";
+        IActionResult failure = await ShowFailureAsync(statusCode, "Nothing was saved.", cancellationToken);
+        if (!isFree && failure is PageResult && statusCode == HttpStatusCode.UnprocessableEntity &&
+            TryGetUnavailableMessage(productId) is { } unavailableMessage)
+            ErrorMessage = unavailableMessage;
         return failure;
     }
+
+    private static string GetPreconditionFailedMessage(bool isFree) => isFree
+        ? "Nothing was saved, because how the product is sold changed after this page opened. Check it now, then try again."
+        : "Nothing was saved, because the price of the product or how it is sold changed after this page opened. " +
+          "Check them now, then add it again.";
+
+    private string? TryGetUnavailableMessage(Guid productId) =>
+        FindLine(productId)?.Product is { IsOrderable: false } product
+            ? $"Nothing was saved. {product.Name} is {product.AvailabilityText}: {product.UnavailableReason}. " +
+              "You can lower its quantity but not raise it."
+            : null;
 
     private Task<ApiCallResult<ChangedOrderDto>> SaveLineAsync(
         OrderEntryDto line, decimal quantity, bool isFree, CancellationToken cancellationToken)
@@ -262,26 +276,42 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     {
         if (PriceFor is not { } productId || OrderId is not { } orderId)
             return BadRequest();
-
-        string reason = OverrideReason?.Trim() ?? string.Empty;
-        if (Units.Read(OverridePrice) is not { } price || !CatalogLimits.IsPrice(price) ||
-            reason.Length is 0 or > CallLimits.MaxOverrideReasonLength)
+        if (!TryReadOverrideInput(out decimal price, out string reason))
             return await ShowOverrideProblemsAsync(cancellationToken) ?? Page();
 
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(api.OverridePriceAsync(
             new SeenOrder(LocationId, orderId, WasPending), productId, price, reason, cancellationToken));
-        if (result.Value is { } changed)
-            return ShowAgain(changed, productId);
+        return result.Value is { } changed
+            ? ShowAgain(changed, productId)
+            : await HandleOverrideFailureAsync(result.StatusCode, productId, cancellationToken);
+    }
 
+    private bool TryReadOverrideInput(out decimal price, out string reason)
+    {
+        reason = OverrideReason?.Trim() ?? string.Empty;
+        if (Units.Read(OverridePrice) is { } parsed && CatalogLimits.IsPrice(parsed) &&
+            reason.Length is > 0 and <= CallLimits.MaxOverrideReasonLength)
+        {
+            price = parsed;
+            return true;
+        }
+
+        price = 0m;
+        return false;
+    }
+
+    private async Task<IActionResult> HandleOverrideFailureAsync(
+        HttpStatusCode? statusCode, Guid productId, CancellationToken cancellationToken)
+    {
         // The API compares the price with what the line costs and with the allowance now, and so does the page.
-        if (result.StatusCode == HttpStatusCode.BadRequest &&
+        if (statusCode == HttpStatusCode.BadRequest &&
             await ShowOverrideProblemsAsync(cancellationToken) is { } page)
             return page;
-        if (result.StatusCode == HttpStatusCode.BadRequest && FindLine(productId) is { IsInOffer: true })
+        if (statusCode == HttpStatusCode.BadRequest && FindLine(productId) is { IsInOffer: true })
             ErrorMessage = $"The price was not changed. {DraftOrderLineDto.InOfferText}";
-        if (result.StatusCode == HttpStatusCode.PreconditionFailed)
+        if (statusCode == HttpStatusCode.PreconditionFailed)
             ErrorMessage = "The price was not changed, because the product was taken off the Order or is sold differently now.";
-        return await ShowFailureAsync(result.StatusCode, "The price was not changed.", cancellationToken);
+        return await ShowFailureAsync(statusCode, "The price was not changed.", cancellationToken);
     }
 
     /// <summary>Gives a product on the order back the price that it has without the rep's lower one.</summary>
@@ -304,11 +334,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
         string? note = IsFlagged && !string.IsNullOrWhiteSpace(FlagNote) ? FlagNote.Trim() : null;
         if (note?.Length > CallLimits.MaxOrderFlagNoteLength)
-        {
-            ModelState.AddModelError(nameof(FlagNote),
-                $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
-            return await ShowAsync(cancellationToken);
-        }
+            return await ShowFlagNoteErrorAsync(cancellationToken);
 
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
             api.SetOrderFlagAsync(new SeenOrder(LocationId, orderId, WasPending), IsFlagged, note, cancellationToken));
@@ -318,36 +344,25 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             return RedirectToPage("./OrderEntry", AtTab(ReviewTab));
         }
 
-        if (result.StatusCode == HttpStatusCode.BadRequest)
-        {
-            ModelState.AddModelError(nameof(FlagNote),
-                $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
-            return await ShowAsync(cancellationToken);
-        }
+        return result.StatusCode == HttpStatusCode.BadRequest
+            ? await ShowFlagNoteErrorAsync(cancellationToken)
+            : await ShowFailureAsync(result.StatusCode, "The flag was not saved.", cancellationToken);
+    }
 
-        return await ShowFailureAsync(result.StatusCode, "The flag was not saved.", cancellationToken);
+    private Task<IActionResult> ShowFlagNoteErrorAsync(CancellationToken cancellationToken)
+    {
+        ModelState.AddModelError(nameof(FlagNote),
+            $"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.");
+        return ShowAsync(cancellationToken);
     }
 
     /// <summary>Submits the order as the rep reviewed it. Submitting it twice is safe.</summary>
     public async Task<IActionResult> OnPostSubmitAsync(CancellationToken cancellationToken)
     {
-        if (OrderId is not { } orderId || Reviewed.Count == 0)
+        if (OrderId is not { } orderId || Reviewed.Count == 0 ||
+            !TryParseReviewedLines(out List<ReviewedLineDto> lines) ||
+            !TryParseReviewedOffers(out List<ReviewedOfferDto> offers))
             return BadRequest();
-        List<ReviewedLineDto> lines = [];
-        foreach (ReviewedLine line in Reviewed)
-        {
-            if (ReadPrice(line.UnitPrice) is not { } price || Units.Read(line.Quantity) is not { } quantity)
-                return BadRequest();
-            lines.Add(new ReviewedLineDto(line.ProductId, quantity, price));
-        }
-
-        List<ReviewedOfferDto> offers = [];
-        foreach (ReviewedOffer offer in ReviewedOffers)
-        {
-            if (Units.Read(offer.Quantity) is not { } quantity || ReadPrice(offer.Discount) is not { } discount)
-                return BadRequest();
-            offers.Add(new ReviewedOfferDto(offer.PromotionId, quantity, discount));
-        }
 
         ApiCallResult<ChangedOrderDto> result = await ReadAccessAsync(
             api.SubmitOrderAsync(LocationId, orderId, lines, offers, cancellationToken));
@@ -361,6 +376,32 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             ErrorMessage = "The Order was not submitted, because it, its prices or its offers changed after this page opened. " +
                 "Check it as it is now, then submit it.";
         return await ShowFailureAsync(result.StatusCode, "The Order was not submitted.", cancellationToken);
+    }
+
+    private bool TryParseReviewedLines(out List<ReviewedLineDto> lines)
+    {
+        lines = [];
+        foreach (ReviewedLine line in Reviewed)
+        {
+            if (OrderEntryPricing.ReadPrice(line.UnitPrice) is not { } price || Units.Read(line.Quantity) is not { } quantity)
+                return false;
+            lines.Add(new ReviewedLineDto(line.ProductId, quantity, price));
+        }
+
+        return true;
+    }
+
+    private bool TryParseReviewedOffers(out List<ReviewedOfferDto> offers)
+    {
+        offers = [];
+        foreach (ReviewedOffer offer in ReviewedOffers)
+        {
+            if (Units.Read(offer.Quantity) is not { } quantity || OrderEntryPricing.ReadPrice(offer.Discount) is not { } discount)
+                return false;
+            offers.Add(new ReviewedOfferDto(offer.PromotionId, quantity, discount));
+        }
+
+        return true;
     }
 
     /// <summary>Cancels a pending order. Sending it twice is safe.</summary>
@@ -390,70 +431,38 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     }
 
     /// <summary>Finds the line of a product that the customer pays for.</summary>
-    internal DraftOrderLineDto? FindLine(Guid productId) =>
-        Array.Find(Order.Lines, line => line.ProductId == productId && line is { IsFree: false, IsReward: false });
+    internal DraftOrderLineDto? FindLine(Guid productId) => OrderEntryPricing.FindLine(Order, productId);
 
     /// <summary>Finds the line of a product that is free of charge.</summary>
-    internal DraftOrderLineDto? FindFreeLine(Guid productId) =>
-        Array.Find(Order.Lines, line => line.ProductId == productId && line.IsFree);
+    internal DraftOrderLineDto? FindFreeLine(Guid productId) => OrderEntryPricing.FindFreeLine(Order, productId);
 
     /// <summary>How much of a product is on the order, such as "6 and 2 free", or null when there is none.</summary>
-    internal string? DescribeQuantity(Guid productId)
-    {
-        string? free = FindFreeLine(productId) is { } line ? $"{line.QuantityText} free" : null;
-        return FindLine(productId)?.QuantityText is { } paid ? free is null ? paid : $"{paid} and {free}" : free;
-    }
+    internal string? DescribeQuantity(Guid productId) => OrderEntryPricing.DescribeQuantity(Order, productId);
 
     /// <summary>
     ///     Whether the rep can open the popover for giving a product free of charge: it is being discontinued and enough of
     ///     this month's allowance is left for some of it, or it is on the order free of charge already.
     /// </summary>
-    internal bool CanGiveFree(RepProductDto product) =>
-        FindFreeLine(product.Id) is not null ||
-        (product.IsDiscontinuing && Order.FreeRemaining >= product.Measure.Minimum);
+    internal bool CanGiveFree(RepProductDto product) => OrderEntryPricing.CanGiveFree(Order, product);
 
     /// <summary>
     ///     The price of a product for how much of it is on the order. It is for the product alone when it is not on the
     ///     order, was added in another unit, or has a price that a new quantity no longer changes. A Price Override counts
     ///     as the price of one, so that a quantity break is compared with what the customer pays.
     /// </summary>
-    internal LinePrice PriceDraftLine(RepProductDto product) =>
-        !Order.IsPending && FindLine(product.Id) is { } line && line.Unit == product.Measure.Unit
-            ? new LinePrice(ApplyOverride(product, line), line.Quantity) { Offers = DescribeOffers(line) }
-            : new LinePrice(product);
+    internal LinePrice PriceDraftLine(RepProductDto product) => OrderEntryPricing.PriceDraftLine(Order, product);
 
     /// <summary>
     ///     What a product costs on the order, for how much of it is there. It is for the product alone when it is not on
     ///     the order, or was added in another unit.
     /// </summary>
-    internal LinePrice PriceOnOrder(RepProductDto product) => FindLine(product.Id) switch
-    {
-        { Total: { } total } line when Order.IsPending =>
-            new LinePrice(product, line.Quantity, total)
-            {
-                FixedText = DescribeFixedPrice(line), Offers = DescribeOffers(line)
-            },
-        { Total: { } total } line => new LinePrice(product, line.Quantity, total, line.ActiveOverride?.Price)
-        {
-            Offers = DescribeOffers(line)
-        },
-        _ => new LinePrice(product)
-    };
+    internal LinePrice PriceOnOrder(RepProductDto product) => OrderEntryPricing.PriceOnOrder(Order, product);
 
     /// <summary>Says which offers use a line, and how much of it when that is not everything.</summary>
     internal LineOfferNote[] DescribeOffers(DraftOrderLineDto line) => LineOfferNote.ListFor(line, Order.Offers);
 
     /// <summary>Says what a line on a submitted order costs for one, such as "12 at €2.00 each (fixed price)".</summary>
-    internal static string DescribeFixedPrice(DraftOrderLineDto line)
-    {
-        string source = line is { Override: not null, ResolvedPrice: { } before }
-            ? $"your Price Override, instead of {before:C}"
-            : FixedPriceKind;
-        return $"{line.QuantityText} at {Units.RateText(line.UnitPrice!.Value, line.Unit)} ({source})";
-    }
-
-    private static RepProductDto ApplyOverride(RepProductDto product, DraftOrderLineDto line) =>
-        line.ActiveOverride is { } lower && line.Unit == product.Measure.Unit ? product.WithOverride(lower.Price) : product;
+    internal static string DescribeFixedPrice(DraftOrderLineDto line) => OrderEntryPricing.DescribeFixedPrice(line);
 
     /// <summary>What replaces a product on the page, ready to order.</summary>
     internal ReplacementList ListReplacements(RepProductDto product) => new(
@@ -468,13 +477,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     ///     What is on the order instead of a low product, such as "Suncream 200ml, 6", or null when nothing is. A
     ///     product that the rep may no longer see is left out.
     /// </summary>
-    internal string? DescribeReplacements(LowProductDto low) =>
-        low.ReplacementIds.Select(FindLine).OfType<DraftOrderLineDto>()
-            .Where(line => line.Product is not null)
-            .Select(line => $"{line.Product!.Name}, {line.QuantityText}")
-            .ToArray() is { Length: > 0 } replacements
-            ? string.Join("; ", replacements)
-            : null;
+    internal string? DescribeReplacements(LowProductDto low) => OrderEntryPricing.DescribeReplacements(Order, low);
 
     /// <summary>The route values that keep the rep where they are, with the popover open for a product or closed.</summary>
     /// <param name="replaces">The product that the popover's one is ordered instead of, if any.</param>
@@ -482,62 +485,25 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         HereAt(Cursor, productId, replaces);
 
     /// <summary>The route values for a specific page cursor on the current search.</summary>
-    internal Dictionary<string, string> HereAt(string? cursor, Guid? productId = null, Guid? replaces = null)
-    {
-        Dictionary<string, string> values = AtTab(Tab ?? PadTab);
-        if (!string.IsNullOrWhiteSpace(Search))
-            values["search"] = Search;
-        if (CategoryId is { } categoryId)
-            values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
-        if (RangeId is { } rangeId)
-            values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
-        if (BrandId is { } brandId)
-            values["brandId"] = brandId.ToString(CultureInfo.InvariantCulture);
-        if (!string.IsNullOrEmpty(cursor))
-            values["cursor"] = cursor;
-        if (productId is { } id)
-            values["productId"] = id.ToString();
-        if (replaces is { } originalId)
-            values["replaces"] = originalId.ToString();
-        return values;
-    }
+    internal Dictionary<string, string> HereAt(string? cursor, Guid? productId = null, Guid? replaces = null) =>
+        OrderEntryRoutes.HereAt(CurrentRouteState(), cursor, productId, replaces);
 
     /// <summary>
     ///     The route values that open the popover for a product that an offer still needs. One that is not on the order is
     ///     found on the order pad by its code.
     /// </summary>
-    internal Dictionary<string, string> At(MissingProductDto missing)
-    {
-        NamedProductDto product = missing.Product!;
-        if (missing.IsOnOrder)
-            return Here(product.Id);
-
-        Dictionary<string, string> values = AtTab(PadTab);
-        values["search"] = product.Sku;
-        values["productId"] = product.Id.ToString();
-        return values;
-    }
+    internal Dictionary<string, string> At(MissingProductDto missing) =>
+        OrderEntryRoutes.AtMissing(CurrentRouteState(), Cursor, missing);
 
     /// <summary>The route values of a tab. A missing order id is left out, because an empty one makes no address.</summary>
-    internal Dictionary<string, string> AtTab(string tab)
-    {
-        var values = new Dictionary<string, string>
-        {
-            ["locationId"] = LocationId.ToString(CultureInfo.InvariantCulture), ["tab"] = tab
-        };
-        if (OrderId is { } orderId)
-            values["orderId"] = orderId.ToString(CultureInfo.InvariantCulture);
-        return values;
-    }
+    internal Dictionary<string, string> AtTab(string tab) => OrderEntryRoutes.AtTab(LocationId, OrderId, tab);
+
+    private OrderEntryRouteState CurrentRouteState() =>
+        new(LocationId, OrderId, Tab ?? PadTab, Search, CategoryId, RangeId, BrandId);
 
     /// <summary>The price that the popover showed for a quantity.</summary>
     private decimal? ReadSeenPrice(decimal quantity) =>
-        ReadPrice(SeenBreaks.FindLast(step => Units.Read(step.FromQuantity) <= quantity)?.Price ?? SeenPrice);
-
-    private static decimal? ReadPrice(string? text) =>
-        decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal price)
-            ? price
-            : null;
+        OrderEntryPricing.ReadSeenPrice(SeenBreaks, SeenPrice, quantity);
 
     /// <summary>
     ///     Shows the popover again with what is wrong with the quantity. Returns null when nothing is, or when the
@@ -653,8 +619,7 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             Tab = PadTab;
 
         int? requestedBrandId = BrandId;
-        Task<ApiCallResult<DraftOrderDto>> orderTask =
-            api.GetDraftOrderAsync(LocationId, OrderId, cancellationToken);
+        Task<ApiCallResult<DraftOrderDto>> orderTask = api.GetDraftOrderAsync(LocationId, OrderId, cancellationToken);
         Task<ApiCallResult<RepCategoryDto[]>>? categoriesTask = null;
         Task<ApiCallResult<RepRangeDto[]>>? rangesTask = null;
         Task<ApiCallResult<RepProductMatchesDto>>? foundTask = null;
@@ -667,21 +632,42 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
         }
 
         ApiCallResult<DraftOrderDto> order = RecordAccess(await orderTask);
-        if (order.StatusCode == HttpStatusCode.Conflict && OrderId is { } closedId)
+        if (order.StatusCode == HttpStatusCode.Conflict)
+            return HandleOrderConflict(OrderId);
+        if (order.Value is null)
+            return StaffAccessFilter.Failure(order.StatusCode);
+
+        Order = order.Value;
+        SyncLoadedOrderState();
+        // A rep who cannot edit the order came to delete it.
+        if (!Order.CanEdit)
+        {
+            Confirm = true;
+            return Page();
+        }
+
+        if (Tab == PadTab &&
+            await LoadPadCatalogAsync(categoriesTask!, rangesTask!, foundTask!, requestedBrandId, cancellationToken) is { } failure)
+            return failure;
+
+        OpenPopover();
+        return Page();
+    }
+
+    private RedirectToPageResult HandleOrderConflict(int? orderId)
+    {
+        if (orderId is { } closedId)
         {
             ProblemMessage = $"You can no longer change Order {closedId}, because it is on hold, accepted, rejected or cancelled.";
             return RedirectToPage("./SavedOrder", new { LocationId, orderId = closedId });
         }
 
-        if (order.StatusCode == HttpStatusCode.Conflict)
-        {
-            ProblemMessage = "You can take a new Order only at an open Location that is assigned to you.";
-            return RedirectToPage("./LocationHub", new { LocationId });
-        }
+        ProblemMessage = "You can take a new Order only at an open Location that is assigned to you.";
+        return RedirectToPage("./LocationHub", new { LocationId });
+    }
 
-        if (order.Value is null)
-            return StaffAccessFilter.Failure(order.StatusCode);
-        Order = order.Value;
+    private void SyncLoadedOrderState()
+    {
         MasterId = Order.OrderedBy is { CanOpen: true } master ? master.Id : null;
         if (ModelState.GetFieldValidationState(nameof(FlagNote)) != ModelValidationState.Invalid)
         {
@@ -695,91 +681,51 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
             BrandId = null;
             ModelState.Remove(nameof(BrandId));
         }
+    }
 
-        // A rep who cannot edit the order came to delete it.
-        if (!Order.CanEdit)
-        {
-            Confirm = true;
-            return Page();
-        }
+    private async Task<IActionResult?> LoadPadCatalogAsync(
+        Task<ApiCallResult<RepCategoryDto[]>> categoriesTask,
+        Task<ApiCallResult<RepRangeDto[]>> rangesTask,
+        Task<ApiCallResult<RepProductMatchesDto>> foundTask,
+        int? requestedBrandId,
+        CancellationToken cancellationToken)
+    {
+        (RepCategoryDto[]? categories, IActionResult? categoriesFailure) = await ReadOrFailAsync(categoriesTask);
+        if (categoriesFailure is not null)
+            return categoriesFailure;
+        (RepRangeDto[]? ranges, IActionResult? rangesFailure) = await ReadOrFailAsync(rangesTask);
+        if (rangesFailure is not null)
+            return rangesFailure;
+        (RepProductMatchesDto? found, IActionResult? foundFailure) = BrandId == requestedBrandId
+            ? await ReadOrFailAsync(foundTask)
+            : await ReadOrFailAsync(FindProductsAsync(null, cancellationToken));
+        if (foundFailure is not null)
+            return foundFailure;
 
-        if (Tab == PadTab)
-        {
-            ApiCallResult<RepCategoryDto[]> categories = RecordAccess(await categoriesTask!);
-            if (categories.Value is null)
-                return StaffAccessFilter.Failure(categories.StatusCode);
-            ApiCallResult<RepRangeDto[]> ranges = RecordAccess(await rangesTask!);
-            if (ranges.Value is null)
-                return StaffAccessFilter.Failure(ranges.StatusCode);
-            ApiCallResult<RepProductMatchesDto> found = BrandId == requestedBrandId
-                ? RecordAccess(await foundTask!)
-                : await ReadAccessAsync(FindProductsAsync(null, cancellationToken));
-            if (found.Value is null)
-                return StaffAccessFilter.Failure(found.StatusCode);
-            Categories = categories.Value;
-            Ranges = ranges.Value;
-            Found = found.Value;
-        }
-
-        OpenPopover();
-        return Page();
+        Categories = categories!;
+        Ranges = ranges!;
+        Found = found;
+        return null;
     }
 
     private void OpenPopover()
     {
+        bool isPost = HttpMethods.IsPost(Request.Method);
         if (ProductId is { } productId)
-        {
-            LowProductDto? low = Array.Find(Order.Low?.Items ?? [], item => item.Product.Id == productId);
-            DraftOrderLineDto? line = FindLine(productId);
-            RepProductDto? original = Replaces is { } originalId ? FindShown(originalId) : null;
-            RepProductDto? product = FindShown(productId) ?? original?.FindReplacement(productId);
+            Popover = OrderEntryPopoverFactory.CreateQuantityPopover(Order, Found, productId, Replaces, isPost, OrderQuantity);
+        else if (PriceFor is { } priceFor && Tab == ReviewTab)
+            OpenPriceOverridePopover(priceFor, isPost);
+        else if (FreeFor is { } freeFor)
+            Free = OrderEntryPopoverFactory.CreateFreePopover(Order, Found, freeFor, isPost, OrderQuantity);
+    }
 
-            // A product that is not on this tab has no popover, for example after its permission was removed. Neither
-            // has one that can no longer be ordered, unless it is on the order already.
-            if (product is not null && (line is not null || product.IsOrderable))
-            {
-                RepProductDto priced = line is null ? product
-                    : !Order.IsPending ? ApplyOverride(product, line)
-                    : line.UnitPrice is { } price ? product with { UnitPrice = price }
-                    : product;
-                Popover = new QuantityPopover(
-                    priced,
-                    low?.StockText,
-                    HttpMethods.IsPost(Request.Method)
-                        ? OrderQuantity
-                        : line is null || line.Unit != product.Measure.Unit ? null : Units.Format(line.Quantity),
-                    original,
-                    !Order.IsPending && priced.UnitPrice < product.UnitPrice ? priced.UnitPrice : null,
-                    Order.IsPending && line is not null)
-                {
-                    IsInOffer = line is { IsInOffer: true }
-                };
-            }
-        }
-        else if (PriceFor is { } priceFor && Tab == ReviewTab && FindLine(priceFor) is { CanOverride: true } priceLine)
-        {
-            PriceLine = priceLine;
-            if (HttpMethods.IsGet(Request.Method) && priceLine.Override is { } current)
-                (OverridePrice, OverrideReason) = (current.Price.ToString("0.00", CultureInfo.InvariantCulture), current.Reason);
-        }
+    private void OpenPriceOverridePopover(Guid priceFor, bool isPost)
+    {
+        if (FindLine(priceFor) is not { CanOverride: true } priceLine)
+            return;
 
-        else if (FreeFor is { } freeFor &&
-                 (FindFreeLine(freeFor)?.Product ?? FindShown(freeFor)) is { } given && CanGiveFree(given))
-        {
-            DraftOrderLineDto? line = FindFreeLine(freeFor);
-            Free = new FreePopover(
-                given,
-                line?.MostFree ?? Order.FreeRemaining,
-                HttpMethods.IsPost(Request.Method)
-                    ? OrderQuantity
-                    : line is null || line.Unit != given.Measure.Unit ? null : Units.Format(line.Quantity),
-                line is not null);
-        }
-
-        // The order comes first, because a line on a pending order keeps how it is sold.
-        RepProductDto? FindShown(Guid id) =>
-            FindLine(id)?.Product ??
-            Array.Find(Order.Low?.Items ?? [], item => item.Product.Id == id)?.Product ??
-            Array.Find([.. (Found?.Agreed ?? []).SelectMany(range => range.Items), .. Found?.Items ?? []], item => item.Id == id);
+        PriceLine = priceLine;
+        if (!isPost && priceLine.Override is { } current)
+            (OverridePrice, OverrideReason) = (current.Price.ToString("0.00", CultureInfo.InvariantCulture), current.Reason);
     }
 }
