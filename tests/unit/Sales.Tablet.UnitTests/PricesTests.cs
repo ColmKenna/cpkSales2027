@@ -1,9 +1,12 @@
+using System.Collections;
 using System.Globalization;
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Sales.Api.Features.Visits;
 using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Prices;
 using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
@@ -26,7 +29,8 @@ public sealed class PricesTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        await _app.DisposeAsync();
+        if (_app is not null)
+            await _app.DisposeAsync();
         _tablet.Dispose();
     }
 
@@ -269,6 +273,56 @@ public sealed class PricesTests : IAsyncLifetime
         await GoAsync("locations/2/prices");
         Assert.Contains("Harbour Chemist", Text("main"));
         Assert.Empty(_screen.FindAll("#quote"));
+    }
+
+    [Fact]
+    public void Should_MatchTheOffersOnce_When_AnOrderIsPriced()
+    {
+        // 5 Plasters earn the only reward. 1 more Cream makes a pair, and the spend is between two thresholds.
+        RepSnapshot day = Days.Of("colm", _tablet.Clock.GetUtcNow())
+            .With(
+                new BuyXGetYTermsDto("Plaster deal", "Plasters", false, 5m, "Each", "Hand Cream", 1m, "Each", 0m, 1),
+                promotion => promotion with { ProductIds = [Days.Plasters.Id], RewardId = Days.Cream.Id })
+            .With(
+                new MixAndMatchTermsDto("Two creams", 2, 15m, null, [Days.Cream.Name]),
+                promotion => promotion with { ProductIds = [Days.Cream.Id] })
+            .With(Spend with { Name = "Spend 25", MinimumSpend = 25m, Discount = 2m })
+            .With(Spend);
+        var prices = new LocationPrices(day, day.Locations.Single(location => location.Match.Id == 1), day.Today.Date);
+        EnteredLine[] entered = [new(Days.Plasters.Id, 5m, "Each"), new(Days.Cream.Id, 1m, "Each")];
+        OfferInput input = prices.ReadOfferInput(entered);
+        var candidates = new CountedCandidates(input.Candidates);
+
+        PricedOrder priced = prices.Price(entered, input with { Candidates = candidates });
+
+        Assert.Equal([("Plaster deal", 1m, 0m, 10m), ("Spend 25", 1m, 2m, 2m)],
+            priced.Offers.Select(offer => (offer.Terms!.Name, offer.Quantity, offer.Discount, offer.Saving!.Value)));
+        Assert.Equal([(Days.Cream.Id, 1m, false), (Days.Cream.Id, 1m, true), (Days.Plasters.Id, 5m, false)],
+            priced.Lines.OrderBy(line => line.Product!.Name).ThenBy(line => line.IsReward)
+                .Select(line => (line.ProductId, line.Quantity, line.IsReward)));
+        Assert.Equal([(Days.Plasters.Id, 1, 5m)],
+            priced.Lines.SelectMany(line => line.Offers, (line, offer) => (line.ProductId, offer.PromotionId, offer.Quantity)));
+        Assert.Equal([("Two creams", 0m, 5m, 0m), ("Winter spend", 20m, 3m, 2m)],
+            priced.WithinReach.Select(offer => (offer.Terms.Name, offer.MoreSpend, offer.Saving, offer.InsteadOf)));
+
+        // Once to match the offers, once to go through what is within reach, and once to try the second Cream out.
+        Assert.Equal(3, candidates.Reads);
+    }
+
+    /// <summary>Counts how often the promotions are gone through. Matching them to an order's lines does so once.</summary>
+    private sealed class CountedCandidates(IReadOnlyList<OfferCandidate> candidates) : IReadOnlyList<OfferCandidate>
+    {
+        public int Reads { get; private set; }
+        public int Count => candidates.Count;
+        public OfferCandidate this[int index] => candidates[index];
+
+        public IEnumerator<OfferCandidate> GetEnumerator()
+        {
+            Reads++;
+            return candidates.GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     /// <summary>Signs in to a changed day and opens the prices of its first location.</summary>

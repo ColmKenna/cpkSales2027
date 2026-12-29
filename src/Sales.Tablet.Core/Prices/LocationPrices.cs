@@ -84,10 +84,14 @@ public sealed class LocationPrices
 
     /// <summary>Works out everything that the website shows for a Draft with these lines.</summary>
     /// <param name="entered">Each product at most once to buy and once free of charge.</param>
-    public PricedOrder Price(IReadOnlyCollection<EnteredLine> entered)
+    public PricedOrder Price(IReadOnlyCollection<EnteredLine> entered) => Price(entered, ReadOfferInput(entered));
+
+    /// <param name="input">What <see cref="ReadOfferInput" /> gathers for the same lines.</param>
+    internal PricedOrder Price(IReadOnlyCollection<EnteredLine> entered, OfferInput input)
     {
-        OfferInput input = ReadOfferInput(entered);
-        IReadOnlyList<OrderOffer> offers = input.FindOffers();
+        // Use the same allocation for earned offers, remaining quantities and qualifying spend.
+        OrderOffers.Matches matches = OrderOffers.Share(input.Lines, input.Candidates);
+        IReadOnlyList<OrderOffer> offers = input.WithThreshold(matches.Offers);
         ILookup<Guid, LineOfferDto> lineOffers = offers
             .SelectMany(offer => offer.Used.Select(used =>
                 (used.ProductId, Offer: new LineOfferDto(offer.Promotion.Id, used.Quantity))))
@@ -109,7 +113,7 @@ public sealed class LocationPrices
                     Saving = offer.Worth
                 })
             ],
-            FindWithinReach(input, entered),
+            FindWithinReach(input, matches, entered),
             freeRemaining);
 
         DraftOrderLineDto DescribePaid(EnteredLine line)
@@ -156,15 +160,16 @@ public sealed class LocationPrices
     private DraftOrderLineDto DescribeWithoutPrice(Guid productId, decimal quantity, string unit) =>
         new(productId, Find(productId), quantity, unit, 0m, null, false) { ResolvedPrice = 0m };
 
-    private OfferInput ReadOfferInput(IReadOnlyCollection<EnteredLine> entered) =>
+    internal OfferInput ReadOfferInput(IReadOnlyCollection<EnteredLine> entered) =>
         _prices.ReadOfferInput(entered.Where(line => !line.IsFree).Select(line =>
             new BoughtLine(line.ProductId, line.Quantity, ReadUnit(line.Unit), line.Override?.Price)));
 
-    private OfferWithinReachDto[] FindWithinReach(OfferInput input, IReadOnlyCollection<EnteredLine> entered)
+    private OfferWithinReachDto[] FindWithinReach(
+        OfferInput input, OrderOffers.Matches matches, IReadOnlyCollection<EnteredLine> entered)
     {
         List<OfferWithinReachDto> found =
         [
-            .. OrderOffers.FindWithinReach(input.Lines, input.Candidates, Raise).Select(offer => new OfferWithinReachDto(
+            .. OrderOffers.FindWithinReach(input.Lines, input.Candidates, Raise, matches).Select(offer => new OfferWithinReachDto(
                 offer.Candidate.Promotion.Id,
                 TermsOf(offer.Candidate.Promotion),
                 [
@@ -182,7 +187,7 @@ public sealed class LocationPrices
                 0m,
                 offer.IsRepeat))
         ];
-        if (input.FindSpendWithinReach() is { } spend)
+        if (input.FindSpendWithinReach(matches.Offers) is { } spend)
             found.Add(new OfferWithinReachDto(
                 spend.Promotion.Id,
                 TermsOf(spend.Promotion),
