@@ -53,7 +53,7 @@ internal sealed partial class DraftOrderStore
         if (refusal is not null)
             return refusal;
 
-        (Dictionary<Guid, RepProduct> sold, IReadOnlyList<OrderOffer> before, RepProduct? product) =
+        (Dictionary<Guid, RepProduct> sold, OrderSnapshot? before, RepProduct? product) =
             await ReadChangeContextAsync(options, order!, cancellationToken);
         DraftOrderStatus status = await changeAsync(order!, product);
         if (status != DraftOrderStatus.Done)
@@ -87,20 +87,17 @@ internal sealed partial class DraftOrderStore
         return (order, null);
     }
 
-    private async Task<(Dictionary<Guid, RepProduct> Sold, IReadOnlyList<OrderOffer> Before, RepProduct? ChangedProduct)>
+    private async Task<(Dictionary<Guid, RepProduct> Sold, OrderSnapshot? Before, RepProduct? ChangedProduct)>
         ReadChangeContextAsync(OrderChangeOptions options, LocationOrder order, CancellationToken cancellationToken)
     {
         if (options.ChangedProductId is not { } changed)
-            return ([], [], null);
+            return ([], null, null);
 
         Guid[] productIds = [.. order.Lines.Select(line => line.ProductId).Append(changed).Distinct()];
         Dictionary<Guid, RepProduct> sold =
             (await products.ReadAtAsync(options.LocationId, options.Taker.RepId, productIds, cancellationToken))
             .ToDictionary(product => product.Id);
-        IReadOnlyList<OrderOffer> before = order.Lines.Any(IsPaid)
-            ? [.. (await FindOffersAsync(order, sold, cancellationToken)).Where(offer => offer.Applies)]
-            : [];
-        return (sold, before, sold.GetValueOrDefault(changed));
+        return (sold, TakeSnapshot(order, sold), sold.GetValueOrDefault(changed));
     }
 
     // The order and its lines are read one after the other. Another request can have changed them in between,
@@ -114,14 +111,13 @@ internal sealed partial class DraftOrderStore
         OrderChangeOptions options,
         LocationOrder order,
         Dictionary<Guid, RepProduct> sold,
-        IReadOnlyList<OrderOffer> before,
+        OrderSnapshot? snapshot,
         CancellationToken cancellationToken)
     {
         bool isPending = options.RecalculateOffers &&
             options.State == LocationOrderState.Pending && order.State == options.State;
-        IReadOnlyList<OrderOffer> after = isPending || before.Count > 0
-            ? await FindOffersAsync(order, sold, cancellationToken)
-            : [];
+        (IReadOnlyList<OrderOffer> before, IReadOnlyList<OrderOffer> after) =
+            await FindOffersAroundChangeAsync(order, sold, snapshot, isPending, cancellationToken);
         if (isPending)
             FixOffers(order, after);
         OrderOffer[] lost = options.RecalculateOffers ? FindLost(before, after, isPending) : [];
@@ -133,5 +129,32 @@ internal sealed partial class DraftOrderStore
                 ? null
                 : await DescribeOffersAsync(lost, options.Taker.RepId, cancellationToken)
         };
+    }
+
+    /// <summary>
+    ///     Finds the offers that applied before a change and those that the order earns after it, from one read of the
+    ///     promotions. It must run before <see cref="FixOffers" />, because both depend on the offers that the order has.
+    /// </summary>
+    /// <param name="snapshot">The order before the change, or null when no line that the customer pays for changed.</param>
+    private async Task<(IReadOnlyList<OrderOffer> Before, IReadOnlyList<OrderOffer> After)> FindOffersAroundChangeAsync(
+        LocationOrder order,
+        IReadOnlyDictionary<Guid, RepProduct> sold,
+        OrderSnapshot? snapshot,
+        bool isPending,
+        CancellationToken cancellationToken)
+    {
+        // A draft without a priced line had no offers to lose, and stores none.
+        if (!isPending && snapshot is not { Priced.Length: > 0 })
+            return ([], []);
+
+        OrderSnapshot changed = TakeSnapshot(order, sold);
+        PromotionData promotions = await ReadPromotionsAsync(
+            order, snapshot is null ? [changed] : [snapshot, changed], cancellationToken);
+        OrderOffer[] before = snapshot is null
+            ? []
+            : [.. BuildOfferInput(order, snapshot, promotions).FindOffers().Where(offer => offer.Applies)];
+        return (before, isPending || before.Length > 0
+            ? BuildOfferInput(order, changed, promotions).FindOffers()
+            : []);
     }
 }

@@ -6,6 +6,26 @@ namespace Sales.Api.Features.Visits;
 
 internal sealed partial class DraftOrderStore
 {
+    /// <summary>What an order's offers depend on of its own lines, which stays as it is when the order changes.</summary>
+    /// <param name="Priced">Every line that the customer pays for and that has a price.</param>
+    /// <param name="Lines">Those of them that can count towards promotions, from <see cref="OfferInput.LinesFor" />.</param>
+    /// <param name="Units">The unit of every line, also of those that are free.</param>
+    private sealed record OrderSnapshot(
+        PricedLine[] Priced, OfferLine[] Lines, (Guid ProductId, UnitOfMeasure Unit)[] Units);
+
+    /// <summary>
+    ///     The promotions that an order's lines can count towards, with what it takes to work them out. One read can be for
+    ///     several snapshots of an order, because a promotion does nothing for lines that do not count towards it.
+    /// </summary>
+    /// <param name="Uses">The promotions that use lines.</param>
+    /// <param name="Rewards">The products that they give, as far as the rep may see them.</param>
+    private sealed record PromotionData(
+        IReadOnlyList<Promotion> Uses,
+        ILookup<int, Guid> InRanges,
+        ILookup<int, Guid> InCategories,
+        IReadOnlyDictionary<Guid, RepProduct> Rewards,
+        IReadOnlyList<SpendThresholdPromotion> Thresholds);
+
     /// <summary>
     ///     Finds the offers that a change took away. There are none when the customer saves as much as before, because a
     ///     better offer then took their place.
@@ -48,6 +68,12 @@ internal sealed partial class DraftOrderStore
     private async Task<OfferInput> ReadOfferInputAsync(
         LocationOrder order, IReadOnlyDictionary<Guid, RepProduct> sold, CancellationToken cancellationToken)
     {
+        OrderSnapshot snapshot = TakeSnapshot(order, sold);
+        return BuildOfferInput(order, snapshot, await ReadPromotionsAsync(order, [snapshot], cancellationToken));
+    }
+
+    private static OrderSnapshot TakeSnapshot(LocationOrder order, IReadOnlyDictionary<Guid, RepProduct> sold)
+    {
         // The price that each line has before the rep lowers it. A draft has none for a product that is hidden or is sold
         // by another unit now.
         PricedLine[] priced =
@@ -66,13 +92,12 @@ internal sealed partial class DraftOrderStore
                     line.Line.OverridePrice,
                     IsAgreed: line.Line.PriceBeforeOverride is not null))
         ];
-        OfferLine[] lines = OfferInput.LinesFor(priced);
-        return new OfferInput(
-            priced,
-            lines,
-            await ReadCandidatesAsync(order, lines, cancellationToken),
-            priced.Length == 0 ? [] : await ReadThresholdsAsync(order, cancellationToken));
+        return new OrderSnapshot(
+            priced, OfferInput.LinesFor(priced), [.. order.Lines.Select(line => (line.ProductId, line.Unit))]);
     }
+
+    private static OfferInput BuildOfferInput(LocationOrder order, OrderSnapshot snapshot, PromotionData promotions) =>
+        new(snapshot.Priced, snapshot.Lines, BuildCandidates(order, snapshot, promotions), promotions.Thresholds);
 
     private Task<List<SpendThresholdPromotion>> ReadThresholdsAsync(
         LocationOrder order, CancellationToken cancellationToken)
@@ -190,18 +215,14 @@ internal sealed partial class DraftOrderStore
             spend.InsteadOf,
             false);
 
-    /// <summary>Reads the promotions that the order's lines can count towards.</summary>
-    private async Task<IReadOnlyList<OfferCandidate>> ReadCandidatesAsync(
-        LocationOrder order, OfferLine[] lines, CancellationToken cancellationToken)
+    /// <summary>Reads the promotions that the lines of any of an order's snapshots can count towards.</summary>
+    private async Task<PromotionData> ReadPromotionsAsync(
+        LocationOrder order, OrderSnapshot[] snapshots, CancellationToken cancellationToken)
     {
-        if (lines.Length == 0)
-            return [];
-
-        Guid[] productIds = [.. lines.Select(line => line.ProductId)];
-        List<Promotion> promotions = await QueryCandidatePromotionsAsync(order, productIds, cancellationToken);
-        if (promotions.Count == 0)
-            return [];
-
+        Guid[] productIds = [.. snapshots.SelectMany(snapshot => snapshot.Lines).Select(line => line.ProductId).Distinct()];
+        List<Promotion> promotions = productIds.Length == 0
+            ? []
+            : await QueryCandidatePromotionsAsync(order, productIds, cancellationToken);
         BuyXGetYPromotion[] rewarding = [.. promotions.OfType<BuyXGetYPromotion>()];
         MixAndMatchPromotion[] mixes = [.. promotions.OfType<MixAndMatchPromotion>()];
         ILookup<int, Guid> inRanges = await ReadRangeProductsLookupAsync(rewarding, mixes, productIds, cancellationToken);
@@ -209,13 +230,21 @@ internal sealed partial class DraftOrderStore
             ? await ReadCategoriesAboveAsync(productIds, cancellationToken)
             : EmptyProductLookup;
         Dictionary<Guid, RepProduct> rewards = await ReadRewardProductsAsync(order, rewarding, cancellationToken);
-        return
-        [
-            .. rewarding.Select(p => BuildBuyXGetYCandidate(order, p, inRanges, rewards)).OfType<BuyXGetYCandidate>(),
-            .. promotions.OfType<BundlePromotion>().Select(bundle => new BundleCandidate(bundle)),
-            .. mixes.Select(mix => new MixAndMatchCandidate(mix, BuildMixProducts(order, mix, inRanges, inCategories)))
-        ];
+        List<SpendThresholdPromotion> thresholds = snapshots.Any(snapshot => snapshot.Priced.Length > 0)
+            ? await ReadThresholdsAsync(order, cancellationToken)
+            : [];
+        return new PromotionData(promotions, inRanges, inCategories, rewards, thresholds);
     }
+
+    private static OfferCandidate[] BuildCandidates(
+        LocationOrder order, OrderSnapshot snapshot, PromotionData promotions) =>
+    [
+        .. promotions.Uses.OfType<BuyXGetYPromotion>()
+            .Select(p => BuildBuyXGetYCandidate(order, snapshot, p, promotions)).OfType<BuyXGetYCandidate>(),
+        .. promotions.Uses.OfType<BundlePromotion>().Select(bundle => new BundleCandidate(bundle)),
+        .. promotions.Uses.OfType<MixAndMatchPromotion>()
+            .Select(mix => new MixAndMatchCandidate(mix, BuildMixProducts(order, mix, promotions)))
+    ];
 
     private Task<List<Promotion>> QueryCandidatePromotionsAsync(
         LocationOrder order, Guid[] productIds, CancellationToken cancellationToken)
@@ -264,9 +293,11 @@ internal sealed partial class DraftOrderStore
 
     // What an order has matched already still counts after it has left the range or the category.
     private static HashSet<Guid> BuildMixProducts(
-        LocationOrder order, MixAndMatchPromotion mix, ILookup<int, Guid> inRanges, ILookup<int, Guid> inCategories) =>
+        LocationOrder order, MixAndMatchPromotion mix, PromotionData promotions) =>
     [
-        .. mix.RangeId is { } range ? inRanges[range] : mix.CategoryId is { } category ? inCategories[category] : mix.NamedProductIds,
+        .. mix.RangeId is { } range ? promotions.InRanges[range]
+            : mix.CategoryId is { } category ? promotions.InCategories[category]
+            : mix.NamedProductIds,
         .. order.Offers.Where(offer => offer.PromotionId == mix.Id)
             .SelectMany(offer => offer.Matches).Select(match => match.ProductId)
     ];
@@ -274,12 +305,9 @@ internal sealed partial class DraftOrderStore
     // A new offer needs a reward that the rep can order. One that the order has already keeps its reward, which can
     // only go down once the product is off sale.
     private static BuyXGetYCandidate? BuildBuyXGetYCandidate(
-        LocationOrder order,
-        BuyXGetYPromotion promotion,
-        ILookup<int, Guid> inRanges,
-        IReadOnlyDictionary<Guid, RepProduct> rewards)
+        LocationOrder order, OrderSnapshot snapshot, BuyXGetYPromotion promotion, PromotionData promotions)
     {
-        RepProduct? reward = rewards.GetValueOrDefault(promotion.RewardProductId);
+        RepProduct? reward = promotions.Rewards.GetValueOrDefault(promotion.RewardProductId);
         bool isOnSale = reward is { IsOrderable: true } && reward.Measure.Unit == promotion.RewardUnit;
         LocationOrderOffer? kept = order.Offers.SingleOrDefault(offer => offer.PromotionId == promotion.Id);
         if (!isOnSale && kept is null)
@@ -287,12 +315,12 @@ internal sealed partial class DraftOrderStore
 
         // A submitted order keeps one unit for a product, so that it can be despatched as a whole.
         if (promotion.IsFree && kept is null && order.State == LocationOrderState.Pending &&
-            order.Lines.Any(line => line.ProductId == promotion.RewardProductId && line.Unit != promotion.RewardUnit))
+            snapshot.Units.Any(line => line.ProductId == promotion.RewardProductId && line.Unit != promotion.RewardUnit))
             return null;
 
         HashSet<Guid> triggers = promotion.TriggerProductId is { } bought
             ? [bought]
-            : inRanges[promotion.TriggerRangeId!.Value].ToHashSet();
+            : promotions.InRanges[promotion.TriggerRangeId!.Value].ToHashSet();
         return new BuyXGetYCandidate(promotion, triggers, reward, isOnSale ? CallLimits.MaxOrderQuantity : kept!.Quantity);
     }
 
