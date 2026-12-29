@@ -25,6 +25,8 @@ internal enum SetClassificationStatus
 /// <summary>Reads and replaces a product's profile, attributes, brands and supplier.</summary>
 internal sealed class ProductClassificationStore(OrderingDbContext db)
 {
+    internal const int AvailabilityBatchSize = 500;
+
     public Task<ProductClassification?> FindAsync(Guid productId, CancellationToken cancellationToken = default) =>
         db.CatalogItems.AsNoTracking()
             .Where(item => item.Id == productId)
@@ -85,10 +87,10 @@ internal sealed class ProductClassificationStore(OrderingDbContext db)
     {
         // Changes nothing, but makes another request for the product wait until this one has finished, so that
         // what the product has is still true when it is saved below.
-        await db.CatalogItems
+        int locked = await db.CatalogItems
             .Where(item => item.Id == productId)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.ProfileId, i => i.ProfileId), cancellationToken);
-        if (await FindAsync(productId, cancellationToken) is not { } own)
+        if (locked == 0 || await FindAsync(productId, cancellationToken) is not { } own)
             return SetClassificationStatus.ProductNotFound;
         if (!await AreAvailableAsync(classification, own, cancellationToken))
             return SetClassificationStatus.EntryNotAvailable;
@@ -124,17 +126,25 @@ internal sealed class ProductClassificationStore(OrderingDbContext db)
                    [own.PrimaryBrandId, .. own.AlternativeBrandIds]) &&
                await ContainsAllAsync(db.Suppliers, [classification.SupplierId], [own.SupplierId]);
 
-        // Compared here and not in the query, so that the size of a request does not matter to the database.
+        // Only newly requested ids need checking: foreign keys with DeleteBehavior.Restrict keep owned entries valid,
+        // and fixed-size batches stay within database parameter limits.
         async Task<bool> ContainsAllAsync(IQueryable<ProductListEntry> list, int?[] ids, int?[] ownIds)
         {
-            int[] chosen = [.. ids.OfType<int>()];
-            if (chosen.Length == 0)
+            HashSet<int> owned = [.. ownIds.OfType<int>()];
+            int[] requested = [.. ids.OfType<int>().Where(id => !owned.Contains(id)).Distinct()];
+            if (requested.Length == 0)
                 return true;
 
-            var entries = await list.Select(entry => new { entry.Id, entry.IsArchived }).ToListAsync(cancellationToken);
-            return !chosen
-                .Except(entries.Where(entry => !entry.IsArchived || ownIds.Contains(entry.Id)).Select(entry => entry.Id))
-                .Any();
+            foreach (int[] batch in requested.Chunk(AvailabilityBatchSize))
+            {
+                int available = await list
+                    .Where(entry => batch.Contains(entry.Id) && !entry.IsArchived)
+                    .CountAsync(cancellationToken);
+                if (available < batch.Length)
+                    return false;
+            }
+
+            return true;
         }
     }
 }
