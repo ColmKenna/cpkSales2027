@@ -99,16 +99,16 @@ function Invoke-RemoveSamples {
     return $LASTEXITCODE
 }
 
-# Every remaining use of the sample's name, except the scripts that have to spell it and the
-# fixtures that rename-template.ps1 leaves alone. Job titles and "field sales" describe the work
-# that the sample's staff do, so they stay.
+# Every remaining use of the sample's name, except the scripts that have to spell it, planning
+# documents under plandocs/, and the fixtures that rename-template.ps1 leaves alone. Job titles and
+# "field sales" describe the work that the sample's staff do, so they stay.
 function Get-SampleNameReferences {
     param([string]$Root)
     @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force |
         Where-Object {
             $relative = [IO.Path]::GetRelativePath($Root, $_.FullName).Replace('\', '/')
             $_.Name -notin @('rename-template.ps1', 'remove-samples.ps1', 'test-rename.ps1') -and
-            $relative -notmatch '(^|/)(bin|obj|node_modules)/|^tests/(unit|integration)/[^/]+\.Admin\.|^src/[^/]+/tests/'
+            $relative -notmatch '(^|/)(bin|obj|node_modules)/|^plandocs/|^tests/(unit|integration)/[^/]+\.Admin\.|^src/[^/]+/tests/'
         } |
         Select-String -Pattern '(?<!(?-i:field ))Sales(?!person\b| manager\b)' |
         ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
