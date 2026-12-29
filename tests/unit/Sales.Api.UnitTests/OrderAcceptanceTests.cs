@@ -9,6 +9,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 using Sales.Platform.IntegrationTests;
 
@@ -228,6 +229,175 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
         Assert.Equal((LocationOrderState.Accepted, CutOff), (accepted.State, accepted.AcceptedAtUtc!.Value));
     }
 
+    [Fact]
+    public async Task Should_RemoveOnlyRewardLine_When_OnlyBuyXGetYRewardRemainsAtCutOff()
+    {
+        Guid trigger = await AddProductAsync("TRIG-1"), reward = await AddProductAsync("REW-1");
+        int promotionId = (await new PromotionStore(_db, _clock).AddAsync(new NewPromotion(
+            "Buy Trigger Get Reward", trigger, null, 3m, UnitOfMeasure.Each,
+            reward, 1m, UnitOfMeasure.Each, 0m, null))).Id!.Value;
+        int orderId = await AddOfferOrderAsync(
+            [
+                new LocationOrderLine { ProductId = trigger, Quantity = 3m, UnitPrice = 10m },
+                new LocationOrderLine { ProductId = reward, Quantity = 1m, UnitPrice = 0m, IsFree = true, IsReward = true }
+            ],
+            [new LocationOrderOffer { PromotionId = promotionId, Quantity = 1m, Discount = 0m }]);
+        await MarkAsync(trigger, ProductAvailability.Unavailable);
+
+        _clock.SetUtcNow(CutOff);
+        Assert.Equal(0, await AcceptDueAsync());
+
+        LocationOrder cancelled = await ReadWithOffersAsync(orderId);
+        Assert.Equal(LocationOrderState.Cancelled, cancelled.State);
+        Assert.Empty(cancelled.Lines);
+        Assert.Empty(cancelled.Offers);
+        Assert.Equal(
+            new[] { (trigger, NotSuppliedReason.Retired), (reward, NotSuppliedReason.OnlyRewardLeft) }.Order(),
+            cancelled.NotSuppliedLines.Select(line => (line.ProductId, line.Reason)).Order());
+    }
+
+    [Fact]
+    public async Task Should_KeepBuyXGetYReward_When_TriggerRemovedButAnotherPaidLineRemains()
+    {
+        Guid trigger = await AddProductAsync("TRIG-2"), reward = await AddProductAsync("REW-2");
+        int promotionId = (await new PromotionStore(_db, _clock).AddAsync(new NewPromotion(
+            "Buy Trigger Keep Reward", trigger, null, 3m, UnitOfMeasure.Each,
+            reward, 1m, UnitOfMeasure.Each, 0m, null))).Id!.Value;
+        int orderId = await AddOfferOrderAsync(
+            [
+                new LocationOrderLine { ProductId = trigger, Quantity = 3m, UnitPrice = 10m },
+                new LocationOrderLine { ProductId = _product, Quantity = 2m, UnitPrice = 5m },
+                new LocationOrderLine { ProductId = reward, Quantity = 1m, UnitPrice = 0m, IsFree = true, IsReward = true }
+            ],
+            [new LocationOrderOffer { PromotionId = promotionId, Quantity = 1m, Discount = 0m }]);
+        await MarkAsync(trigger, ProductAvailability.Unavailable);
+
+        _clock.SetUtcNow(CutOff);
+        Assert.Equal(1, await AcceptDueAsync());
+
+        LocationOrder accepted = await ReadWithOffersAsync(orderId);
+        Assert.Equal(LocationOrderState.Accepted, accepted.State);
+        Assert.Equal(new[] { _product, reward }.Order(), accepted.Lines.Select(line => line.ProductId).Order());
+        Assert.Equal(promotionId, Assert.Single(accepted.Offers).PromotionId);
+        Assert.Equal((trigger, NotSuppliedReason.Retired),
+            Assert.Single(accepted.NotSuppliedLines.Select(line => (line.ProductId, line.Reason))));
+    }
+
+    [Fact]
+    public async Task Should_ProrateBundleAndMixAndMatchDiscounts_When_CutOffRemovesPartOfPromotion()
+    {
+        var promotions = new PromotionStore(_db, _clock);
+        Guid bundleA = await AddProductAsync("BND-A", 10m), bundleB = await AddProductAsync("BND-B", 5m);
+        Guid mixA = await AddProductAsync("MIX-A", 9m), mixB = await AddProductAsync("MIX-B", 3m);
+        int bundleId = (await promotions.AddBundleAsync("Duo Bundle", 13m,
+            [new(bundleA, 1m, UnitOfMeasure.Each), new(bundleB, 2m, UnitOfMeasure.Each)])).Id!.Value;
+        int mixId = (await promotions.AddMixAndMatchAsync(
+            new NewMixAndMatch("Mix Duo", 2, 7m, null, null, [mixA, mixB]))).Id!.Value;
+
+        // Bundle: whole = 1*10 + 2*5 = 20, left = 10 -> 50% of 7.00 = 3.50.
+        int partialBundleOrder = await AddOfferOrderAsync(
+            [
+                new LocationOrderLine { ProductId = bundleA, Quantity = 1m, UnitPrice = 10m },
+                new LocationOrderLine { ProductId = bundleB, Quantity = 2m, UnitPrice = 5m }
+            ],
+            [new LocationOrderOffer { PromotionId = bundleId, Quantity = 1m, Discount = 7m }]);
+
+        // Mix: whole = 1*9 + 1*3 = 12, left = 9 -> round(5 * 9 / 12, 2) = 3.75.
+        int partialMixOrder = await AddOfferOrderAsync(
+            [
+                new LocationOrderLine { ProductId = mixA, Quantity = 1m, UnitPrice = 9m },
+                new LocationOrderLine { ProductId = mixB, Quantity = 1m, UnitPrice = 3m }
+            ],
+            [
+                new LocationOrderOffer
+                {
+                    PromotionId = mixId,
+                    Quantity = 1m,
+                    Discount = 5m,
+                    Matches =
+                    [
+                        new OfferMatch { ProductId = mixA, Quantity = 1m },
+                        new OfferMatch { ProductId = mixB, Quantity = 1m }
+                    ]
+                }
+            ]);
+
+        // Full removal drops the offer entirely.
+        Guid goneA = await AddProductAsync("GON-A", 6m), goneB = await AddProductAsync("GON-B", 6m);
+        int goneBundleId = (await promotions.AddBundleAsync("Gone Bundle", 10m,
+            [new(goneA, 1m, UnitOfMeasure.Each), new(goneB, 1m, UnitOfMeasure.Each)])).Id!.Value;
+        int droppedOrder = await AddOfferOrderAsync(
+            [
+                new LocationOrderLine { ProductId = _product, Quantity = 1m, UnitPrice = 5m },
+                new LocationOrderLine { ProductId = goneA, Quantity = 1m, UnitPrice = 6m },
+                new LocationOrderLine { ProductId = goneB, Quantity = 1m, UnitPrice = 6m }
+            ],
+            [new LocationOrderOffer { PromotionId = goneBundleId, Quantity = 1m, Discount = 2m }]);
+
+        await MarkAsync(bundleB, ProductAvailability.Unavailable);
+        await MarkAsync(mixB, ProductAvailability.Unavailable);
+        await MarkAsync(goneA, ProductAvailability.Unavailable);
+        await MarkAsync(goneB, ProductAvailability.Unavailable);
+
+        _clock.SetUtcNow(CutOff);
+        Assert.Equal(3, await AcceptDueAsync());
+
+        Assert.Equal(3.50m, Assert.Single((await ReadWithOffersAsync(partialBundleOrder)).Offers).Discount);
+        Assert.Equal(3.75m, Assert.Single((await ReadWithOffersAsync(partialMixOrder)).Offers).Discount);
+        Assert.Empty((await ReadWithOffersAsync(droppedOrder)).Offers);
+    }
+
+    [Fact]
+    public async Task Should_RecalculateSpendThresholdAfterOtherOffers_When_CutOffRemovesALine()
+    {
+        var promotions = new PromotionStore(_db, _clock);
+        Guid mixA = await AddProductAsync("ST-MIX-A", 80m), mixB = await AddProductAsync("ST-MIX-B", 40m);
+        int mixId = (await promotions.AddMixAndMatchAsync(
+            new NewMixAndMatch("Threshold Mix", 2, 100m, null, null, [mixA, mixB]))).Id!.Value;
+        int thresholdId = (await promotions.AddSpendThresholdAsync("Spend 100", 100m, 40m)).Id!.Value;
+
+        // Before removal:
+        //   mixA: qty 1, UnitPrice = 20 (overridden from PriceBeforeOverride = 80)
+        //   mixB: qty 1, UnitPrice = 40
+        //   mix discount before = 10 -> spentBefore = (80 + 40) - 10 = 110
+        // After removing mixB:
+        //   mix discount share uses UnitPrice: round(10 * 20 / (20 + 40), 2) = 3.33
+        //   remaining spend (before override) = 80 - 3.33 = 76.67 < 100
+        //   prorated threshold = round(40 * 76.67 / 110, 2) = 27.88
+        //   payable = 20 - 3.33 = 16.67 -> threshold capped at Payable() = 16.67
+        int orderId = await AddOfferOrderAsync(
+            [
+                new LocationOrderLine
+                {
+                    ProductId = mixA, Quantity = 1m, UnitPrice = 20m, PriceBeforeOverride = 80m,
+                    OverrideReason = "Agreed discount"
+                },
+                new LocationOrderLine { ProductId = mixB, Quantity = 1m, UnitPrice = 40m }
+            ],
+            [
+                new LocationOrderOffer
+                {
+                    PromotionId = mixId,
+                    Quantity = 1m,
+                    Discount = 10m,
+                    Matches =
+                    [
+                        new OfferMatch { ProductId = mixA, Quantity = 1m },
+                        new OfferMatch { ProductId = mixB, Quantity = 1m }
+                    ]
+                },
+                new LocationOrderOffer { PromotionId = thresholdId, Quantity = 1m, Discount = 40m }
+            ]);
+        await MarkAsync(mixB, ProductAvailability.Unavailable);
+
+        _clock.SetUtcNow(CutOff);
+        Assert.Equal(1, await AcceptDueAsync());
+
+        LocationOrder accepted = await ReadWithOffersAsync(orderId);
+        Assert.Equal(3.33m, accepted.Offers.Single(offer => offer.PromotionId == mixId).Discount);
+        Assert.Equal(16.67m, accepted.Offers.Single(offer => offer.PromotionId == thresholdId).Discount);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> isDone)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -242,8 +412,29 @@ public sealed class OrderAcceptanceTests : IAsyncLifetime
         _db.LocationOrders.AsNoTracking().Include(order => order.Lines).Include(order => order.NotSuppliedLines)
             .SingleAsync(order => order.Id == id);
 
-    private async Task<Guid> AddProductAsync(string sku) =>
-        (await new CatalogStore(_db, _clock).TryAddAsync(sku, sku, 2m)).Item!.Id;
+    private Task<LocationOrder> ReadWithOffersAsync(int id) =>
+        _db.LocationOrders.AsNoTracking()
+            .Include(order => order.Lines)
+            .Include(order => order.NotSuppliedLines)
+            .Include(order => order.Offers)
+            .SingleAsync(order => order.Id == id);
+
+    private async Task<int> AddOfferOrderAsync(
+        LocationOrderLine[] lines, LocationOrderOffer[] offers)
+    {
+        var order = new LocationOrder
+        {
+            LocationId = _shop, RepId = Colm, State = LocationOrderState.Pending,
+            CapturedAtUtc = CutOff.AddDays(-4), SubmittedAtUtc = CutOff.AddMinutes(-30),
+            Lines = lines, Offers = offers
+        };
+        _db.LocationOrders.Add(order);
+        await _db.SaveChangesAsync();
+        return order.Id;
+    }
+
+    private async Task<Guid> AddProductAsync(string sku, decimal price = 2m) =>
+        (await new CatalogStore(_db, _clock).TryAddAsync(sku, sku, price)).Item!.Id;
 
     private Task MarkAsync(Guid product, ProductAvailability availability) =>
         _db.CatalogItems.Where(item => item.Id == product)
