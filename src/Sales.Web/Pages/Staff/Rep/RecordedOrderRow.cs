@@ -1,5 +1,3 @@
-using Sales.Web.Services;
-
 namespace Sales.Web.Pages.Staff.Rep;
 
 /// <summary>An order in a list of what was recorded, with its state and what the rep can do with it.</summary>

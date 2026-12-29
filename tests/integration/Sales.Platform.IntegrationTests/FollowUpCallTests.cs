@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;

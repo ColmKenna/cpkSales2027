@@ -15,10 +15,10 @@ public class ApisIndexPageModelTests
 
     private static ListResult<ApiResourceListItem> MakeResult(int pageNumber = 1, int pageSize = 10) => new()
     {
-        Items = new[]
-        {
+        Items =
+        [
             new ApiResourceListItem { Name = "sales.api", DisplayName = "Sales API", ScopeCount = 2, Enabled = true }
-        },
+        ],
         TotalCount = 1,
         PageNumber = pageNumber,
         PageSize = pageSize

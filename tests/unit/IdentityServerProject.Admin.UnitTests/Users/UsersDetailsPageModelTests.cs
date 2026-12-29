@@ -20,7 +20,7 @@ public class UsersDetailsPageModelTests
         httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
             currentUserId == null
                 ? []
-                : new[] { new Claim(ClaimTypes.NameIdentifier, currentUserId) },
+                : [new Claim(ClaimTypes.NameIdentifier, currentUserId)],
             "test"));
 
         var modelState = new ModelStateDictionary();
@@ -120,7 +120,7 @@ public class UsersDetailsPageModelTests
 
         await model.OnGetAsync(CancellationToken.None);
 
-        Assert.Equal(new[] { "SysAdmin", "Auditor" }, model.UnassignedRoles);
+        Assert.Equal(["SysAdmin", "Auditor"], model.UnassignedRoles);
     }
 
     [Fact]

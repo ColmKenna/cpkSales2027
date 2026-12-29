@@ -163,18 +163,10 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
                 .Where(a => a.EndedAtUtc == null && a.RepId == fromRepId)
                 .ToListAsync(cancellation);
             DateTimeOffset now = timeProvider.GetUtcNow();
-            foreach (TerritoryAssignment assignment in held.Where(a => changes.Contains(PlaceOf(a))))
+            foreach (TerritoryAssignment assignment in held.Where(a => changes.Contains(a.Place())))
                 assignment.EndedAtUtc = now;
-            db.TerritoryAssignments.AddRange(changes.Select(place => new TerritoryAssignment
-            {
-                RegionId = place.Level == CoverageLevel.Region ? place.Id : null,
-                CountyId = place.Level == CoverageLevel.County ? place.Id : null,
-                TownId = place.Level == CoverageLevel.Town ? place.Id : null,
-                LocationId = place.Level == CoverageLevel.Location ? place.Id : null,
-                RepId = to.Id,
-                AssignedById = assignedById,
-                AssignedAtUtc = now
-            }));
+            db.TerritoryAssignments.AddRange(changes.Select(place =>
+                TerritoryAssignment.Start(place, to.Id, assignedById, now)));
             await db.SaveNewOwnersAsync(
                 coverage.OwnedBy(fromRepId), new BusinessCalendar(timeProvider).Today, leaveAt: null, cancellation);
             return TransferStatus.Transferred;
@@ -289,13 +281,7 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
         HashSet<int> countyIds = [.. counties.Select(county => county.Id)];
 
         // A region goes with the last of the counties that the rep still holds in it.
-        List<FollowingRegion> following =
-        [
-            .. holdings.Regions.Where(region =>
-                !regions.Contains(region.Id) &&
-                counties.Exists(county => county.ParentId == region.Id) &&
-                heldCounties.TrueForAll(county => county.ParentId != region.Id || countyIds.Contains(county.Id)))
-        ];
+        List<FollowingRegion> following = FindFollowingRegions(holdings, regions, heldCounties, countyIds);
         HashSet<int> movingRegions = [.. regions, .. following.Select(region => region.Id)];
 
         // Every county of a held region was read, so one that is missing here is not in a chosen region.
@@ -314,28 +300,35 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
                 townIds.Contains(location.TownId) || IsInside(location.CountyId, location.RegionId))
         ];
 
-        // What follows a place that moves as well needs no assignment of its own.
-        PlaceKey[] changes =
-        [
-            .. movingRegions.Select(id => new PlaceKey(CoverageLevel.Region, id)),
-            .. counties.Where(county => county.HolderId is not null || !movingRegions.Contains(county.ParentId))
-                .Select(county => new PlaceKey(CoverageLevel.County, county.Id)),
-            .. towns.Where(town => town.HolderId is not null || !countyIds.Contains(town.ParentId))
-                .Select(town => new PlaceKey(CoverageLevel.Town, town.Id)),
-            .. locations.Select(location => new PlaceKey(CoverageLevel.Location, location.Id))
-        ];
+        PlaceKey[] changes = AssignmentsFor(movingRegions, counties, countyIds, towns, locations);
+        var selectedByTown = locations.CountBy(location => location.TownId).ToDictionary();
         int count = holdings.Counts.Sum(town => townIds.Contains(town.TownId) || IsInside(town.CountyId, town.RegionId)
             ? town.Count
-            : locations.Count(location => location.TownId == town.TownId));
+            : selectedByTown.GetValueOrDefault(town.TownId));
         return new Plan(changes, count, following);
 
         bool IsInside(int countyId, int? regionId) =>
             countyIds.Contains(countyId) || (regionId is { } id && regions.Contains(id));
     }
 
-    private static PlaceKey PlaceOf(TerritoryAssignment assignment) =>
-        assignment.RegionId is { } region ? new PlaceKey(CoverageLevel.Region, region)
-        : assignment.CountyId is { } county ? new PlaceKey(CoverageLevel.County, county)
-        : assignment.TownId is { } town ? new PlaceKey(CoverageLevel.Town, town)
-        : new PlaceKey(CoverageLevel.Location, assignment.LocationId!.Value);
+    private static List<FollowingRegion> FindFollowingRegions(
+        Holdings holdings, HashSet<int> chosen, List<Area> heldCounties, HashSet<int> movingCounties)
+    {
+        var heldByRegion = heldCounties.ToLookup(county => county.ParentId);
+        return [.. holdings.Regions.Where(region => !chosen.Contains(region.Id) &&
+            heldByRegion.Contains(region.Id) && heldByRegion[region.Id].All(county => movingCounties.Contains(county.Id)))];
+    }
+
+    // What follows a place that moves as well needs no assignment of its own.
+    private static PlaceKey[] AssignmentsFor(
+        HashSet<int> movingRegions, List<Area> counties, HashSet<int> countyIds, List<Area> towns,
+        List<OwnLocation> locations) =>
+    [
+        .. movingRegions.Select(id => new PlaceKey(CoverageLevel.Region, id)),
+        .. counties.Where(county => county.HolderId is not null || !movingRegions.Contains(county.ParentId))
+            .Select(county => new PlaceKey(CoverageLevel.County, county.Id)),
+        .. towns.Where(town => town.HolderId is not null || !countyIds.Contains(town.ParentId))
+            .Select(town => new PlaceKey(CoverageLevel.Town, town.Id)),
+        .. locations.Select(location => new PlaceKey(CoverageLevel.Location, location.Id))
+    ];
 }

@@ -177,11 +177,7 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
 
     private void Validate()
     {
-        if (Channel is not (RecordCallModel.InPerson or RecordCallModel.Phone))
-            ModelState.AddModelError(nameof(Channel), "Choose In person or Phone.");
-        if (PitchNotes?.Trim().Length > CallLimits.MaxPitchNotesLength)
-            ModelState.AddModelError(
-                nameof(PitchNotes), $"Enter up to {CallLimits.MaxPitchNotesLength} characters.");
+        CallValidation.CheckDetails(ModelState, Channel, PitchNotes);
 
         StockLine[] kept = [.. Kept];
         foreach (StockLine line in kept)
@@ -190,14 +186,11 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
                 ModelState.AddModelError(CountField(Stock.IndexOf(line)), problem);
         }
 
-        foreach (CompetitorNote note in KeptNotes)
+        for (int i = 0; i < CompetitorNotes.Count; i++)
         {
-            string? problem = string.IsNullOrWhiteSpace(note.Text) ? "Enter the note or tick Remove."
-                : note.Text.Trim().Length > CallLimits.MaxCompetitorNoteLength
-                    ? $"Enter up to {CallLimits.MaxCompetitorNoteLength} characters."
-                    : null;
-            if (problem is not null)
-                ModelState.AddModelError(NoteField(CompetitorNotes.IndexOf(note)), problem);
+            CompetitorNote note = CompetitorNotes[i];
+            if (!note.Remove && CallValidation.NoteProblem(note.Text, "Enter the note or tick Remove.") is { } problem)
+                ModelState.AddModelError(NoteField(i), problem);
         }
 
         // Calls from before their contents were recorded have nothing to lose.
@@ -210,12 +203,9 @@ public sealed class EditCallModel(RepClient api) : StaffDataPageModel
                 "you recorded: pitch notes, a competitor note, a campaign outcome, a Range change, a count or a Low mark.";
     }
 
-    private string? FindCountProblem(StockLine line, string unit)
-    {
-        if (string.IsNullOrWhiteSpace(line.Count))
-            return Channel == RecordCallModel.Phone && !line.IsLow ? "Enter a count, tick Low or tick Remove." : null;
-        return Units.ReadCount(line.Count, unit) is null ? Units.DescribeCountProblem(line.Count, unit) : null;
-    }
+    private string? FindCountProblem(StockLine line, string unit) =>
+        CallValidation.CountProblem(line.Count, unit,
+            Channel == RecordCallModel.Phone && !line.IsLow ? "Enter a count, tick Low or tick Remove." : null);
 
     /// <summary>Reads the call. Returns where to go instead when the rep cannot correct it.</summary>
     private async Task<IActionResult?> LoadAsync(CancellationToken cancellationToken)

@@ -1,5 +1,3 @@
-using Sales.Api.Features.Catalog;
-
 namespace Sales.Api.Features.Pricing;
 
 /// <summary>Price Tier service registration and the endpoints Head Office uses to maintain the tiers.</summary>

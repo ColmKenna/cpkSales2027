@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Claims;
 using Duende.IdentityServer.EntityFramework.DbContexts;
-using Duende.IdentityServer.EntityFramework.Entities;
 using Duende.IdentityServer.EntityFramework.Options;
 using Duende.IdentityServer.Models;
 using Duende.IdentityServer.Services;
@@ -209,7 +208,7 @@ public class RoleServiceTests : IDisposable
         await _persistedGrantDbContext.SaveChangesAsync();
 
         _storeMock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-1"), "SysAdmin", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((RoleDeleteOutcome.Succeeded, "Auditor", new[] { user1, user2 }));
+            .ReturnsAsync((RoleDeleteOutcome.Succeeded, "Auditor", [user1, user2]));
 
         AdminMutationResult result = await _sut.DeleteRoleAsync(RoleId.Create("role-1"));
 
@@ -242,7 +241,7 @@ public class RoleServiceTests : IDisposable
         UserId user2 = UserId.Create("user-ok");
 
         _storeMock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-1"), "SysAdmin", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((RoleDeleteOutcome.Succeeded, "Auditor", new[] { user1, user2 }));
+            .ReturnsAsync((RoleDeleteOutcome.Succeeded, "Auditor", [user1, user2]));
 
         _backChannelLogoutMock
             .Setup(b => b.SendLogoutNotificationsAsync(
@@ -629,7 +628,7 @@ public class RoleServiceTests : IDisposable
     {
         using var cancellation = new CancellationTokenSource();
         _storeMock.Setup(s => s.DeleteRoleAsync(RoleId.Create("role-1"), "SysAdmin", It.IsAny<CancellationToken>()))
-            .ReturnsAsync((RoleDeleteOutcome.Succeeded, "Auditor", new[] { UserId.Create("user-1") }));
+            .ReturnsAsync((RoleDeleteOutcome.Succeeded, "Auditor", [UserId.Create("user-1")]));
         _backChannelLogoutMock
             .Setup(b => b.SendLogoutNotificationsAsync(It.IsAny<LogoutNotificationContext>(), It.IsAny<CancellationToken>()))
             .Returns<LogoutNotificationContext, CancellationToken>(async (_, ct) =>
