@@ -107,7 +107,7 @@ public sealed class StaffSite : IAsyncLifetime
                 AddTestApiClient<ManagerClient>();
                 AddTestApiClient<RepClient>();
                 AddTestApiClient<CustomerAccessClient>();
-                AddTestApiClient<BuyerClient>(intercept: false);
+                AddTestApiClient<BuyerClient>();
                 AddTestApiClient<SalesPublicApiClient>(intercept: false);
             });
         });
@@ -116,7 +116,7 @@ public sealed class StaffSite : IAsyncLifetime
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
     internal IServiceProvider ApiServices => _api.Services;
 
-    /// <summary>Optional hook to observe, synchronize, or fault Sales.Api requests sent by authorized staff API clients.</summary>
+    /// <summary>Optional hook to observe, synchronize, or fault staff and buyer requests to Sales.Api.</summary>
     internal Func<HttpRequestMessage, CancellationToken, Func<Task<HttpResponseMessage>>, Task<HttpResponseMessage>>? ApiInterceptor { get; set; }
 
     public async ValueTask DisposeAsync()

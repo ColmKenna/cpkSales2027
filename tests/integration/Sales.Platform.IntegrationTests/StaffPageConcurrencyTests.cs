@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -9,13 +11,47 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 namespace Sales.Platform.IntegrationTests;
 
 /// <summary>
-///     Verifies that multi-call staff pages dispatch independent Sales.Api reads concurrently via
+///     Verifies that staff and buyer pages dispatch independent Sales.Api reads concurrently via
 ///     Task.WhenAll (using a rendezvous barrier that times out if calls are awaited sequentially) and preserve
 ///     exact error precedence, redirects, and gating rules.
 /// </summary>
-public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper output) : IClassFixture<StaffSite>
 {
     private static readonly TimeSpan BarrierTimeout = TimeSpan.FromSeconds(3);
+
+    [Fact]
+    public async Task Should_ReadEachResourceOnce_When_TheOrderingApiIsSlow()
+    {
+        using HttpClient buyer = site.Browser();
+        var (rep, master, branch, _) = await AddChainAsync(buyer);
+        using HttpClient staff = site.Browser(rep);
+        string branches = $"/customer/branches?chainId={master}";
+        string multi = $"/rep/locations/{master}/multi-branch-order";
+        await ChooseBranchAsync(buyer, branches, branch);
+        await ChooseBranchAsync(staff, multi, branch);
+
+        await MeasureAsync(buyer, $"/customer/order?locationId={master}", 2);
+        await MeasureAsync(buyer, $"/customer/orders?locationId={master}", 2);
+        await MeasureAsync(buyer, $"{branches}&step=products", 2);
+        await MeasureAsync(staff, $"{multi}?step=products", 4);
+
+        async Task MeasureAsync(HttpClient browser, string page, int expected)
+        {
+            // Warm up the handler and the underlying queries. The barriers check concurrency independently of timing.
+            await ReadAsync(browser, page);
+            int calls = 0;
+            using var delay = Intercept(async (_, token, next) =>
+            {
+                Interlocked.Increment(ref calls);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), token);
+                return await next();
+            });
+            var watch = Stopwatch.StartNew();
+            await ReadAsync(browser, page);
+            output.WriteLine($"{page} took {watch.ElapsedMilliseconds} ms for {calls} reads with 100 ms delay per read");
+            Assert.Equal(expected, calls);
+        }
+    }
 
     [Fact]
     public async Task Should_LoadRepHomeAndRequestsTogether()
@@ -347,6 +383,32 @@ public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<St
         Assert.DoesNotContain(paths, p => p.EndsWith("/follow-up", StringComparison.Ordinal));
     }
 
+    private async Task<(StaffSite.Account Rep, int Master, int Branch, Guid Product)> AddChainAsync(HttpClient? buyer = null)
+    {
+        var (rep, master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        Location head = await db.Locations.AsNoTracking().SingleAsync(l => l.Id == master);
+        Location branch = db.Locations.Add(new Location
+        {
+            CustomerId = head.CustomerId, TownId = head.TownId, MasterLocationId = master,
+            Name = "Bray shop", NormalizedName = "BRAY SHOP"
+        }).Entity;
+        await db.SaveChangesAsync();
+        if (buyer is not null)
+            await buyer.InviteBuyerAsync(db, master);
+        Guid product = Assert.Single(await site.AddProductsAsync($"Chain-{Guid.NewGuid():N}"));
+        return (rep, master, branch.Id, product);
+    }
+
+    private static async Task ChooseBranchAsync(HttpClient browser, string page, int branch)
+    {
+        string separator = page.Contains('?') ? "&" : "?";
+        string form = await ReadAsync(browser, $"{page}{separator}step=branches");
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(browser, $"{page}{separator}handler=Branches", form, ("BranchIds", $"{branch}")));
+    }
+
     private async Task<int> AddCategoryAsync(string name)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
@@ -416,6 +478,7 @@ public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<St
         private readonly TaskCompletionSource _allArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ConcurrentQueue<string> _arrivedPaths = new();
         private int _arrived;
+        private volatile bool _timedOut;
 
         public BarrierScope(
             StaffSite site,
@@ -440,7 +503,9 @@ public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<St
                     }
                     catch (TimeoutException)
                     {
-                        // Let the request complete so the test can report a clear assertion failure.
+                        // Release the waiters, but a later sequential call cannot make the barrier pass.
+                        _timedOut = true;
+                        _allArrived.TrySetResult();
                     }
                 }
 
@@ -448,11 +513,11 @@ public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<St
             };
         }
 
-        public bool AllArrived => _allArrived.Task.IsCompletedSuccessfully;
+        public bool AllArrived => _allArrived.Task.IsCompletedSuccessfully && !_timedOut;
 
         public string FailureMessage =>
-            $"Expected {_expectedCount} concurrent Sales.Api requests, but only {Volatile.Read(ref _arrived)} arrived " +
-            $"within {BarrierTimeout.TotalSeconds:0.#}s. Arrived: [{string.Join(", ", _arrivedPaths)}]";
+            $"Expected {_expectedCount} concurrent Sales.Api requests within {BarrierTimeout.TotalSeconds:0.#}s. " +
+            $"Requests including late arrivals: [{string.Join(", ", _arrivedPaths)}]";
 
         public void Dispose() => _site.ApiInterceptor = null;
     }
