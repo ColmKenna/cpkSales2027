@@ -68,12 +68,8 @@ public sealed class ApiScopeEditorService(
         };
 
         _configurationDbContext.ApiScopes.Add(newScope);
-        await _configurationDbContext.SaveChangesAsync(cancellationToken);
-
-        await _cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.Create, name, targetName,
+        await ScopeResourceWorkflowHelper.SaveAndAuditAsync(
+            _configurationDbContext, _cacheInvalidator, _audit, AuditAction.Create, name, targetName,
             $"Created API Scope '{name}'", cancellationToken);
 
         return AdminMutationResult.Success();
@@ -110,12 +106,8 @@ public sealed class ApiScopeEditorService(
         entity.Emphasize = command.Emphasize;
         entity.ShowInDiscoveryDocument = command.ShowInDiscoveryDocument;
 
-        await _configurationDbContext.SaveChangesAsync(cancellationToken);
-
-        await _cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.Update, name, targetName,
+        await ScopeResourceWorkflowHelper.SaveAndAuditAsync(
+            _configurationDbContext, _cacheInvalidator, _audit, AuditAction.Update, name, targetName,
             $"Updated basic settings for API Scope '{name}'", cancellationToken);
 
         return true;
