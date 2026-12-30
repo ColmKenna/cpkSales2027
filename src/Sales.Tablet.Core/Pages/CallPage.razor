@@ -4,7 +4,7 @@
 
 @if (Day.Calls.Find(Id) is not { } call)
 {
-    <h1 tabindex="-1">Call not on this tablet</h1>
+    <ScreenHeading Text="Call not on this tablet" />
     <p>A Call stays here for a week after it was sent. <a href="sync">See your unsent work</a></p>
 }
 else
@@ -16,7 +16,7 @@ else
         <a href="@($"locations/{call.LocationId}")">@call.Location</a>
         <span aria-current="page">@(call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)</span>
     </nav>
-    <h1 tabindex="-1" @ref="_heading">@(_isReviewing ? $"Check your {callName}" : call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)</h1>
+    <ScreenHeading @ref="_heading" Text="@(_isReviewing ? $"Check your {callName}" : call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)" />
     <p>@call.Location, @call.Place</p>
     @if (call.FollowUpText is { } original && call.State == WorkState.InProgress)
     {
@@ -69,7 +69,7 @@ else
 }
 
 @code {
-    private ElementReference _heading;
+    private ScreenHeading _heading = null!;
     private bool _isReviewing;
     private Guid _shown;
 

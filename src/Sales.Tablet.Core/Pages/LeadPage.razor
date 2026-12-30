@@ -3,7 +3,7 @@
 
 @if (Day.Leads.Find(Id) is not { } lead)
 {
-    <h1 tabindex="-1">Lead not on this tablet</h1>
+    <ScreenHeading Text="Lead not on this tablet" />
     <p>A Lead stays here for a week after it was sent. <a href="leads">See your Leads</a></p>
 }
 else
@@ -14,7 +14,7 @@ else
         <a href="leads">Leads and Prospects</a>
         <span aria-current="page">@title</span>
     </nav>
-    <h1 tabindex="-1" @ref="_heading">@title</h1>
+    <ScreenHeading @ref="_heading" Text="@title" />
     @if (lead.State == WorkState.InProgress)
     {
         <LeadForm @key="lead.Id" Lead="lead" Saved="ShowSavedAsync" />
@@ -40,7 +40,7 @@ else
 }
 
 @code {
-    private ElementReference _heading;
+    private ScreenHeading _heading = null!;
 
     [Parameter] public Guid Id { get; set; }
 

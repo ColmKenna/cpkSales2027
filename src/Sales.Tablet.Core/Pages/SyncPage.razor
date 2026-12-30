@@ -8,7 +8,7 @@
     <a href="">Home</a>
     <span aria-current="page">Unsent work</span>
 </nav>
-<h1 tabindex="-1" @ref="_heading">Unsent work</h1>
+<ScreenHeading @ref="_heading" Text="Unsent work" />
 @if (Day.Unreadable is { Length: > 0 } unreadable)
 {
     <div class="alert alert-error">
@@ -37,5 +37,5 @@
 <WorkList Title="Sent from this tablet in the last week" Items="[.. work[WorkState.Sent]]" />
 
 @code {
-    private ElementReference _heading;
+    private ScreenHeading _heading = null!;
 }

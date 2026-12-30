@@ -1,6 +1,8 @@
 using System.Net;
+using System.Reflection;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using App = Sales.Tablet.Core.App;
 
@@ -218,6 +220,30 @@ public sealed class TabletDayTests : IDisposable
 
         Assert.Equal("Sign in", screen.Find("h1").TextContent);
         Assert.Empty(screen.FindAll(".alert"));
+    }
+
+    /// <summary>A screen reader says the title when a screen opens. The website's pages have the same kind of title.</summary>
+    [Fact]
+    public async Task Should_NameEveryScreenInTheTitle_When_ItOpens()
+    {
+        string[] routes =
+        [
+            .. typeof(App).Assembly.GetTypes().SelectMany(type => type.GetCustomAttributes<RouteAttribute>())
+                .Select(route => route.Template.Replace("{Id:guid}", $"{Guid.NewGuid()}").Replace("{Id:int}", "1").TrimStart('/'))
+        ];
+        await using BunitContext app = _tablet.Start();
+        IRenderedComponent<HeadOutlet> head = app.Render<HeadOutlet>();
+        IRenderedComponent<App> screen = app.Render<App>();
+        Assert.Equal("Sign in - Field Sales", head.Find("title").TextContent);
+        await SignInAsync(screen);
+
+        foreach (string route in routes)
+        {
+            await screen.InvokeAsync(() => app.Services.GetRequiredService<NavigationManager>().NavigateTo(route));
+            Assert.Equal($"{screen.Find("h1").TextContent} - Field Sales", head.Find("title").TextContent);
+        }
+
+        Assert.NotEmpty(routes);
     }
 
     [Fact]

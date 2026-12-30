@@ -4,7 +4,7 @@
 
 @if (Day.BranchOrders.Find(Id) is not { } order)
 {
-    <h1 tabindex="-1">Multi-branch order not on this tablet</h1>
+    <ScreenHeading Text="Multi-branch order not on this tablet" />
     <p>One stays here for a week after it was sent. <a href="sync">See your unsent work</a></p>
 }
 else
@@ -17,7 +17,7 @@ else
         <a href="@($"locations/{order.LocationId}")">@order.Location</a>
         <span aria-current="page">Multi-branch order</span>
     </nav>
-    <h1 tabindex="-1" @ref="_heading">Multi-branch order</h1>
+    <ScreenHeading @ref="_heading" Text="Multi-branch order" />
     <p>@order.Location, @order.Place</p>
     @if (order.IsUnsent)
     {
@@ -233,7 +233,7 @@ else
         Review
     }
 
-    private ElementReference _heading;
+    private ScreenHeading _heading = null!;
     private Step _step;
     private Guid _shown;
     private bool _isFull;

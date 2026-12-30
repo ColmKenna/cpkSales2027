@@ -3,7 +3,7 @@
 
 @if (Day.Invitations.Find(Id) is not { } invitation)
 {
-    <h1 tabindex="-1">Invitation not on this tablet</h1>
+    <ScreenHeading Text="Invitation not on this tablet" />
     <p>An invitation stays here for a week after it was sent. <a href="">Home</a></p>
 }
 else
@@ -12,7 +12,7 @@ else
         <a href="">Home</a>
         <span aria-current="page">@invitation.Title</span>
     </nav>
-    <h1 tabindex="-1">@invitation.Title</h1>
+    <ScreenHeading Text="@invitation.Title" />
     <p>@invitation.Location, @invitation.Place</p>
     <WorkActions @key="invitation.Id" Work="invitation" />
     <SnapshotNotices Work="invitation" />

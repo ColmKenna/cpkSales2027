@@ -3,7 +3,7 @@
 
 @if (Day.Positions.Find(Id) is not { } position)
 {
-    <h1 tabindex="-1">Position not on this tablet</h1>
+    <ScreenHeading Text="Position not on this tablet" />
     <p>A position stays here for a week after it was sent. <a href="sync">See your unsent work</a></p>
 }
 else
@@ -14,7 +14,7 @@ else
         <LocationLink Id="position.LocationId" Name="@position.Location" />
         <span aria-current="page">@position.Title</span>
     </nav>
-    <h1 tabindex="-1">@position.Title</h1>
+    <ScreenHeading Text="@position.Title" />
     <p>@position.Location, @position.Place</p>
     <WorkActions @key="position.Id" Work="position" />
     <SnapshotNotices Work="position" />
