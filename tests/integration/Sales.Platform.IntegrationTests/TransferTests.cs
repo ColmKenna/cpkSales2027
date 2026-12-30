@@ -117,7 +117,9 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
         using HttpClient browser = Manager();
         string preview = await browser.GetStringAsync($"{Address(colm, aoife)}&places=County-{area.WicklowId}");
 
-        Assert.Contains("Tick at least one area.", await PreviewAsync(browser, preview, colm, aoife));
+        string noneTicked = await PreviewAsync(browser, preview, colm, aoife);
+        Assert.Contains("Tick at least one area.", noneTicked);
+        AssertInvalid("Places", noneTicked);
         Assert.Contains("Choose two different reps.", await browser.GetStringAsync(Address(colm, colm)));
         Assert.Contains("no longer holds everything", await browser.GetStringAsync(
             $"{Address(colm, aoife)}&places=County-{area.KildareId}"));

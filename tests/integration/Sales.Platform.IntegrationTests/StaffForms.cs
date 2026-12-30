@@ -55,6 +55,10 @@ internal static partial class StaffForms
         return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
     }
 
+    /// <summary>A screen reader says that a field is invalid when the rep or manager reaches it.</summary>
+    public static void AssertInvalid(string name, string html) =>
+        Assert.Matches($@"<input[^>]* name=""{Regex.Escape(name)}""[^>]* aria-invalid=""true""", html);
+
     public static async Task AssertStatusAsync(HttpStatusCode expected, Task<HttpResponseMessage> request)
     {
         using HttpResponseMessage response = await request;

@@ -232,7 +232,7 @@
 
     private Func<(string Value, string Label, string Effect), Microsoft.AspNetCore.Html.IHtmlContent> Choose =>
         @<div class="choice">
-            <label><input type="radio" name="Decision" value="@item.Value" checked="@(Model.Decision == item.Value)" aria-describedby="effect-@item.Value" /> @item.Label</label>
+            <label><input type="radio" name="Decision" asp-error-key="Decision" value="@item.Value" checked="@(Model.Decision == item.Value)" aria-describedby="effect-@item.Value" /> @item.Label</label>
             <p id="effect-@item.Value">@item.Effect</p>
         </div>;
 }

@@ -110,7 +110,9 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains($@"href=""{page}"">Leave the rest here</a>", asked);
 
         string move = Assert.Single(MoveForm().Matches(asked)).Groups[1].Value;
-        Assert.Contains("Tick at least one product to move.", await PostPageAsync(browser, move, html));
+        string nothing = await PostPageAsync(browser, move, html);
+        Assert.Contains("Tick at least one product to move.", nothing);
+        AssertInvalid("ProductIds", nothing);
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, move, html, ("ProductIds", "wrong")));
 
         (string, string)[] ticked =
@@ -301,6 +303,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         string action = Assert.Single(ReviewForm().Matches(review)).Groups[1].Value;
         string noneTicked = await PostPageAsync(browser, action, review);
         Assert.Contains("Tick at least one product to move.", noneTicked);
+        AssertInvalid("ProductIds", noneTicked);
         Assert.Contains("LOTION-012", noneTicked);
         Assert.Matches(@"id=""products-error""[^>]*autofocus", noneTicked); // It is far down the page.
         Assert.DoesNotContain("autofocus", review);

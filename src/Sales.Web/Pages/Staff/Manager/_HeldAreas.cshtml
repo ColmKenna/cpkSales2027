@@ -14,7 +14,7 @@
             else
             {
                 <label>
-                    <input type="checkbox" name="Places" value="@area.Place" checked="@transfer.IsTicked(area)" />
+                    <input type="checkbox" name="Places" asp-error-key="Places" value="@area.Place" checked="@transfer.IsTicked(area)" />
                     <span>@area.Place.Level @area.Name@(area.Customer is null ? null : $" ({area.Customer})")<span class="area-count">@TransferAreasModel.CountLocations(area.Locations)</span></span>
                 </label>
                 @if (area.Parts.Length > 0)

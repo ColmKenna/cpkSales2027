@@ -93,6 +93,7 @@ public sealed partial class ProductRangeTests(StaffSite site) : IClassFixture<St
         string blank = await PostPageAsync(browser, $"{Build}?handler=Save", page, [.. shown, ("Name", " ")]);
         Assert.Contains("Enter a name.", blank);
         Assert.Contains("Tick at least one product.", blank);
+        AssertInvalid("ProductIds", blank);
         Assert.Contains("Choose a brand, supplier or category, or enter part of a name or code.",
             await PostPageAsync(browser, $"{Build}?handler=Filter", page, ("Name", "Empty")));
         Assert.DoesNotContain("name=\"ProductIds\"",

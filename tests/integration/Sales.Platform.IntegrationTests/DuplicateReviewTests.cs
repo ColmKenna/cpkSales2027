@@ -38,7 +38,9 @@ public sealed class DuplicateReviewTests(StaffSite site) : IClassFixture<StaffSi
         Assert.DoesNotContain("checked", form);
         int match = await ReadMatchAsync(id);
         (string, string)[] seen = [("Matches", $"{match}"), ("Owners", $"{match}:{owner.Subject}")];
-        Assert.Contains("Choose what this Prospect is.", await PostPageAsync(office, page, form, seen));
+        string undecided = await PostPageAsync(office, page, form, seen);
+        Assert.Contains("Choose what this Prospect is.", undecided);
+        AssertInvalid("Decision", undecided);
         foreach (string unusable in new[] { "handover", "handover-x", $"merge-{match}", "other-1" })
             await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(office, page, form, [.. seen, ("Decision", unusable)]));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(office, page, form, ("Decision", "new")));

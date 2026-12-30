@@ -55,9 +55,9 @@
                         <legend class="sr-only">@change.Text</legend>
                         @if (change.CanConfirm)
                         {
-                            <label><input type="radio" name="@decision" value="@DecideRangeProposalModel.Confirm" checked="@(choice.Decision == DecideRangeProposalModel.Confirm)" /> Confirm</label>
+                            <label><input type="radio" name="@decision" asp-error-key="@decision" value="@DecideRangeProposalModel.Confirm" checked="@(choice.Decision == DecideRangeProposalModel.Confirm)" /> Confirm</label>
                         }
-                        <label><input type="radio" name="@decision" value="@DecideRangeProposalModel.Reject" checked="@(choice.Decision == DecideRangeProposalModel.Reject)" /> Reject</label>
+                        <label><input type="radio" name="@decision" asp-error-key="@decision" value="@DecideRangeProposalModel.Reject" checked="@(choice.Decision == DecideRangeProposalModel.Reject)" /> Reject</label>
                         <span id="decision-error-@i" asp-validation-for="Choices[i].Decision"></span>
                     </fieldset>
                     <div class="field reject-only">

@@ -187,7 +187,9 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         using HttpClient browser = Manager();
         string form = await browser.GetStringAsync(Address(colm));
 
-        Assert.Contains("Tick at least one Location.", await PreviewAsync(browser, form, colm, aoife, area, "Cover", []));
+        string noneTicked = await PreviewAsync(browser, form, colm, aoife, area, "Cover", []);
+        Assert.Contains("Tick at least one Location.", noneTicked);
+        AssertInvalid("LocationIds", noneTicked);
         Assert.Contains("Enter a name for the batch", await PreviewAsync(
             browser, form, colm, aoife, area, " ", area.Rathdrum));
         Assert.Contains("Enter a name for the batch", await PreviewAsync(
@@ -330,6 +332,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         using HttpResponseMessage none = await PostKeysAsync(browser, address, form, []);
         string empty = await none.Content.ReadAsStringAsync();
         Assert.Contains("Tick at least one Location.", Text(empty));
+        AssertInvalid("Keys", empty);
         Assert.Empty(TickedKeys(empty));
 
         await AssignAsync(new PlaceKey(CoverageLevel.Location, area.Rathdrum[0]), brian);
