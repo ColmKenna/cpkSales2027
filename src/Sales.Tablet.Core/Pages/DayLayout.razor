@@ -37,17 +37,19 @@
     {
         <div class="alert alert-error" role="alert">@problem</div>
     }
-    @if (Day.ClosesTodayAt is { } closes && Day.Progress is null && Day.Message?.AsksToSignIn != true)
-    {
-        <div class="notice" id="closes-today">
-            <span><strong>Your day closes at @closes.ToString("HH:mm", CultureInfo.InvariantCulture),</strong> 24 hours after you signed in. Sign in again while you have a connection to go on after that.</span>
-            <button type="button" class="btn btn-secondary" @onclick="Day.SignInAsync">Sign in again</button>
-        </div>
-    }
-    @if (Day.AsOfText is { } asOf)
-    {
-        <p><strong>@asOf.</strong> Sync to see what has changed since.</p>
-    }
+    <div role="status">
+        @if (Day.ClosesTodayAt is { } closes && Day.Progress is null && Day.Message?.AsksToSignIn != true)
+        {
+            <div class="notice" id="closes-today">
+                <span><strong>Your day closes at @closes.ToString("HH:mm", CultureInfo.InvariantCulture),</strong> 24 hours after you signed in. Sign in again while you have a connection to go on after that.</span>
+                <button type="button" class="btn btn-secondary" @onclick="Day.SignInAsync">Sign in again</button>
+            </div>
+        }
+        @if (Day.AsOfText is { } asOf)
+        {
+            <p><strong>@asOf.</strong> Sync to see what has changed since.</p>
+        }
+    </div>
     @Body
 </main>
 
