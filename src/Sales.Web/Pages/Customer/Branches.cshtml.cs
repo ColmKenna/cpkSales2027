@@ -391,45 +391,67 @@ public sealed class BranchesModel(BuyerClient api) : BuyerPageModel(api)
         if (Search?.Length > CatalogLimits.MaxNameLength)
             return BadRequest();
 
-        BuyerReply<BuyerBranchOrder> order = await Api.CallAsync<BuyerBranchOrder>(HttpContext, $"chains/{ChainId}/order");
+        var orderTask = Api.CallAsync<BuyerBranchOrder>(HttpContext, $"chains/{ChainId}/order");
+        Task<PlacedSplit?>? placed = null;
+        Task<SplitReview?>? review = null;
+        Task<RepProductDto?>? product = null;
+        Task<BuyerBranchProducts?>? catalogue = null;
+        if (PlacedId is { } placedId)
+            placed = Api.SendAsync<PlacedSplit>(HttpContext, $"chains/{ChainId}/order/{placedId}/placement");
+        else if (Step == ReviewStep)
+            review = Api.SendAsync<SplitReview>(HttpContext, $"chains/{ChainId}/order/review");
+        else if (Step != BranchesStep && ProductId is { } productId)
+            product = FindOpenProductAsync(productId);
+        else if (Step != BranchesStep)
+            catalogue = ReadCatalogueAsync();
+
+        // Wait for the requested step, but only observe its result if the order permits that step.
+        Task?[] reads = [orderTask, placed, review, product, catalogue];
+        await Task.WhenAll(reads.OfType<Task>()).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        HttpContext.RequestAborted.ThrowIfCancellationRequested();
+        BuyerReply<BuyerBranchOrder> order = await orderTask;
         if (order.Value is null)
             return order.Status == HttpStatusCode.Unauthorized ? RedirectToPage("./SignIn") : NotFound();
         Order = order.Value;
-        if (PlacedId is { } placedId)
+        if (placed is not null)
         {
-            Placed = await Api.SendAsync<PlacedSplit>(HttpContext, $"chains/{ChainId}/order/{placedId}/placement");
+            Placed = await placed;
             return Placed is null ? NotFound() : Page();
         }
 
         // Products need branches to go to.
-        if (Order.ChosenIds.Length == 0)
-            Step = BranchesStep;
-        else if (Step is not (BranchesStep or ReviewStep))
-            Step = ProductsStep;
-
-        switch (Step)
+        if (Order.ChosenIds.Length == 0 || Step == BranchesStep)
         {
-            case BranchesStep:
-                if (HttpMethods.IsGet(Request.Method))
-                    BranchIds = Order.IsStarted ? Order.ChosenIds : [.. Order.Branches.Select(branch => branch.Id)];
-                if (isCorrecting)
-                    Correcting = Array.Find(Order.ChosenBranches, branch =>
-                        !BranchIds.Contains(branch.Id) && Order.SplitFor(branch.Id).Length > 0);
-                return Page();
-            case ReviewStep:
-                if (Order.SplitCount > 0 && Array.TrueForAll(Order.Lines, line => line.Problem is null))
-                    Review = await Api.SendAsync<SplitReview>(HttpContext, $"chains/{ChainId}/order/review");
-                return Page();
+            Step = BranchesStep;
+            if (HttpMethods.IsGet(Request.Method))
+                BranchIds = Order.IsStarted ? Order.ChosenIds : [.. Order.Branches.Select(branch => branch.Id)];
+            if (isCorrecting)
+                Correcting = Array.Find(Order.ChosenBranches, branch =>
+                    !BranchIds.Contains(branch.Id) && Order.SplitFor(branch.Id).Length > 0);
+            return Page();
         }
 
-        if (ProductId is { } productId)
+        if (review is not null)
         {
-            Product = await FindOpenProductAsync(productId);
+            if (Order.SplitCount > 0 && Array.TrueForAll(Order.Lines, line => line.Problem is null))
+                Review = await review;
+            return Page();
+        }
+
+        Step = ProductsStep;
+        if (product is not null)
+        {
+            Product = await product;
             if (Product is not null)
                 return Page();
         }
 
-        Products = await Api.SendAsync<BuyerBranchProducts>(HttpContext, QueryHelpers.AddQueryString(
+        Products = await (catalogue ?? ReadCatalogueAsync());
+        return Products is null ? NotFound() : Page();
+    }
+
+    private Task<BuyerBranchProducts?> ReadCatalogueAsync() =>
+        Api.SendAsync<BuyerBranchProducts>(HttpContext, QueryHelpers.AddQueryString(
             $"chains/{ChainId}/products", new Dictionary<string, string?>
             {
                 ["search"] = Search,
@@ -437,8 +459,6 @@ public sealed class BranchesModel(BuyerClient api) : BuyerPageModel(api)
                 ["rangeId"] = RangeId?.ToString(CultureInfo.InvariantCulture),
                 ["cursor"] = Cursor
             }));
-        return Products is null ? NotFound() : Page();
-    }
 
     private async Task<RepProductDto?> FindOpenProductAsync(Guid productId)
     {

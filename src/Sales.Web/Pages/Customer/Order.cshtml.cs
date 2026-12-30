@@ -19,10 +19,16 @@ public sealed class OrderModel(BuyerClient api) : BuyerPageModel(api)
 
     public async Task<IActionResult> OnGetAsync()
     {
-        if (await Api.SendAsync<BuyerAccount>(HttpContext, "account") is not { } account)
+        var accountTask = Api.SendAsync<BuyerAccount>(HttpContext, "account");
+        var orderTask = Api.SendAsync<BuyerOrder>(HttpContext, $"locations/{LocationId}/order");
+        await Task.WhenAll(accountTask, orderTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        HttpContext.RequestAborted.ThrowIfCancellationRequested();
+
+        // Only surface a failed order read if the buyer can see this location.
+        if (await accountTask is not { } account)
             return RedirectToPage("./SignIn");
         if (Array.Find(account.Locations, location => location.Id == LocationId) is not { } place ||
-            await Api.SendAsync<BuyerOrder>(HttpContext, $"locations/{LocationId}/order") is not { } order)
+            await orderTask is not { } order)
             return NotFound();
         (Location, Order) = (place, order);
         return Page();
