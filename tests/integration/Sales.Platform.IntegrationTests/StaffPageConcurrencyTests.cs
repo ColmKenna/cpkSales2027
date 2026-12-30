@@ -329,6 +329,24 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
     }
 
     [Fact]
+    public async Task Should_LoadLocationDetailsTogether_AndReportTheFirstFailure()
+    {
+        var (_, master, _, _) = await AddChainAsync();
+        int customer = await site.WithDbAsync(db =>
+            db.Locations.Where(location => location.Id == master).Select(location => location.CustomerId).SingleAsync());
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = $"/head-office/customers/{customer}/locations/{master}";
+        string api = $"/api/v1/staff/head-office/customers/{customer}/locations/{master}";
+
+        await ReadTogetherAsync(browser, page, api, $"{api}/overview", $"{api}/closure", $"{api}/permanent-closure");
+
+        // The location comes first, whatever else is wrong.
+        using (Intercept((request, _, _) => request.RequestUri!.AbsolutePath == api
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)) : UnreadableReply()))
+            await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync(page));
+    }
+
+    [Fact]
     public async Task Should_LoadOrderEntryPadTabInOneParallelWave()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
