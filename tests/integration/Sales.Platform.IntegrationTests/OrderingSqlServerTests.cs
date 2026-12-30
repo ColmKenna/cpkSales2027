@@ -23,10 +23,10 @@ using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Tablet;
-using CapturedOrder = Sales.Api.Features.Tablet.CapturedOrder;
 using Sales.Api.Features.Targets;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
+using CapturedOrder = Sales.Api.Features.Tablet.CapturedOrder;
 
 namespace Sales.Platform.IntegrationTests;
 

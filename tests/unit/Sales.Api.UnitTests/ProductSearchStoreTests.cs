@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.UnitTests;

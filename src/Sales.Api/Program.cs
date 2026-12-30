@@ -1,7 +1,5 @@
 using System.Security.Claims;
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.RateLimiting;
-using Sales.Api.Features.SelfService;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Sales;
@@ -13,6 +11,7 @@ using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.SelfService;
 using Sales.Api.Features.StockAllocation;
 using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Targets;

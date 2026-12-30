@@ -1,8 +1,5 @@
-using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Sales.Api.Auth;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 

@@ -2,7 +2,6 @@ extern alias Tablet;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
-using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Calls;
 using Tablet::Sales.Tablet.Core.Day;

@@ -7,7 +7,6 @@ using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
-using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Visits;
 using Sales.Platform.IntegrationTests;
 

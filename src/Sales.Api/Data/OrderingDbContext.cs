@@ -7,10 +7,10 @@ using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.SelfService;
 using Sales.Api.Features.StockAllocation;
 using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Targets;
-using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;

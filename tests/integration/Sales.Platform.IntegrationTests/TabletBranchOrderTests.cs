@@ -1,6 +1,5 @@
 extern alias Tablet;
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -11,8 +10,8 @@ using Tablet::Sales.Tablet.Core.Branches;
 using Tablet::Sales.Tablet.Core.Work;
 using static Sales.Platform.IntegrationTests.StaffForms;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
-using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 using SnapshotChain = Tablet::Sales.Tablet.Core.Day.SnapshotChain;
+using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 
 namespace Sales.Platform.IntegrationTests;
 

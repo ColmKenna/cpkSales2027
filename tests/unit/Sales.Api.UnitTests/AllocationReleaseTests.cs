@@ -1,12 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.StockAllocation;
 using Sales.Api.Features.Visits;
-using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 

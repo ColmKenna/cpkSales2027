@@ -1,4 +1,3 @@
-using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
