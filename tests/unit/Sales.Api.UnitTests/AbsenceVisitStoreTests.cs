@@ -159,6 +159,7 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
         Assert.Equal((2, 0), await CountAsync());
         await RecordAsync(12, 16, extend: true);
         Assert.Equal([extended], (await ReadAsync(absence)).Where(v => v.NeedsDecision).Select(v => v.Id));
+        Assert.Equal(extended, Assert.Single(await _absences.ListUndecidedAsync()).Visit.Id);
 
         // The deadline doesn't move until somebody decides.
         Assert.Equal([Oct(16), Oct(14)], await DeadlinesAsync());
@@ -175,6 +176,8 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
         // The extended deadline falls in the next absence.
         int next = await RecordAsync(20, 22);
         Assert.Equal([Oct(21), Oct(21)], (await ReadAsync(next)).Select(v => v.EndsOn));
+        Assert.Equal((await ReadAsync(next)).Select(row => new UndecidedVisit(next, Colm.Id, row)),
+            await _absences.ListUndecidedAsync());
         _clock.Advance(TimeSpan.FromMinutes(1));
         await DecideAsync(next, Extend, false, visit, other);
         Assert.Equal([Oct(24), Oct(24)], await DeadlinesAsync());
@@ -226,6 +229,7 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
         Assert.Equal((1, 1), await CountAsync());
         _clock.Advance(TimeSpan.FromDays(1));
         Assert.Empty(await _absences.ListAsync());
+        Assert.Empty(await _absences.ListUndecidedAsync());
     }
 
     [Theory]
@@ -274,6 +278,7 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
     private async Task<(int, int)> CountAsync()
     {
         RepAbsence absence = Assert.Single(await _absences.ListAsync());
+        Assert.Equal(absence.UndecidedVisits, (await _absences.ListUndecidedAsync()).Count);
         return (absence.AffectedVisits, absence.UndecidedVisits);
     }
 

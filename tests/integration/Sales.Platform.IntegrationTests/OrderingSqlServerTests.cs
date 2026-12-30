@@ -862,6 +862,58 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_IncludeOnlyMatchingOutsideStopsAndScopedDecisions_When_ReadingTeamVisits()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        var reps = new RepStore(db);
+        var coverage = new CoverageStore(db, geography, reps, TimeProvider.System);
+        var areas = new ManagedAreaStore(db);
+        var days = new RepWorkingDayStore(db, reps);
+        var decisions = new AbsenceVisitStore(db, reps, TimeProvider.System);
+        var absences = new PlannedAbsenceStore(db, reps, days, decisions, TimeProvider.System);
+        var calendar = new BusinessCalendar(TimeProvider.System);
+        var team = new TeamVisitStore(db, coverage, areas, new LocationSetupStore(db), days, absences, calendar);
+        var rep = new StaffMember("rep-a", "Aoife", null);
+        (int region, int local) = await AddShopAsync("Leinster", "Wicklow", "Rathdrum");
+        (_, int outside) = await AddShopAsync("Munster", "Cork", "Cobh");
+        Assert.True(await areas.SetAsync("manager", [new PlaceKey(CoverageLevel.Region, region)]));
+        DateOnly today = calendar.Today, day = today.AddDays(1), off = today.AddDays(4);
+        foreach (int shop in new[] { local, outside })
+        {
+            db.VisitDues.Add(new VisitDue
+            {
+                LocationId = shop, StartsOn = today, EndsOn = day, ScheduledOn = day,
+                State = VisitDueState.Open, Minutes = 240
+            });
+            db.VisitDues.Add(new VisitDue
+            {
+                LocationId = shop, StartsOn = today.AddDays(2), EndsOn = off, State = VisitDueState.Open
+            });
+        }
+        await db.SaveChangesAsync();
+        await absences.RecordAsync(rep, new AbsentDays(off, off, null), null, "manager");
+
+        TeamVisitDetails details = (await team.ReadAsync("manager", rep.Id, null, everywhere: false))!;
+        Assert.Equal(local, Assert.Single(details.ToDecide).Visit.LocationId);
+        Assert.Equal(local, Assert.Single(details.DueSoon).LocationId);
+        Assert.Equal(new OverDay("Aoife", day, 510, 480, 0), Assert.Single(details.OverDays));
+
+        async Task<(int Region, int Shop)> AddShopAsync(string name, string county, string town)
+        {
+            int id = (await geography.AddAsync(name, null, null)).Place!.Id;
+            int countyId = (await geography.AddAsync(county, id, null)).Place!.Id;
+            int townId = (await geography.AddAsync(town, id, countyId)).Place!.Id;
+            Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
+                new PlaceKey(CoverageLevel.Region, id), rep, "manager", []));
+            return (id, (await customers.AddLocationAsync(customer, town, townId)).Location!.Id);
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepVisitsOffTheDaysOff_When_TwoManagersAndTheRepSaveAtTheSameTime()
     {
         await MigrateAsync();

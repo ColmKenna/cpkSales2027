@@ -225,7 +225,9 @@ public sealed class TeamVisitStoreTests(ITestOutputHelper output) : IAsyncLifeti
         await AddAsync(_rathdrum, Oct(5), Oct(18));
         await AddAsync(_arklow, Oct(5), Oct(19));
         await _absences.RecordAsync(Aoife, new AbsentDays(Oct(16), Oct(16), null), null, Fiona);
-        await MeasureAsync(1);
+        int[] reads = await MeasureAsync(1);
+        int[] repReads = await DetailReadsAsync(Aoife.Id, null);
+        int[] regionReads = await DetailReadsAsync(null, _leinster);
 
         for (int i = 0; i < 20; i++)
         {
@@ -241,9 +243,17 @@ public sealed class TeamVisitStoreTests(ITestOutputHelper output) : IAsyncLifeti
             });
         }
         await _db.SaveChangesAsync();
-        await MeasureAsync(21);
+        Assert.Equal(reads, await MeasureAsync(21));
+        Assert.Equal(repReads, await DetailReadsAsync(Aoife.Id, null));
+        Assert.Equal(regionReads, await DetailReadsAsync(null, _leinster));
 
-        async Task MeasureAsync(int absences)
+        // Even when all 21 absences are visible, their visits come back in the same number of commands.
+        _reads.Commands.Clear();
+        TeamVisitOverview all = await _store.SummarizeAsync(Fiona, false, everywhere: true);
+        Assert.Equal(21, all.Rows.Sum(row => row.ToDecide));
+        Assert.Equal(reads.Length, _reads.Commands.Count);
+
+        async Task<int[]> MeasureAsync(int absences)
         {
             _reads.Commands.Clear();
             TeamVisitOverview overview = await _store.SummarizeAsync(Fiona, false, false);
@@ -251,6 +261,15 @@ public sealed class TeamVisitStoreTests(ITestOutputHelper output) : IAsyncLifeti
             Assert.Equal([Row(Aoife, toDecide: 1, dueSoon: 2)], overview.Rows);
             Assert.Equal(0, _reads.CountQueries);
             output.WriteLine($"{absences} absences: {_reads.Commands.Count} commands, {_reads.CountQueries} COUNT queries");
+            return _reads.ReadCounts();
+        }
+
+        async Task<int[]> DetailReadsAsync(string? repId, int? regionId)
+        {
+            _reads.Commands.Clear();
+            TeamVisitDetails details = (await _store.ReadAsync(Fiona, repId, regionId, everywhere: true))!;
+            Assert.Equal(_rathdrum, Assert.Single(details.ToDecide).Visit.LocationId);
+            return _reads.ReadCounts();
         }
     }
 
@@ -277,7 +296,7 @@ public sealed class TeamVisitStoreTests(ITestOutputHelper output) : IAsyncLifeti
                 Assert.Equal([Row(Aoife, dueSoon: 1)], await CountAsync());
             else
                 Assert.Empty((await _store.ReadAsync(Fiona, null, _leinster, everywhere: true))!.OverDays);
-            return [.. _reads.Commands.Select(command => command.Reads)];
+            return _reads.ReadCounts();
         }
     }
 
@@ -303,7 +322,7 @@ public sealed class TeamVisitStoreTests(ITestOutputHelper output) : IAsyncLifeti
             Assert.Empty(details.Handovers);
             Assert.Empty(details.OverDays);
             Assert.Equal(_rathdrum, Assert.Single(details.DueSoon).LocationId);
-            return [.. _reads.Commands.Select(command => command.Reads)];
+            return _reads.ReadCounts();
         }
     }
 
@@ -355,6 +374,7 @@ public sealed class TeamVisitStoreTests(ITestOutputHelper output) : IAsyncLifeti
     {
         public List<(string Sql, int Reads)> Commands { get; } = [];
         public int CountQueries => Commands.Count(command => command.Sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
+        public int[] ReadCounts() => [.. Commands.Select(command => command.Reads)];
 
         public override InterceptionResult DataReaderDisposing(
             DbCommand command, DataReaderDisposingEventData eventData, InterceptionResult result)

@@ -276,13 +276,12 @@ internal sealed class TeamVisitStore(
         DateOnly today = calendar.Today, last = today.AddDays(VisitPlanRules.DueSoonDays);
         DateTimeOffset missedSince = BusinessCalendar.StartOf(today.AddDays(-VisitPlanRules.MissedDays));
         IReadOnlyList<UndecidedVisit> undecided = scope.UnassignedOnly ? [] :
-            await absences.ListUndecidedAsync(cancellationToken);
+            await absences.ListUndecidedAsync(scope.Area, scope.RepId, cancellationToken);
         var (places, dues, coveredBy) = await ReadVisitsAsync(scope, undecided, today, last, missedSince, cancellationToken);
         Dictionary<int, Place> placeOf = places.ToDictionary(place => place.LocationId);
         // A location can move between the visit and ownership reads.
         dues.RemoveAll(due => !placeOf.ContainsKey(due.Visit.LocationId));
-        UndecidedVisit[] decisions = [.. undecided.Where(row => placeOf.ContainsKey(row.Visit.Location.Id) &&
-            (scope.RepId is null || scope.RepId == row.RepId))];
+        UndecidedVisit[] decisions = [.. undecided.Where(row => placeOf.ContainsKey(row.Visit.Location.Id))];
         Dictionary<string, string> repNames = scope.UnassignedOnly ? [] :
             await ReadNamesAsync(places, dues, coveredBy, decisions, cancellationToken);
 
@@ -443,7 +442,7 @@ internal sealed class TeamVisitStore(
             HashSet<int> locations =
             [
                 .. dues.Select(due => due.Visit.LocationId),
-                .. undecided.Where(row => row.RepId == scope.RepId).Select(row => row.Visit.Location.Id)
+                .. undecided.Select(row => row.Visit.Location.Id)
             ];
             owners = owners.Where(owner => locations.Contains(owner.Location.Id));
         }
