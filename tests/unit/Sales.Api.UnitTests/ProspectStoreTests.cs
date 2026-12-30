@@ -306,6 +306,39 @@ public sealed class ProspectStoreTests : OrderingTestBase
     }
 
     [Fact]
+    public async Task Should_ConvertOnlyTheRepsOwnLead_When_TheyVisitedItOffline()
+    {
+        var snapshot = new RepSnapshot
+        {
+            Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = []
+        };
+        _db.Reps.Add(new Rep { Id = Colm, Name = "Colm" });
+        _db.RepSnapshots.Add(snapshot);
+        await _db.SaveChangesAsync();
+        var elsewhere = new LeadEntry(Guid.NewGuid(), "New chemist, Arklow", "Mentioned by a customer", null);
+        LeadSummary others = (await _leads.CaptureAsync("rep-aoife", elsewhere))!;
+        // The rep went there before the day that they planned to.
+        LeadEntry planned = elsewhere with { SubmissionId = Guid.NewGuid(), ActionableFrom = new DateOnly(2026, 10, 20) };
+        int own = (await _leads.CaptureAsync(Colm, planned))!.Id;
+        _clock.Advance(TimeSpan.FromHours(8));
+
+        Assert.Null((await VisitAsync(elsewhere)).LeadId);
+        Assert.Equal([others], (await _leads.ListAsync("rep-aoife")).Leads);
+        Assert.Equal(own, (await VisitAsync(planned)).LeadId);
+        Assert.Equal(LeadState.Converted, Assert.Single((await _leads.ListAsync(Colm)).Leads).State);
+
+        async Task<Prospect> VisitAsync(LeadEntry lead)
+        {
+            ProspectEntry entry = Entry() with
+            {
+                Captured = new OfflineCapture(snapshot.Id, snapshot.TakenAtUtc.AddHours(1)), LeadSubmissionId = lead.SubmissionId
+            };
+            Assert.Equal(CreateProspectStatus.Created, (await _store.CreateAsync(Colm, entry)).Status);
+            return await _db.Prospects.AsNoTracking().SingleAsync(prospect => prospect.SubmissionId == entry.SubmissionId);
+        }
+    }
+
+    [Fact]
     public async Task Should_LeaveTheLeadOpen_When_SavingTheProspectFails()
     {
         LeadSummary lead = await CaptureAsync();
