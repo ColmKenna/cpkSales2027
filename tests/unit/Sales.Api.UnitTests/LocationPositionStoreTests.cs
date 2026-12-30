@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -47,6 +49,50 @@ public sealed class LocationPositionStoreTests : IAsyncLifetime
     {
         await _db.DisposeAsync();
         await _database.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Should_ReadOnlyTheWinningRowPerLocation_When_PositionHistoryGrows()
+    {
+        int other = await AddLocationAsync("Other");
+        DateTimeOffset now = _clock.GetUtcNow();
+        var reads = new PositionReads();
+        await using OrderingDbContext db = _database.CreateContext(reads);
+        var store = new LocationPositionStore(db, _coverage, _clock);
+        _db.LocationPositions.AddRange(Position(_shop, Colm, now), Position(other, null, now));
+        await _db.SaveChangesAsync();
+        var first = await store.ReadLatestAsync([_shop, other], Colm);
+        Assert.Equal(2, first.Count);
+        int initialReads = Assert.Single(reads.Counts);
+
+        LocationPosition tied = Position(_shop, Colm, now);
+        _db.LocationPositions.AddRange(tied, Position(_shop, null, now.AddHours(1)),
+            Position(_shop, Colm, now.AddHours(2), reverted: true), Position(other, null, now.AddHours(-1)));
+        await _db.SaveChangesAsync();
+        reads.Counts.Clear();
+        var latest = await store.ReadLatestAsync([_shop, other], Colm);
+        Assert.Equal(initialReads, Assert.Single(reads.Counts));
+        Assert.Equal(tied.Id, latest[_shop].Id);
+        Assert.Null(latest[_shop].RepName);
+        Assert.Equal(first[other], latest[other]);
+
+        LocationPosition Position(int location, string? rep, DateTimeOffset captured, bool reverted = false) => new()
+        {
+            LocationId = location, Latitude = Shop.Latitude, Longitude = Shop.Longitude, RepId = rep,
+            CapturedAtUtc = captured, RevertedAtUtc = reverted ? now.AddHours(3) : null
+        };
+    }
+
+    private sealed class PositionReads : DbCommandInterceptor
+    {
+        public List<int> Counts { get; } = [];
+
+        public override InterceptionResult DataReaderDisposing(
+            DbCommand command, DataReaderDisposingEventData eventData, InterceptionResult result)
+        {
+            Counts.Add(eventData.ReadCount);
+            return result;
+        }
     }
 
     [Fact]
