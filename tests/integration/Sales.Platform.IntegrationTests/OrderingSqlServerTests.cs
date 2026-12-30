@@ -4102,9 +4102,39 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }
     }
 
+    [Fact]
+    public async Task Should_LookUpOnlyOrdersThatLostProducts_When_ListingWhatToTellCustomers()
+    {
+        await MigrateAsync();
+        await SeedOrderHistoryAsync();
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+
+        IReadOnlyList<NotSuppliedOrder> told = await new NotSuppliedStore(
+                db, new RepProductStore(db, TimeProvider.System), new BusinessCalendar(TimeProvider.System), TimeProvider.System)
+            .ReadAsync("rep-a");
+
+        // 200 orders lost a product, and the last call came before the last two of them.
+        Assert.Equal(2, told.Count);
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in capture.Commands)
+        {
+            long pages = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+                _connectionString, sql, parameters, "LocationOrders", "NotSuppliedLines", "Calls", "TerritoryAssignments");
+            Assert.True(pages <= 200 * 6 + 50, $"Read {pages} pages for:\n{sql}");
+            XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(_connectionString, sql, parameters);
+            Assert.False(plan.Descendants(SqlServerQueryDiagnostics.ShowPlanNs + "IndexScan").Any(access =>
+                    access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "SeekPredicates") is null &&
+                    access.Element(SqlServerQueryDiagnostics.ShowPlanNs + "Object")?.Attribute("Table")?.Value == "[LocationOrders]"),
+                $"Expected no scan of LocationOrders for:\n{sql}");
+        }
+    }
+
     /// <summary>
-    ///     Adds 20,000 orders of a rep at one location, a minute apart, with 3 each of 5 of the 300 products. All but the last
-    ///     400 were despatched, and every hundredth lost a product at its cut-off.
+    ///     Adds 20,000 orders of a rep at 40 locations, a minute apart, with 3 each of 5 of the 300 products. All but the last
+    ///     400 were despatched, and every hundredth lost a product at its cut-off. The rep called with all but the last 150.
     /// </summary>
     private async Task SeedOrderHistoryAsync()
     {
@@ -4115,10 +4145,13 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
         var customers = new CustomerStore(db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
-        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
         await new RepStore(db).SaveAsync(new StaffMember("rep-a", "Colm", null));
 
         await db.Database.ExecuteSqlAsync($"""
+            CREATE TABLE #Locations (Number int PRIMARY KEY, Id int NOT NULL);
+            INSERT INTO Locations (CustomerId, TownId, Name, NormalizedName)
+            SELECT {customer}, {town}, CONCAT('Shop ', value), CONCAT('SHOP ', value) FROM GENERATE_SERIES(0, 39);
+            INSERT INTO #Locations SELECT ROW_NUMBER() OVER (ORDER BY Id) - 1, Id FROM Locations;
             CREATE TABLE #Products (Number int PRIMARY KEY, Id uniqueidentifier NOT NULL);
             INSERT INTO #Products SELECT value, NEWID() FROM GENERATE_SERIES(0, 299);
             INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice, Unit, MinimumQuantity, QuantityStep, MarkedAs, HasLeftRange, IsWatched)
@@ -4127,10 +4160,11 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             SELECT Id, 0, 1, '2026-01-01', 'head-office' FROM #Products;
 
             DECLARE @orders TABLE (Id int PRIMARY KEY, Number int NOT NULL);
-            MERGE INTO LocationOrders USING GENERATE_SERIES(1, 20000) AS source ON 1 = 0
+            MERGE INTO LocationOrders
+            USING (SELECT value, l.Id AS LocationId FROM GENERATE_SERIES(1, 20000) JOIN #Locations l ON l.Number = value % 40) AS source ON 1 = 0
             WHEN NOT MATCHED THEN
                 INSERT (LocationId, RepId, State, Despatched, IsFlagged, Revision, CapturedAtUtc, SubmittedAtUtc, AcceptedAtUtc)
-                VALUES ({location}, 'rep-a', {(int)LocationOrderState.Accepted},
+                VALUES (LocationId, 'rep-a', {(int)LocationOrderState.Accepted},
                     CASE WHEN value <= 19600 THEN {(int)DespatchProgress.All} WHEN value % 2 = 0 THEN {(int)DespatchProgress.Part} ELSE {(int)DespatchProgress.None} END,
                     0, 1, DATEADD(MINUTE, value, '2026-12-01'), DATEADD(MINUTE, value, '2026-12-01'), DATEADD(MINUTE, value, '2026-12-01'))
                 OUTPUT inserted.Id, source.value INTO @orders;
@@ -4156,8 +4190,8 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             SELECT o.Id, p.Id, 0, 0, 2, 1, DATEADD(MINUTE, o.Number, '2026-12-01'), 0, 5
             FROM @orders o JOIN #Products p ON p.Number = (o.Number + 7) % 300 WHERE o.Number % 100 = 0;
             INSERT INTO Calls (LocationId, RepId, Channel, CapturedAtUtc, SubmissionId, Revision)
-            SELECT {location}, 'rep-a', {(int)CallChannel.Phone}, DATEADD(MINUTE, value, '2026-12-01'), NEWID(), 1
-            FROM GENERATE_SERIES(1, 19850);
+            SELECT l.Id, 'rep-a', {(int)CallChannel.Phone}, DATEADD(MINUTE, value, '2026-12-01'), NEWID(), 1
+            FROM GENERATE_SERIES(1, 19850) JOIN #Locations l ON l.Number = value % 40;
             """);
         await db.Database.ExecuteSqlRawAsync("""
             UPDATE STATISTICS LocationOrders WITH FULLSCAN;
