@@ -39,17 +39,18 @@
     <h2 id="compare-heading">Compare</h2>
     <div class="table-scroll" role="region" aria-labelledby="compare-heading" tabindex="0">
         <table class="table compare">
+            <caption class="sr-only">This Prospect beside what it may be a duplicate of</caption>
             <thead>
                 <tr>
                     <td></td>
                     <th scope="col">This Prospect</th>
-                    @foreach (LocationMatchDto _ in review.Locations)
+                    @foreach (LocationMatchDto match in review.Locations)
                     {
-                        <th scope="col">Customer</th>
+                        <th scope="col" class="cell-action">Customer<span class="sr-only">: @match.Customer.Name, @match.Location.Name</span></th>
                     }
-                    @foreach (ProspectMatchDto _ in review.Prospects)
+                    @foreach (ProspectMatchDto match in review.Prospects)
                     {
-                        <th scope="col">Another Prospect</th>
+                        <th scope="col" class="cell-action">Another Prospect<span class="sr-only">: @match.Prospect.Name</span></th>
                     }
                 </tr>
             </thead>
