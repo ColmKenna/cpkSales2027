@@ -1,34 +1,21 @@
 using System.Net;
 using System.Text.Json;
-using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
-public sealed class OfflineCallTests : IAsyncLifetime
+public sealed class OfflineCallTests : TabletTestBase
 {
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
     private CallBook Calls => _app.Services.GetRequiredService<CallBook>();
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        Start();
+        await base.InitializeAsync();
         await ClickAsync("Sign in");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -571,7 +558,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
     {
         await SavePhoneCallsAsync(1);
         _tablet.Clock.Advance(TimeSpan.FromHours(25));
-        await RestartAsync(isOpen: false);
+        await RestartAsync(".card button");
         Assert.Contains("Still on this tablet and not sent: 1 Call.", _screen.WaitForElement("#left-here").TextContent);
 
         _tablet.Rep = "aoife";
@@ -582,7 +569,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
 
         _tablet.Clock.Advance(TimeSpan.FromHours(25));
         _tablet.Rep = "colm";
-        await RestartAsync(isOpen: false);
+        await RestartAsync(".card button");
         await ClickAsync("Sign in");
         Assert.Equal("Call 1", Assert.Single(_tablet.CallsSent).Call.GetProperty("pitchNotes").GetString());
     }
@@ -611,7 +598,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
         _tablet.CallStatus = sent => sent == 2 ? HttpStatusCode.BadRequest : null;
         await SyncAsync();
         _tablet.Clock.Advance(TimeSpan.FromDays(8));
-        await RestartAsync(isOpen: false);
+        await RestartAsync(".card button");
         await ClickAsync("Sign in");
 
         Assert.Equal(WorkState.Refused, Assert.Single(Calls.All).State);
@@ -629,22 +616,6 @@ public sealed class OfflineCallTests : IAsyncLifetime
         Assert.Contains("1 saved Call on this tablet can't be read.", _screen.Markup);
         Assert.Single(_tablet.Files("calls"));
     }
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-    }
-
-    private async Task RestartAsync(bool isOpen = true)
-    {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement(isOpen ? "header button" : ".card button");
-    }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
 
     private Task SyncAsync() => _screen.Find("header button").ClickAsync();
 
@@ -669,16 +640,6 @@ public sealed class OfflineCallTests : IAsyncLifetime
 
     private Task CountAsync(Core.Day.SnapshotProduct product, string count) =>
         _screen.Find($"#count-{product.Id}").InputAsync(count);
-
-    private IElement Button(string text, string? label = null) =>
-        _screen.FindAll("button").First(button =>
-            button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label));
-
-    private Task ClickAsync(string text, string? label = null)
-    {
-        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
-        return Button(text, label).ClickAsync();
-    }
 
     private Task FollowAsync(string text) =>
         GoAsync(_screen.FindAll("a").Single(link => link.TextContent.Trim() == text).GetAttribute("href")!);

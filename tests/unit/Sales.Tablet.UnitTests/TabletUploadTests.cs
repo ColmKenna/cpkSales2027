@@ -3,7 +3,6 @@ using System.Net;
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Invitations;
@@ -11,33 +10,21 @@ using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Prospecting;
 using Sales.Tablet.Core.Visits;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 using TestContext = Xunit.TestContext;
 
 namespace Sales.Tablet.UnitTests;
 
 /// <summary>What a Sync sends at the same time, what waits for what, and what is on the tablet when it stops halfway.</summary>
-public sealed class TabletUploadTests : IAsyncLifetime
+public sealed class TabletUploadTests : TabletTestBase
 {
-    private readonly TestTablet _tablet = new();
     private readonly ConcurrentQueue<HeldUpload> _held = [];
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
     private RepSnapshot Snapshot => Day.Snapshot!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
         _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).WithLocations(20);
-        Start();
+        await base.InitializeAsync();
         await OnScreenAsync(Day.SignInAsync);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -181,7 +168,7 @@ public sealed class TabletUploadTests : IAsyncLifetime
 
         // Signing in again reads the files, so this is what the tablet knows after the app was closed.
         _tablet.Uploading = null;
-        await RestartAsync();
+        await RestartAsync("header button, .card button");
         if (Day.State == DayState.SignIn)
         {
             _tablet.IsOnline = true;
@@ -474,17 +461,4 @@ public sealed class TabletUploadTests : IAsyncLifetime
     // Something that waits for ever fails its test here, instead of holding up all others.
     private Task OnScreenAsync(Func<Task> action) => _screen.InvokeAsync(action).WaitAsync(TimeSpan.FromSeconds(30));
     private Task OnScreenAsync(Action action) => _screen.InvokeAsync(action);
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForState(() => Day.State != DayState.Starting);
-    }
-
-    private async Task RestartAsync()
-    {
-        await _app.DisposeAsync();
-        Start();
-    }
 }

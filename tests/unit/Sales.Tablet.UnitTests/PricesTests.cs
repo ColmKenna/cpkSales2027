@@ -1,13 +1,9 @@
 using System.Collections;
-using System.Globalization;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
-using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Features.Visits;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Prices;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -15,24 +11,9 @@ namespace Sales.Tablet.UnitTests;
 ///     The "Prices and offers" page. That the prices themselves are the server's is for TabletPriceTests in the
 ///     integration tests.
 /// </summary>
-public sealed class PricesTests : IAsyncLifetime
+public sealed class PricesTests : TabletTestBase
 {
     private static readonly SpendThresholdTermsDto Spend = new("Winter spend", 50m, 5m);
-
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    public PricesTests() => CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-IE");
-
-    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
-
-    public async ValueTask DisposeAsync()
-    {
-        if (_app is not null)
-            await _app.DisposeAsync();
-        _tablet.Dispose();
-    }
 
     [Fact]
     public async Task Should_ShowTheBestPriceAndTheNextBreak_When_ThereIsNoConnection()
@@ -356,17 +337,10 @@ public sealed class PricesTests : IAsyncLifetime
 
     private async Task SignInAgainAsync()
     {
-        if (_app is not null)
-            await _app.DisposeAsync();
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForElement(".card button");
-        await _screen.Find(".card button").ClickAsync();
+        await RestartAsync(".card button");
+        await ClickAsync("Sign in");
         await GoAsync("locations/1/prices");
     }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
 
     private Task SyncAsync() => _screen.Find("header button").ClickAsync();
     private Task SearchAsync(string text) => _screen.Find("#product-search").InputAsync(text);
@@ -385,10 +359,9 @@ public sealed class PricesTests : IAsyncLifetime
     private static string Line(SnapshotProduct product) => $"#line-quantity-{product.Id}";
 
     /// <summary>What a reader sees there, with single spaces.</summary>
-    private string Text(string selector) =>
-        string.Join(' ', _screen.Find(selector).TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Clicks the button with this label or text.</summary>
+    /// <summary>Clicks the button with this name, which is its label if it has one.</summary>
     private async Task ClickAsync(string name, bool isThere = true)
     {
         IElement? button = _screen.FindAll("button")

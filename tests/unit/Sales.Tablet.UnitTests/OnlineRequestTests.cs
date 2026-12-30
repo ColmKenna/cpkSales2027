@@ -1,37 +1,22 @@
 using System.Net;
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
-using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Invitations;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
 /// <summary>
 ///     How customers' requests for online ordering reach the rep, and the rep's approvals reach the server, without a Sync.
 /// </summary>
-public sealed class OnlineRequestTests : IAsyncLifetime
+public sealed class OnlineRequestTests : TabletTestBase
 {
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
     private InvitationBook Invitations => _app.Services.GetRequiredService<InvitationBook>();
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        Start();
-        _screen.WaitForElement(".card button");
+        await base.InitializeAsync();
         await ClickAsync("Sign in");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -143,24 +128,4 @@ public sealed class OnlineRequestTests : IAsyncLifetime
         await ClickAsync("Sync");
         Assert.Contains("Mary Walsh · Murphy's Pharmacy", Text("#customer-requests"));
     }
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForState(() => Day.State != DayState.Starting);
-    }
-
-    private async Task RestartAsync()
-    {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement("#customer-requests");
-    }
-
-    private string Text(string selector) => string.Join(' ', _screen.Find(selector).TextContent
-        .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-    private Task ClickAsync(string text) =>
-        _screen.FindAll("button").First(button => button.TextContent.Trim() == text).ClickAsync();
 }
