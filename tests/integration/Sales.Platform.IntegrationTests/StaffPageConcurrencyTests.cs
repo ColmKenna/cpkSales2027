@@ -164,6 +164,80 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
     }
 
     [Fact]
+    public async Task Should_LoadRepMultiBranchOrderWithCatalogueOrProductDetail()
+    {
+        var (rep, master, branch, product) = await AddChainAsync();
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{master}/multi-branch-order";
+        string order = $"/api/v1/staff{page}";
+        const string products = "/api/v1/staff/rep/products";
+        await ChooseBranchAsync(browser, page, branch);
+
+        string html = await ReadTogetherAsync(browser, $"{page}?step=products&search=Chain",
+            order, $"{products}/categories", $"{products}/ranges",
+            $"{products}?locationId={master}&search=Chain&excludeUnavailable=false&separateAgreed=true");
+        Assert.Contains($"data-product=\"{product}\"", html);
+        string detail = await ReadTogetherAsync(browser, $"{page}?productId={product}",
+            order, $"{products}/named?id={product}&locationId={master}");
+        Assert.Contains("Quantity for every branch", detail);
+
+        // Neither the branch picker nor the review needs to resolve a product left in the URL.
+        await ReadTogetherAsync(browser, $"{page}?step=branches&productId={product}", order);
+        await ReadTogetherAsync(browser, $"{page}?step=review&productId={product}", order);
+    }
+
+    [Fact]
+    public async Task Should_LoadRepMultiBranchCatalogueTogether_When_TheProductIsMissing()
+    {
+        var (rep, master, branch, _) = await AddChainAsync();
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{master}/multi-branch-order";
+        await ChooseBranchAsync(browser, page, branch);
+        const string products = "/api/v1/staff/rep/products";
+        ConcurrentQueue<string> paths = new();
+        using BarrierScope barrier = ArmBarrier(3,
+            predicate: request => request.RequestUri!.AbsolutePath is products or products + "/ranges" or products + "/categories",
+            onRequest: request => paths.Enqueue(request.RequestUri!.AbsolutePath));
+        string html = await ReadAsync(browser, $"{page}?step=products&productId={Guid.NewGuid()}");
+        Assert.True(barrier.AllArrived, barrier.FailureMessage);
+        Assert.Contains("Products for 1 branch", html);
+        Assert.Equal(5, paths.Count);
+        Assert.Contains($"{products}/named", paths.Take(2));
+        Assert.Contains($"/api/v1/staff{page}", paths.Take(2));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.OK)]
+    public async Task Should_CheckRepMultiBranchOrderBeforeCatalogueFailures(HttpStatusCode status)
+    {
+        var (rep, master, branch, _) = await AddChainAsync();
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{master}/multi-branch-order";
+        using BarrierScope barrier = ArmBarrier(4, reply: request =>
+        {
+            if (request.RequestUri!.AbsolutePath != $"/api/v1/staff{page}")
+                return new HttpResponseMessage(HttpStatusCode.UnprocessableEntity);
+            // The real order has no chosen branches. It alone confirms staff access.
+            return status == HttpStatusCode.OK ? null : new HttpResponseMessage(status);
+        });
+        using HttpResponseMessage response = await browser.GetAsync($"{page}?step=products");
+        Assert.True(barrier.AllArrived, barrier.FailureMessage);
+        if (status == HttpStatusCode.Conflict)
+        {
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal($"/rep/locations/{master}", response.Headers.Location?.OriginalString);
+        }
+        else
+        {
+            Assert.Equal(status, response.StatusCode);
+            if (status == HttpStatusCode.OK)
+                Assert.Contains($"name=\"BranchIds\" value=\"{branch}\" checked", await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
     public async Task Should_LoadRepHomeAndRequestsTogether()
     {
         var (rep, _) = await site.AddRepAsync();
@@ -570,11 +644,9 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
     private BarrierScope ArmBarrier(
         int expectedCount,
         Func<HttpRequestMessage, bool>? predicate = null,
-        Action<HttpRequestMessage>? onRequest = null)
-    {
-        var scope = new BarrierScope(site, expectedCount, predicate, onRequest);
-        return scope;
-    }
+        Action<HttpRequestMessage>? onRequest = null,
+        Func<HttpRequestMessage, HttpResponseMessage?>? reply = null) =>
+        new(site, expectedCount, predicate, onRequest, reply);
 
     private sealed class ActionDisposable(Action dispose) : IDisposable
     {
@@ -594,7 +666,8 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
             StaffSite site,
             int expectedCount,
             Func<HttpRequestMessage, bool>? predicate,
-            Action<HttpRequestMessage>? onRequest)
+            Action<HttpRequestMessage>? onRequest,
+            Func<HttpRequestMessage, HttpResponseMessage?>? reply)
         {
             _site = site;
             _expectedCount = expectedCount;
@@ -619,7 +692,7 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
                     }
                 }
 
-                return await next();
+                return reply?.Invoke(request) ?? await next();
             };
         }
 
