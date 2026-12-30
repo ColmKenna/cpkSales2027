@@ -194,7 +194,7 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         _tablet.CanRenew = true;
         await ClickAsync("Sign in again");
 
-        Assert.Equal(["Sending 1 of 3…", "Sending 2 of 3…", "Sending 3 of 3…"], progress.Where(text => text?.StartsWith("Sending") == true));
+        Assert.Equal(["Sending 1 of 3…", "Sending 2–3 of 3…"], progress.Where(text => text?.StartsWith("Sending") == true));
         Assert.Contains("1 Call and 2 Orders sent.", Text("main"));
     }
 

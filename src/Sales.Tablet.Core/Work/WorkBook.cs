@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Sales.Tablet.Core.Work;
 
 /// <summary>What the signed-in rep recorded on this tablet of one kind, whatever that is.</summary>
@@ -47,14 +49,15 @@ public abstract class WorkBook
 
     /// <summary>
     ///     Sends something, and saves what became of it. Before it leaves, the tablet notes that it may have arrived, in case
-    ///     the app stops before there is an answer.
+    ///     the app stops before there is an answer. Several can be sent at once, so the caller raises <see cref="Changed" />
+    ///     for all of them with <see cref="RaiseChanged" />.
     /// </summary>
     internal abstract Task<UploadResult> SendAsync(CapturedWork work, Func<Task<UploadResult>> send);
 
     /// <summary>Deletes what the server has had for a while.</summary>
     internal abstract Task ForgetSentAsync();
 
-    protected void RaiseChanged() => Changed?.Invoke();
+    protected internal void RaiseChanged() => Changed?.Invoke();
     protected void RaiseCaptured(CapturedWork work) => Captured?.Invoke(work);
 }
 
@@ -68,15 +71,16 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
     /// <summary>For how long something that the server has stays on the tablet.</summary>
     public static readonly TimeSpan KeepSentFor = TimeSpan.FromDays(7);
 
-    private readonly Dictionary<Guid, byte[]> _waiting = [];
-    private readonly SemaphoreSlim _writing = new(1, 1);
+    // Several items can be saved at once, but each only by one save at a time: see CapturedWork.Writing.
+    private readonly ConcurrentDictionary<Guid, byte[]> _waiting = [];
     private readonly List<T> _items = [];
+    private long _version;
 
     // One that the rep began and has said nothing on. It is only kept once they do.
     private T? _started;
 
     // Unlike Changed, this also covers edits to existing drafts and changes made during a sync.
-    internal long Version { get; private set; }
+    internal long Version => Interlocked.Read(ref _version);
 
     internal override string Kind => kind;
     internal override IEnumerable<CapturedWork> Work => All;
@@ -98,7 +102,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         (List<T> items, int unreadable) = await files.ReadAsync(repId);
         Close();
         _items.AddRange(items);
-        Version++;
+        Interlocked.Increment(ref _version);
         Unreadable = unreadable;
     }
 
@@ -107,7 +111,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
     public override void Close()
     {
         _items.Clear();
-        Version++;
+        Interlocked.Increment(ref _version);
         (_started, Unreadable, Problem) = (null, 0, null);
     }
 
@@ -127,15 +131,15 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         }
 
         // A render can see the new in-memory values while the file is still being written.
-        Version++;
+        Interlocked.Increment(ref _version);
         string? before = Problem;
         _waiting[item.Id] = files.Serialize(item);
 
         // While one save runs, the rep types on. The next one then has everything since, so the others have nothing to do.
-        await _writing.WaitAsync();
+        await item.Writing.WaitAsync();
         try
         {
-            if (_waiting.Remove(item.Id, out byte[]? content))
+            if (_waiting.TryRemove(item.Id, out byte[]? content))
             {
                 try
                 {
@@ -154,7 +158,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         }
         finally
         {
-            _writing.Release();
+            item.Writing.Release();
             if (isNew || Problem != before)
                 RaiseChanged();
         }
@@ -203,7 +207,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         if (!await KeepAsync(item))
         {
             item.MayHaveArrived = mayHaveArrived;
-            Version++;
+            Interlocked.Increment(ref _version);
             return new UploadResult(UploadStatus.Failed, null);
         }
 
@@ -216,7 +220,6 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
 
         // If this can't be saved, the next Sync sends it again, and the server finds that it has it.
         await KeepAsync(item);
-        RaiseChanged();
         return result;
     }
 
@@ -235,7 +238,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         if (!isSaved)
         {
             (item.State, item.SavedAt, item.Refusal) = before;
-            Version++;
+            Interlocked.Increment(ref _version);
         }
         RaiseChanged();
         return isSaved;
@@ -243,15 +246,15 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
 
     private async Task RemoveAsync(T item)
     {
-        await _writing.WaitAsync();
+        await item.Writing.WaitAsync();
         try
         {
-            _waiting.Remove(item.Id);
+            _waiting.TryRemove(item.Id, out _);
             _items.Remove(item);
-            Version++;
+            Interlocked.Increment(ref _version);
             if (_started == item)
                 _started = null;
-            if (_waiting.Count == 0)
+            if (_waiting.IsEmpty)
                 Problem = null;
             files.Delete(item);
         }
@@ -261,7 +264,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         }
         finally
         {
-            _writing.Release();
+            item.Writing.Release();
         }
     }
 

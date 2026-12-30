@@ -22,6 +22,9 @@ public sealed class CapturedInvitation : LocationWork
     [JsonIgnore] internal override string WebsitePage => "rep/home";
     [JsonIgnore] public override bool GoesByItself => true;
 
+    /// <summary>Each is for another contact, also at the same Location.</summary>
+    [JsonIgnore] internal override object Queue => Id;
+
     /// <summary>There is nothing on it to change.</summary>
     [JsonIgnore] public override bool CanEdit => false;
 

@@ -77,6 +77,12 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     /// <summary>Every request with a Lead, a Prospect, a position or a moved visit, whatever the answer was.</summary>
     public List<(string Path, JsonElement Work)> OthersSent { get; } = [];
 
+    /// <summary>
+    ///     Runs before the API looks at anything that the rep recorded. It can take a while or fail, and it can return what
+    ///     the API answers instead of saving it.
+    /// </summary>
+    public Func<HttpRequestMessage, Task<HttpStatusCode?>>? Uploading { get; set; }
+
     /// <summary>The products that the API says more is ordered of than there is.</summary>
     public Guid[] Oversold { get; set; } = [];
 
@@ -171,6 +177,11 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     {
         if (!IsOnline)
             throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection.");
+
+        if (Uploading is { } uploading && request.Method == HttpMethod.Post &&
+            request.RequestUri!.AbsolutePath is var path && path.StartsWith("/api/v1/staff/rep/", StringComparison.Ordinal) &&
+            !path.EndsWith("/snapshots", StringComparison.Ordinal) && await uploading(request) is { } instead)
+            return new HttpResponseMessage(instead);
 
         switch (request.RequestUri!.AbsoluteUri)
         {

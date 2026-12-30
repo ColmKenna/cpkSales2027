@@ -302,8 +302,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
 
         await SyncAsync();
 
-        Assert.Equal(
-            ["Syncing…", "Sending 1 of 3…", "Sending 2 of 3…", "Sending 3 of 3…", "Syncing…", null], progress);
+        Assert.Equal(["Syncing…", "Sending 1–3 of 3…", "Syncing…", null], progress);
         Assert.Equal(
             ["Call 1", "Call 2", "Call 3"], _tablet.CallsSent.Select(sent => sent.Call.GetProperty("pitchNotes").GetString()));
     }
