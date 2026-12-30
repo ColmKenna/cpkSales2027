@@ -80,6 +80,42 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Should_BatchCaseSensitiveRepsAndRecoverFromAConcurrentInsert()
+    {
+        await MigrateAsync();
+        var recorder = new SqlCommandRecorder();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString).AddInterceptors(recorder).Options);
+        StaffMember[] team =
+        [
+            new("rep-a", "Aoife", null), new("REP-A", "Brian", null),
+            .. Enumerable.Range(1, 18).Select(i => new StaffMember($"rep-{i}", $"Name {i}", null))
+        ];
+        var store = new RepStore(db);
+        await store.SaveRangeAsync(team);
+        Assert.Equal(2, recorder.Commands.Count);
+        recorder.Commands.Clear();
+        await store.SaveRangeAsync(team);
+        Assert.StartsWith("SELECT", Assert.Single(recorder.Commands));
+        Assert.Equal("Aoife", (await db.Reps.AsNoTracking().SingleAsync(rep => rep.Id == "rep-a")).Name);
+        Assert.Equal("Brian", (await db.Reps.AsNoTracking().SingleAsync(rep => rep.Id == "REP-A")).Name);
+
+        bool raced = false;
+        var beforeSave = new BeforeSaveInterceptor(async () =>
+        {
+            if (raced)
+                return;
+            raced = true;
+            await store.SaveAsync(new StaffMember("race", "Before", null));
+        });
+        await using var second = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString).AddInterceptors(beforeSave).Options);
+        await new RepStore(second).SaveRangeAsync([new("race", "After", null), new("another", "Another", null)]);
+        Assert.Equal(22, await db.Reps.CountAsync());
+        Assert.Equal("After", (await db.Reps.AsNoTracking().SingleAsync(rep => rep.Id == "race")).Name);
+    }
+
+    [Fact]
     public async Task Should_SumRoundedBaselinesAcrossDublinMonths()
     {
         await MigrateAsync();

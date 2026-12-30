@@ -261,6 +261,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<Rep>(rep =>
         {
             UseCaseSensitiveCollation(rep.Property(r => r.Id).HasMaxLength(Order.MaxSubjectIdLength));
+            // SQL Server's default tracking comparer ignores case even for this case-sensitive subject key.
+            rep.Property(r => r.Id).Metadata.SetValueComparer(
+                new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<string>(
+                    (left, right) => left == right, id => StringComparer.Ordinal.GetHashCode(id)));
             rep.Property(r => r.Name).HasMaxLength(Rep.MaxNameLength);
             rep.Property(r => r.DiscountPercent).HasPrecision(4, 2);
             rep.Property(r => r.FreeRevision).IsConcurrencyToken();
