@@ -1,41 +1,30 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Pricing;
-using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class PromotionOverlapsTests : IAsyncLifetime
+public sealed class PromotionOverlapsTests : OrderingTestBase
 {
     private const UnitOfMeasure Each = UnitOfMeasure.Each;
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CatalogStore _catalog = null!;
     private PromotionStore _promotions = null!;
     private Guid _spf30;
     private Guid _spf50;
     private Guid _aftersun;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _catalog = new CatalogStore(_db, _clock);
         _spf30 = (await _catalog.TryAddAsync("SPF-30", "SPF30", 10m)).Item!.Id;
         _spf50 = (await _catalog.TryAddAsync("SPF-50", "SPF50", 12m)).Item!.Id;
         _aftersun = (await _catalog.TryAddAsync("AFT-1", "Aftersun", 8m)).Item!.Id;
         _promotions = new PromotionStore(_db, _clock);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Theory]

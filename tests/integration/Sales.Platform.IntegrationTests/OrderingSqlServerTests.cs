@@ -23,10 +23,10 @@ using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Tablet;
-using CapturedOrder = Sales.Api.Features.Tablet.CapturedOrder;
 using Sales.Api.Features.Targets;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
+using CapturedOrder = Sales.Api.Features.Tablet.CapturedOrder;
 
 namespace Sales.Platform.IntegrationTests;
 
@@ -2408,7 +2408,7 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
         await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
             .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
-            .AddInterceptors(new DeleteBeforeSave(() => lists.DeleteAsync(ProductListKind.Attributes, vegan)))
+            .AddInterceptors(new BeforeSaveInterceptor(() => lists.DeleteAsync(ProductListKind.Attributes, vegan)))
             .Options);
 
         SetClassificationStatus status = await new ProductClassificationStore(own)
@@ -2417,16 +2417,6 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         Assert.Equal(SetClassificationStatus.EntryNotAvailable, status);
         Assert.Empty(await lists.ListAsync(ProductListKind.Attributes));
         Assert.Null((await new ProductClassificationStore(db).FindAsync(product))!.SupplierId);
-    }
-
-    private sealed class DeleteBeforeSave(Func<Task> delete) : SaveChangesInterceptor
-    {
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            await delete();
-            return result;
-        }
     }
 
     [Fact]
@@ -4977,17 +4967,5 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         HttpClient client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, identity);
         return client;
-    }
-
-    private sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor
-    {
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            await action();
-            return result;
-        }
     }
 }

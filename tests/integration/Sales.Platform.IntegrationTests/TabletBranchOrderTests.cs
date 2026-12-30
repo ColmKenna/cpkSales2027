@@ -1,6 +1,5 @@
 extern alias Tablet;
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -11,8 +10,8 @@ using Tablet::Sales.Tablet.Core.Branches;
 using Tablet::Sales.Tablet.Core.Work;
 using static Sales.Platform.IntegrationTests.StaffForms;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
-using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 using SnapshotChain = Tablet::Sales.Tablet.Core.Day.SnapshotChain;
+using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 
 namespace Sales.Platform.IntegrationTests;
 
@@ -25,7 +24,7 @@ public sealed class TabletBranchOrderTests(StaffSite site) : IClassFixture<Staff
         (StaffSite.Account rep, int master) = await site.AddRepAsync();
         Guid[] products = await site.AddProductsAsync($"Balm {master}", $"Gauze {master}");
         int[] branches = await AddBranchesAsync(master, $"Arklow {master}", $"Bray {master}", $"Carlow {master}");
-        await UseAsync(db =>
+        await site.WithDbAsync(db =>
         {
             db.AgreedRanges.Add(new AgreedRange
             {
@@ -73,7 +72,7 @@ public sealed class TabletBranchOrderTests(StaffSite site) : IClassFixture<Staff
         SentWork merged = await site.SendAcceptedAsync(second, rep);
         Assert.Equal(["OrderMerged"], merged.Changes);
         Assert.NotNull(SentWork.Describe("OrderMerged", order.Kind));
-        Assert.Equal(1, await UseAsync(db => db.MultiBranchOrders.CountAsync(o => o.MasterLocationId == master)));
+        Assert.Equal(1, await site.WithDbAsync(db => db.MultiBranchOrders.CountAsync(o => o.MasterLocationId == master)));
     }
 
     [Fact]
@@ -81,7 +80,7 @@ public sealed class TabletBranchOrderTests(StaffSite site) : IClassFixture<Staff
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         Guid[] products = await site.AddProductsAsync($"Balm {location}", $"Tea {location}");
-        await UseAsync(db => db.CatalogItems.Where(item => item.Id == products[0]).ExecuteUpdateAsync(item => item
+        await site.WithDbAsync(db => db.CatalogItems.Where(item => item.Id == products[0]).ExecuteUpdateAsync(item => item
             .SetProperty(i => i.MarkedAs, ProductAvailability.RunOut)
             .SetProperty(i => i.RunOutQuantity, 10m)
             .SetProperty(i => i.RunOutSinceUtc, DateTimeOffset.UtcNow.AddDays(-1))));
@@ -93,11 +92,11 @@ public sealed class TabletBranchOrderTests(StaffSite site) : IClassFixture<Staff
         SentWork sent = await site.SendAcceptedAsync(order, rep);
 
         Assert.Equal(products[0], Assert.Single(sent.OversoldIds));
-        Assert.Equal(15m, await UseAsync(db =>
+        Assert.Equal(15m, await site.WithDbAsync(db =>
             db.LocationOrderLines.Where(line => line.ProductId == products[0]).SumAsync(line => line.Quantity)));
 
         // Once accepted, Head Office divides what there is.
-        await UseAsync(db => db.LocationOrders.Where(o => o.LocationId == location)
+        await site.WithDbAsync(db => db.LocationOrders.Where(o => o.LocationId == location)
             .ExecuteUpdateAsync(o => o.SetProperty(x => x.SubmittedAtUtc, DateTimeOffset.UtcNow.AddDays(-1))));
         await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
             await scope.ServiceProvider.GetRequiredService<OrderAcceptanceStore>().AcceptDueAsync();
@@ -146,11 +145,5 @@ public sealed class TabletBranchOrderTests(StaffSite site) : IClassFixture<Staff
         }
 
         return [.. branches];
-    }
-
-    private async Task<T> UseAsync<T>(Func<OrderingDbContext, Task<T>> use)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await use(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
     }
 }

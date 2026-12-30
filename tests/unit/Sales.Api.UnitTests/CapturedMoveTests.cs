@@ -15,7 +15,7 @@ namespace Sales.Api.UnitTests;
 ///     scheduled for Friday, and Colm syncs. At 10:00 they move it to Saturday without a connection. Whatever happens at the
 ///     office happens at 11:00, and the move arrives at 12:00.
 /// </summary>
-public sealed class CapturedMoveTests(ITestOutputHelper output) : IAsyncLifetime
+public sealed class CapturedMoveTests(ITestOutputHelper output) : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
@@ -23,8 +23,6 @@ public sealed class CapturedMoveTests(ITestOutputHelper output) : IAsyncLifetime
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
     private readonly Guid _snapshot = Guid.NewGuid(), _submission = Guid.NewGuid();
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private VisitScheduleStore _schedule = null!;
     private AbsenceVisitStore _decisions = null!;
@@ -33,10 +31,9 @@ public sealed class CapturedMoveTests(ITestOutputHelper output) : IAsyncLifetime
     private ManagedAreaStore _areas = null!;
     private int _shop, _visit, _region;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         var workingDays = new RepWorkingDayStore(_db, reps);
@@ -61,12 +58,6 @@ public sealed class CapturedMoveTests(ITestOutputHelper output) : IAsyncLifetime
         });
         await _db.SaveChangesAsync();
         _clock.Advance(TimeSpan.FromHours(2));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

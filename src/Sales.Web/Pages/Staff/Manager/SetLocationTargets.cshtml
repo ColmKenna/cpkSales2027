@@ -22,56 +22,12 @@
     <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-everywhere="@everywhere" aria-current="page">Location targets</a>
 </nav>
 
-<section class="card" id="target-period">
-    <h2>@period.Title</h2>
-    <p>@period.RangeText</p>
-    <nav class="tabs" aria-label="Period length">
-        <a asp-page="./SetLocationTargets"
-           asp-route-period="@(period.IsQuarter ? period.Code : period.AlternateModeCode)"
-           asp-route-search="@data.Search"
-           asp-route-everywhere="@everywhere"
-           asp-route-onlyTargeted="@onlyTargeted"
-           aria-current="@(period.IsQuarter ? "page" : null)">Quarters</a>
-        <a asp-page="./SetLocationTargets"
-           asp-route-period="@(period.IsQuarter ? period.AlternateModeCode : period.Code)"
-           asp-route-search="@data.Search"
-           asp-route-everywhere="@everywhere"
-           asp-route-onlyTargeted="@onlyTargeted"
-           aria-current="@(period.IsQuarter ? null : "page")">Months</a>
-    </nav>
-    <div class="actions">
-        @if (period.PreviousCode is { } prevCode)
-        {
-            <a class="btn btn-secondary"
-               asp-page="./SetLocationTargets"
-               asp-route-period="@prevCode"
-               asp-route-search="@data.Search"
-               asp-route-everywhere="@everywhere"
-               asp-route-onlyTargeted="@onlyTargeted">Previous: @period.PreviousTitle</a>
-        }
-        @if (period.NextCode is { } nextCode)
-        {
-            <a class="btn btn-secondary"
-               asp-page="./SetLocationTargets"
-               asp-route-period="@nextCode"
-               asp-route-search="@data.Search"
-               asp-route-everywhere="@everywhere"
-               asp-route-onlyTargeted="@onlyTargeted">Next: @period.NextTitle</a>
-        }
-    </div>
-    @if (hasArea)
-    {
-        <p>Your area: <strong>@string.Join("; ", data.Area.Select(area => area.FullName))</strong>. <a asp-page="./MyArea">Change your area</a></p>
-        <nav class="tabs" aria-label="Area">
-            <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-search="@data.Search" asp-route-onlyTargeted="@onlyTargeted" asp-route-everywhere="" aria-current="@(data.Everywhere ? null : "page")">My area</a>
-            <a asp-page="./SetLocationTargets" asp-route-period="@period.Code" asp-route-search="@data.Search" asp-route-onlyTargeted="@onlyTargeted" asp-route-everywhere="true" aria-current="@(data.Everywhere ? "page" : null)">Everywhere</a>
-        </nav>
-    }
-    else
-    {
-        <p>You have not chosen your area, so all customer Locations are shown. <a asp-page="./MyArea">Choose your area</a></p>
-    }
-</section>
+<partial name="_TargetPeriod" model="@(new TargetPeriodView("./SetLocationTargets", period, data.Everywhere)
+         {
+             Area = data.Area,
+             Subject = "customer Locations",
+             Keeps = new() { ["search"] = data.Search, ["onlyTargeted"] = onlyTargeted }
+         })" />
 
 <section class="card" id="location-filters">
     <h2>Find a Location</h2>

@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -129,13 +128,6 @@ public sealed class WatchedProductTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Equal(productPage, await RedirectAsync(
             PostAsync(headOffice, $"{productPage}?handler=Watch", form, ("WatchedNote", note))));
         return await ReadAsync(headOffice, productPage);
-    }
-
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
     }
 
     private async Task<int> SubmitOrderAsync(

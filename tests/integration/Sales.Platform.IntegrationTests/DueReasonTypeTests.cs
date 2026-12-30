@@ -1,8 +1,5 @@
-using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Sales.Api.Auth;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
@@ -144,8 +141,6 @@ public sealed class DueReasonTypeTests(StaffSite site) : IClassFixture<StaffSite
         // There is no way to delete one.
         await AssertStatusAsync(HttpStatusCode.MethodNotAllowed, api.DeleteAsync($"{Endpoint}/1"));
     }
-
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static Task<HttpResponseMessage> SaveAsync(
         HttpClient browser, string html, string name, string icon, string colour, int? id = null) =>

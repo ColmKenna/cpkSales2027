@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -11,44 +10,33 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class HeadOfficeOrderStoreTests : IAsyncLifetime
+public sealed class HeadOfficeOrderStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
     private readonly FakeTimeProvider _clock = new(Morning);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private HeadOfficeOrderStore _store = null!;
     private ProductStockStore _stock = null!;
     private AllocationReleaseStore _releases = null!;
     private int _shop;
     private Guid _product;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new HeadOfficeOrderStore(_db, TestCutOff.At(17, _clock), new BusinessCalendar(_clock));
         _stock = new ProductStockStore(_db, _clock);
         _releases = new AllocationReleaseStore(
             _db, new AllocationViewService(_db, new StockShortfallQueryService(_db)), _clock);
 
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
         await new RepStore(_db).SaveAsync(new StaffMember(Colm, "Colm", null));
         _product = (await new CatalogStore(_db, _clock).TryAddAsync("BASE-1", "Base Cream", 10m)).Item!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

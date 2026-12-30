@@ -5,29 +5,20 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class CustomerStoreTests : IAsyncLifetime
+public sealed class CustomerStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CustomerStore _store = null!;
     private int _regionId;
     private int _countyId;
     private TownSummary _rathdrum = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new CustomerStore(_db);
         _regionId = await AddPlaceAsync("Leinster");
         _countyId = await AddPlaceAsync("Wicklow", _regionId);
         _rathdrum = await AddTownAsync("Rathdrum");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

@@ -7,31 +7,22 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RestrictionPermissionStoreTests : IAsyncLifetime
+public sealed class RestrictionPermissionStoreTests : OrderingTestBase
 {
     private const string Colm = "colm";
     private const string Aoife = "aoife";
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private RestrictionGroupStore _groups = null!;
     private RestrictionPermissionStore _permissions = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _groups = new RestrictionGroupStore(_db);
         _permissions = new RestrictionPermissionStore(_db);
         var reps = new RepStore(_db);
         await reps.SaveAsync(new StaffMember(Colm, "Colm", null));
         await reps.SaveAsync(new StaffMember(Aoife, "Aoife", null));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -169,9 +160,7 @@ public sealed class RestrictionPermissionStoreTests : IAsyncLifetime
     private async Task<int> AddLocationAsync()
     {
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         return (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;

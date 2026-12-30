@@ -1,34 +1,24 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class PriceTierStoreTests : IAsyncLifetime
+public sealed class PriceTierStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private PriceTierStore _store = null!;
     private Guid _spf30;
     private Guid _balm;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new PriceTierStore(_db);
         var catalog = new CatalogStore(_db, TimeProvider.System);
         _spf30 = (await catalog.TryAddAsync("SUN-200", "SPF30", 10m)).Item!.Id;
         _balm = (await catalog.TryAddAsync("SUN-300", "Balm", 12.35m)).Item!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Theory]

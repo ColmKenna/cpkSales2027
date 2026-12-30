@@ -10,7 +10,7 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class DespatchStoreTests : IAsyncLifetime
+public sealed class DespatchStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Office = "office-aoife";
@@ -20,32 +20,21 @@ public sealed class DespatchStoreTests : IAsyncLifetime
 
     // Half past midnight on the 12th in Ireland, which is still the 11th in UTC.
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 11, 23, 30, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private int _shop;
     private Guid _cream;
     private Guid _plasters;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
         await new RepStore(_db).SaveAsync(new StaffMember(Colm, "Colm", null));
         Guid[] products = await _db.CatalogItems.OrderBy(item => item.Sku).Select(item => item.Id).Take(2).ToArrayAsync();
         (_cream, _plasters) = (products[0], products[1]);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

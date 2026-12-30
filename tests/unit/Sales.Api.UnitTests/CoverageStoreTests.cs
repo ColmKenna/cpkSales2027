@@ -7,14 +7,12 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class CoverageStoreTests : IAsyncLifetime
+public sealed class CoverageStoreTests : OrderingTestBase
 {
     private static readonly StaffMember Colm = new("rep-colm", "Colm", "colm@example.com");
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", "aoife@example.com");
     private static readonly StaffMember Brian = new("rep-brian", "Brian", "brian@example.com");
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _store = null!;
     private PlaceKey _leinster;
     private PlaceKey _wicklow;
@@ -22,10 +20,9 @@ public sealed class CoverageStoreTests : IAsyncLifetime
     private PlaceKey _arklow;
     private int _customerId;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = StoreOn(_db);
         var geography = new GeographyStore(_db);
         _leinster = new PlaceKey(CoverageLevel.Region, (await geography.AddAsync("Leinster", null, null)).Place!.Id);
@@ -37,12 +34,6 @@ public sealed class CoverageStoreTests : IAsyncLifetime
 
         async Task<PlaceKey> AddTownAsync(string name) =>
             new(CoverageLevel.Town, (await geography.AddAsync(name, _leinster.Id, _wicklow.Id)).Place!.Id);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

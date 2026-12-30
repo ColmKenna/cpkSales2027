@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -14,7 +13,7 @@ namespace Sales.Api.UnitTests;
 ///     Colm syncs at 9:00 on Thursday 8 October and builds an order at 10:00 for branches of a chain, without a connection.
 ///     Whatever happens on the website happens at 11:00, just before the order arrives.
 /// </summary>
-public sealed class BranchOrderHandoverTests : IAsyncLifetime
+public sealed class BranchOrderHandoverTests : OrderingTestBase
 {
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
@@ -22,22 +21,17 @@ public sealed class BranchOrderHandoverTests : IAsyncLifetime
 
     private readonly FakeTimeProvider _clock = new(Ten.AddHours(-1));
     private readonly Guid _snapshot = Guid.NewGuid(), _submission = Guid.NewGuid();
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private MultiBranchOrderStore _website = null!;
     private BranchOrderHandoverStore _handovers = null!;
     private int _customer, _town, _master, _arklow, _bray, _carlow;
     private Guid _balm, _gauze;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        _town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        _town = await geography.AddTownAsync("Rathdrum");
         _customer = (await new CustomerStore(_db).AddAsync("Murphy Group"))!.Id;
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
         var calendar = new BusinessCalendar(_clock);
@@ -58,12 +52,6 @@ public sealed class BranchOrderHandoverTests : IAsyncLifetime
         });
         await _db.SaveChangesAsync();
         _clock.Advance(TimeSpan.FromHours(2));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

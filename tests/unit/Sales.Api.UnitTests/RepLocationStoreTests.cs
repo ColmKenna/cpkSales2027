@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -8,15 +7,13 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RepLocationStoreTests : IAsyncLifetime
+public sealed class RepLocationStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
     private readonly FakeTimeProvider _clock = new(Morning);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private RepLocationStore _store = null!;
     private CoverageStore _coverage = null!;
     private PlaceKey _leinster;
@@ -24,10 +21,9 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
     private PlaceKey _rathdrum;
     private PlaceKey _arklow;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
         _store = new RepLocationStore(
@@ -48,12 +44,6 @@ public sealed class RepLocationStoreTests : IAsyncLifetime
 
         async Task<PlaceKey> AddTownAsync(string name) =>
             new(CoverageLevel.Town, (await geography.AddAsync(name, _leinster.Id, _wicklow.Id)).Place!.Id);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

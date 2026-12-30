@@ -1,36 +1,24 @@
-using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class DirectoryTypeStoreTests : IAsyncLifetime
+public sealed class DirectoryTypeStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private DirectoryTypeStore _store = null!;
     private int _customer;
     private int _location;
 
     public static TheoryData<int> Kinds => [(int)DirectoryTypeKind.Locations, (int)DirectoryTypeKind.Contacts];
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new DirectoryTypeStore(_db);
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         _customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _location = (await customers.AddLocationAsync(_customer, "Murphy's Rathdrum", town)).Location!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Theory]

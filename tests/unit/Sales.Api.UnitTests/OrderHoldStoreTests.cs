@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -10,43 +9,32 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class OrderHoldStoreTests : IAsyncLifetime
+public sealed class OrderHoldStoreTests : OrderingTestBase
 {
     // Wednesday 1 July 2026, 10:00 Irish time (09:00 UTC) — cut-off is 17:00 Irish time (16:00 UTC).
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
     private readonly FakeTimeProvider _clock = new(Morning);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private OrderCutOff _cutOff = null!;
     private OrderAcceptanceStore _acceptance = null!;
     private OrderHoldStore _store = null!;
     private int _location;
     private Guid _product;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _cutOff = TestCutOff.At(17, _clock);
         _acceptance = new OrderAcceptanceStore(_db, _cutOff, _clock);
         _store = new OrderHoldStore(_db, _cutOff, _acceptance, _clock);
 
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _location = (await customers.AddLocationAsync(customer, "Murphy's", town)).Location!.Id;
         _db.Reps.Add(new Rep { Id = "rep-a", Name = "Aoife", FreePerMonth = 10 });
         await _db.SaveChangesAsync();
         _product = (await new CatalogStore(_db, _clock).TryAddAsync("SUN-1", "SPF30", 10m)).Item!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

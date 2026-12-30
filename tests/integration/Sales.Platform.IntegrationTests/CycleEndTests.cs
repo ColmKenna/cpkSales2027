@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -66,7 +64,7 @@ public sealed partial class CycleEndTests(StaffSite site) : IClassFixture<StaffS
         // A mistake can be put right.
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{Page}?handler=Change", page,
             ("visitId", $"{visits[1]}"), ("decision", "KeepOverdue")));
-        Assert.Equal(2, Regex.Count(await ReadAsync(browser, Page), "Keep overdue instead"));
+        Assert.Equal(2, KeepOverduePattern().Count(await ReadAsync(browser, Page)));
 
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, Page, page, Choice(0, "Done", "")));
         await AssertStatusAsync(HttpStatusCode.BadRequest,
@@ -120,8 +118,6 @@ public sealed partial class CycleEndTests(StaffSite site) : IClassFixture<StaffS
         await AssertStatusAsync(HttpStatusCode.BadRequest,
             other.PutAsJsonAsync(Endpoint, new { visits = new[] { new { visitId = visit } } }));
     }
-
-    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
     /// <param name="daysBefore">How long before the digest its last day was.</param>
     private async Task<int> AddVisitAsync(int shop, int daysBefore)

@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
@@ -12,15 +11,13 @@ namespace Sales.Api.UnitTests;
 ///     Colm owns Murphy's, where a recurring visit is due from Monday 5 to Sunday 11 October. It is Thursday 8 October.
 ///     Fiona asks for a one-off visit from today to Friday 16, unless a test says otherwise.
 /// </summary>
-public sealed class OneOffStoreTests : IAsyncLifetime
+public sealed class OneOffStoreTests : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private BusinessCalendar _calendar = null!;
     private LocationSetupStore _setups = null!;
     private RepWorkingDayStore _workingDays = null!;
@@ -34,10 +31,9 @@ public sealed class OneOffStoreTests : IAsyncLifetime
     private RepLocationStore _locations = null!;
     private int _shop, _customer, _recurring;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _calendar = new BusinessCalendar(_clock);
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
@@ -55,9 +51,7 @@ public sealed class OneOffStoreTests : IAsyncLifetime
             _db, _coverage, new LocationPositionStore(_db, _coverage, _clock),
             new TemporaryClosureStore(_db, _coverage, _clock), products,
             new ChainStore(_db, _coverage, products, _calendar), _calendar);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         _customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(_customer, "Murphy's", town)).Location!.Id;
@@ -69,12 +63,6 @@ public sealed class OneOffStoreTests : IAsyncLifetime
         _db.VisitDues.Add(recurring);
         await _db.SaveChangesAsync();
         _recurring = recurring.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

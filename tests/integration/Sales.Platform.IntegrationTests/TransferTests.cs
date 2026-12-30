@@ -1,10 +1,8 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using static Sales.Platform.IntegrationTests.StaffForms;
@@ -20,9 +18,6 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     private const string Page = "/manager/territories/transfer";
 
     private sealed record Area(int RegionId, int WicklowId, int KildareId, int RathdrumId);
-
-    [GeneratedRegex(@"<input type=""hidden"" name=""(\w+)"" value=""([^""]*)""")]
-    private static partial Regex HiddenField();
 
     [Fact]
     public async Task Should_ExpandCountiesAndMoveTheRegionWithTheLast_When_TransferringAreas()
@@ -174,7 +169,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
 
         await AssertStatusAsync(
             HttpStatusCode.Conflict, api.PostAsJsonAsync(Transfers, valid with { fromRepId = "nobody" }));
-        Assert.Equal(1, await WithDbAsync(db => db.TerritoryAssignments.CountAsync(a =>
+        Assert.Equal(1, await site.WithDbAsync(db => db.TerritoryAssignments.CountAsync(a =>
             a.CountyId == area.WicklowId)));
     }
 
@@ -192,14 +187,6 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
 
     private static string Text(string html) => VisibleText(html, decode: true);
 
-    /// <summary>The hidden fields of the form that confirms the transfer, which comes last.</summary>
-    private static (string, string)[] Hidden(string html) =>
-    [
-        .. HiddenField().Matches(html[html.IndexOf(@"id=""impact""", StringComparison.Ordinal)..])
-            .Where(field => !field.Groups[1].Value.StartsWith("__", StringComparison.Ordinal))
-            .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
-    ];
-
     private static Task<string> PreviewAsync(
         HttpClient browser, string html, StaffSite.Account from, StaffSite.Account to, params string[] places) =>
         PostPageAsync(browser, $"{Page}?handler=Preview", html,
@@ -214,12 +201,6 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
         return await browser.GetStringAsync(confirmed.Headers.Location);
     }
 
-    private async Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
-
     private async Task AssignAsync(PlaceKey place, StaffSite.Account rep)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
@@ -227,7 +208,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
         await store.AssignFromPreviewAsync(place, new StaffMember(rep.Subject, rep.Name!, rep.Email));
     }
 
-    private Task<bool> AddLocationAsync(int townId) => WithDbAsync(async db =>
+    private Task<bool> AddLocationAsync(int townId) => site.WithDbAsync(async db =>
     {
         var customers = new CustomerStore(db);
         int customer = (await customers.AddAsync($"Murphy {Guid.NewGuid():N}"))!.Id;
@@ -238,7 +219,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     /// <summary>Wicklow has Rathdrum with 2 locations and Arklow with 1. Kildare has Naas with 1.</summary>
     private async Task<Area> AddAreaAsync()
     {
-        (Area area, int arklow, int naas) = await WithDbAsync(async db =>
+        (Area area, int arklow, int naas) = await site.WithDbAsync(async db =>
         {
             var geography = new GeographyStore(db);
             int region = (await geography.AddAsync($"Leinster {Guid.NewGuid():N}", null, null)).Place!.Id;

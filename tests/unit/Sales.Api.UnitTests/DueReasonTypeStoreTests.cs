@@ -1,26 +1,16 @@
-using Sales.Api.Data;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
 /// <summary>Every database starts with four types, of which "Order deadline" is 1.</summary>
-public sealed class DueReasonTypeStoreTests : IAsyncLifetime
+public sealed class DueReasonTypeStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private DueReasonTypeStore _store = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new DueReasonTypeStore(_db);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

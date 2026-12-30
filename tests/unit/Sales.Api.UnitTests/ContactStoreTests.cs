@@ -3,32 +3,21 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class ContactStoreTests : IAsyncLifetime
+public sealed class ContactStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private ContactStore _store = null!;
     private int _townId;
     private int _murphyId;
     private int _rathdrumId;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new ContactStore(_db);
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        _townId = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        _townId = await geography.AddTownAsync("Rathdrum");
         _murphyId = await AddCustomerAsync("Murphy Group");
         _rathdrumId = await AddLocationAsync(_murphyId, "Murphy's Rathdrum");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

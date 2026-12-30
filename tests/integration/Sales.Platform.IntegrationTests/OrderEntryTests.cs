@@ -368,13 +368,6 @@ public sealed class OrderEntryTests(StaffSite site) : IClassFixture<StaffSite>
         ("Reviewed[0].UnitPrice", "1.00")
     ];
 
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
-
     private static Task StartAsync(HttpClient api, int location, Guid product) => AssertStatusAsync(
         HttpStatusCode.OK,
         api.PostAsJsonAsync(

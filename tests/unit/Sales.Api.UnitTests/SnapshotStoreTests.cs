@@ -50,9 +50,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_PersistSnapshotWithLocationsHistoryLowStockProfilesChainsAndReplacements_When_TakingSnapshot()
     {
-        int region = (await _geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await _geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await _geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int town = await _geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         int master = (await customers.AddLocationAsync(customer, "Master HQ", town)).Location!.Id;

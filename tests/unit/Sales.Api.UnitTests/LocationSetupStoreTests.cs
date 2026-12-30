@@ -1,17 +1,14 @@
 using Microsoft.EntityFrameworkCore;
-using Sales.Api.Data;
 using Sales.Api.Features;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class LocationSetupStoreTests : IAsyncLifetime
+public sealed class LocationSetupStoreTests : OrderingTestBase
 {
     private static readonly LocationSetup Empty = new(null, [], null);
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private LocationSetupStore _store = null!;
     private int _town;
     private int _murphy;
@@ -21,15 +18,12 @@ public sealed class LocationSetupStoreTests : IAsyncLifetime
     private int _rural;
     private int _pharmacy;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new LocationSetupStore(_db);
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        _town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        _town = await geography.AddTownAsync("Rathdrum");
         _murphy = (await new CustomerStore(_db).AddAsync("Murphy Group"))!.Id;
         _rathdrum = await AddLocationAsync(_murphy, "Murphy's Rathdrum");
         _arklow = await AddLocationAsync(_murphy, "Murphy's Arklow");
@@ -37,12 +31,6 @@ public sealed class LocationSetupStoreTests : IAsyncLifetime
         _large = (await profiles.AddAsync("Large pharmacy"))!.Id;
         _rural = (await profiles.AddAsync("Rural"))!.Id;
         _pharmacy = (await new DirectoryTypeStore(_db).AddAsync(DirectoryTypeKind.Locations, "Pharmacy"))!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

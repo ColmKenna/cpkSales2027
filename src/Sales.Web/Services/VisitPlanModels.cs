@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Sales.Web.Services;
 
 /// <summary>What a Sales Manager set for one location itself. Null leaves that part to its Location Profiles.</summary>

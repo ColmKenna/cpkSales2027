@@ -1,8 +1,10 @@
+using System.Net;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Sales.Web.Services;
 
-/// <summary>Puts what is wrong with the quantities of a <see cref="BranchQuantityForm" /> on a page.</summary>
+/// <summary>Says what is wrong with the quantities of a <see cref="BranchQuantityForm" />, on a page or to the grid.</summary>
 internal static class BranchQuantityProblems
 {
     /// <summary>Adds what is wrong with the quantities. Returns false when nothing is.</summary>
@@ -21,6 +23,10 @@ internal static class BranchQuantityProblems
             .Prepend((Key: BranchQuantityForm.AllKey, Name: "All"))
             .Where(column => state[column.Key] is { Errors.Count: > 0 })
             .Select(column => $"{column.Name}: {state[column.Key]!.Errors[0].ErrorMessage}."))}";
+
+    /// <summary>Tells the script of the grid that a row was not saved, and whether sending it again may help.</summary>
+    internal static JsonResult RowProblem(HttpStatusCode? status, string problem, bool canRetry = false) =>
+        new(new { problem, canRetry }) { StatusCode = (int?)status };
 }
 
 /// <summary>What the page shows to enter the quantities of one product for every branch, and for some their own.</summary>

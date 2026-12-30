@@ -117,10 +117,4 @@ public sealed class DiscontinuingProductTests(StaffSite site) : IClassFixture<St
         return await ReadAsync(headOffice, productPage);
     }
 
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
 }

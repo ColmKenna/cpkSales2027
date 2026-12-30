@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.WebUtilities;
 using Sales.Web.Services;
+using static Sales.Web.Services.BranchQuantityProblems;
 
 namespace Sales.Web.Pages.Customer;
 
@@ -300,15 +301,7 @@ public sealed class BranchesModel(BuyerClient api) : BuyerPageModel(api)
     /// <summary>The route values for a specific page cursor on the current search.</summary>
     internal Dictionary<string, string> HereAt(string? cursor, Guid? productId = null)
     {
-        Dictionary<string, string> values = AtStep(Step ?? ProductsStep);
-        if (!string.IsNullOrWhiteSpace(Search))
-            values["search"] = Search;
-        if (CategoryId is { } categoryId)
-            values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
-        if (RangeId is { } rangeId)
-            values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
-        if (!string.IsNullOrEmpty(cursor))
-            values["cursor"] = cursor;
+        Dictionary<string, string> values = AtStep(Step ?? ProductsStep).WithSearch(Search, CategoryId, RangeId, cursor);
         if (productId is { } id)
             values["productId"] = id.ToString();
         return values;
@@ -331,9 +324,6 @@ public sealed class BranchesModel(BuyerClient api) : BuyerPageModel(api)
         Guid productId, decimal forAll, List<BranchQuantityDto> adjustments) =>
         PostAsync($"order/lines/{productId}", new { quantity = forAll, unit = OrderUnit ?? Units.Each, adjustments });
 
-    private static JsonResult RowProblem(HttpStatusCode status, string problem, bool canRetry = false) =>
-        new(new { problem, canRetry }) { StatusCode = (int)status };
-
     /// <summary>Says what is wrong with the quantities of a row, and in which column.</summary>
     private async Task<JsonResult> RefuseRowAsync()
     {
@@ -341,7 +331,7 @@ public sealed class BranchesModel(BuyerClient api) : BuyerPageModel(api)
         if (page is not (null or PageResult))
             return RowProblem(HttpStatusCode.ServiceUnavailable, "Not saved. Reload this page.");
         return RowProblem(HttpStatusCode.BadRequest, page is not null
-            ? BranchQuantityProblems.DescribeProblems(ModelState, Order.ChosenBranches)
+            ? DescribeProblems(ModelState, Order.ChosenBranches)
             : Product is null ? "Not saved, because this can't be ordered now." : RefusedLine);
     }
 

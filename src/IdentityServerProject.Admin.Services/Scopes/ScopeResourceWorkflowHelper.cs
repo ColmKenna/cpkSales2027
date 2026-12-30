@@ -105,6 +105,25 @@ internal static class ScopeResourceWorkflowHelper
         return null;
     }
 
+    /// <summary>
+    ///     Saves what changed, then clears the caches that hold it, and only then records that it succeeded, so
+    ///     neither the caches nor the audit log are ahead of the database.
+    /// </summary>
+    public static async Task SaveAndAuditAsync(
+        ConfigurationDbContext dbContext,
+        IConfigurationStoreCacheInvalidator cacheInvalidator,
+        CategoryAuditHelper audit,
+        AuditAction action,
+        string name,
+        string targetName,
+        string details,
+        CancellationToken cancellationToken)
+    {
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
+        await audit.AuditSucceededAsync(action, name, targetName, details, cancellationToken);
+    }
+
     public static async Task<TResult> DeleteScopedResourceAsync<TEntity, TResult>(
         ConfigurationDbContext dbContext,
         IScopeUsageService scopeUsageService,

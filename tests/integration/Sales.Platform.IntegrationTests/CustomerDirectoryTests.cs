@@ -447,7 +447,7 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         string first = await browser.GetStringAsync($"/head-office/customers/{customerId}");
         Assert.Contains("Shop 50", first);
         Assert.DoesNotContain("Shop 51", first);
-        string next = NextPageLink().Match(first).Groups[1].Value;
+        string next = NextPageLink(first);
         Assert.NotEmpty(next);
 
         string last = await browser.GetStringAsync(WebUtility.HtmlDecode(next));
@@ -456,9 +456,6 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         Assert.DoesNotContain("Shop 50", last);
         Assert.DoesNotContain("Next page", last);
     }
-
-    [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]
-    private static partial Regex NextPageLink();
 
     [GeneratedRegex(@"<form method=""post""[^>]*action=""(/head-office/customers/[^""]*)""")]
     private static partial Regex LocationForm();

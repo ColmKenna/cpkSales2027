@@ -1,35 +1,28 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 using Sales.Platform.IntegrationTests;
-using Sales.Web.Services;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class PriceOverrideTests : IAsyncLifetime
+public sealed class PriceOverrideTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private DraftOrderStore _store = null!;
     private int _shop;
     private Guid _spf30;
     private Guid _balm;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
@@ -43,12 +36,6 @@ public sealed class PriceOverrideTests : IAsyncLifetime
         _store = new DraftOrderStore(
             _db, coverage, new RepProductStore(_db, TimeProvider.System), TestCutOff.FarAway(), TimeProvider.System);
         await AllowAsync(10m);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Theory]

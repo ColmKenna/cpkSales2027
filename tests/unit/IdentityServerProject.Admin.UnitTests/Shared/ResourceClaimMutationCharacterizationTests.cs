@@ -454,18 +454,6 @@ public sealed class ResourceClaimMutationCharacterizationTests : IDisposable
         _steps.Clear();
     });
 
-    private sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor
-    {
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            await action();
-            return result;
-        }
-    }
-
     private sealed class FailingSaveInterceptor : SaveChangesInterceptor
     {
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(

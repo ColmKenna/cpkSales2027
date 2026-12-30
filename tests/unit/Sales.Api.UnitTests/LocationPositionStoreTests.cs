@@ -11,7 +11,7 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class LocationPositionStoreTests : IAsyncLifetime
+public sealed class LocationPositionStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
@@ -23,32 +23,21 @@ public sealed class LocationPositionStoreTests : IAsyncLifetime
     private static readonly GeoPosition Arklow = new(52.7941, -6.1649);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 7, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private GeographyStore _geography = null!;
     private CoverageStore _coverage = null!;
     private LocationPositionStore _store = null!;
     private int _town;
     private int _shop;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, _geography, new RepStore(_db), _clock);
         _store = new LocationPositionStore(_db, _coverage, _clock);
-        int region = (await _geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await _geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        _town = (await _geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        _town = await _geography.AddTownAsync("Rathdrum");
         _shop = await AddLocationAsync("Murphy's Rathdrum");
         await AssignAsync(_shop, Colm);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

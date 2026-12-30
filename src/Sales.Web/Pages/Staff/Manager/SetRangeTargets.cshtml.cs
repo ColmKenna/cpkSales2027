@@ -33,15 +33,7 @@ public sealed class SetRangeTargetsModel(ManagerClient api) : StaffDataPageModel
         if (!string.IsNullOrWhiteSpace(Period) && !TargetPeriod.TryParse(Period, out _))
             return NotFound();
 
-        ApiCallResult<RepRangeTargetSheetDto> result = await ReadAccessAsync(
-            api.GetRepRangeTargetsAsync(RangeId, Period, Everywhere, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        Sheet = result.Value;
-        Rows = TargetFormRows.FromReps(Sheet.Reps);
-        Totals = TargetFormRows.ComputeTotals(Rows);
-        return Page();
+        return await ShowAsync(RangeId, Period, keepPostedRows: false, cancellationToken);
     }
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
@@ -54,7 +46,7 @@ public sealed class SetRangeTargetsModel(ManagerClient api) : StaffDataPageModel
         ProblemMessage = problem;
 
         if (!ModelState.IsValid)
-            return await ReloadAsync(rangeId, period.Code, keepPostedRows: true, cancellationToken);
+            return await ShowAsync(rangeId, period.Code, keepPostedRows: true, cancellationToken);
 
         ApiCallResult<SavedRepRangeTargetsDto> saved = await ReadAccessAsync(
             api.SaveRepRangeTargetsAsync(rangeId, period.Code, payload, cancellationToken));
@@ -73,7 +65,7 @@ public sealed class SetRangeTargetsModel(ManagerClient api) : StaffDataPageModel
         if (saved.StatusCode == HttpStatusCode.Conflict)
         {
             ProblemMessage = "This Range is archived, so its targets cannot be edited.";
-            return await ReloadAsync(rangeId, period.Code, keepPostedRows: false, cancellationToken);
+            return await ShowAsync(rangeId, period.Code, keepPostedRows: false, cancellationToken);
         }
 
         return StaffAccessFilter.Failure(saved.StatusCode);
@@ -102,21 +94,21 @@ public sealed class SetRangeTargetsModel(ManagerClient api) : StaffDataPageModel
         {
             ConfirmCarryForward = true;
             ProblemMessage = "Could not carry forward targets for this Range. It may be archived or have no targets in the previous period.";
-            return await ReloadAsync(rangeId, period.Code, keepPostedRows: false, cancellationToken);
+            return await ShowAsync(rangeId, period.Code, keepPostedRows: false, cancellationToken);
         }
 
         return StaffAccessFilter.Failure(result.StatusCode);
     }
 
-    private async Task<IActionResult> ReloadAsync(
-        int rangeId, string periodCode, bool keepPostedRows, CancellationToken cancellationToken)
+    private async Task<IActionResult> ShowAsync(
+        int? rangeId, string? periodCode, bool keepPostedRows, CancellationToken cancellationToken)
     {
-        ApiCallResult<RepRangeTargetSheetDto> reload = await ReadAccessAsync(
+        ApiCallResult<RepRangeTargetSheetDto> result = await ReadAccessAsync(
             api.GetRepRangeTargetsAsync(rangeId, periodCode, Everywhere, cancellationToken));
-        if (reload.Value is null)
-            return StaffAccessFilter.Failure(reload.StatusCode);
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
 
-        Sheet = reload.Value;
+        Sheet = result.Value;
         if (!keepPostedRows)
             Rows = TargetFormRows.FromReps(Sheet.Reps);
         Totals = TargetFormRows.ComputeTotals(Rows);

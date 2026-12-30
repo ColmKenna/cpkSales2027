@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -10,12 +9,10 @@ using Sales.Api.Features.Visits;
 namespace Sales.Api.UnitTests;
 
 /// <summary>Proposing range changes for a chain on a call, taking them off again, and what Head Office decides.</summary>
-public sealed class RangeReviewTests : IAsyncLifetime
+public sealed class RangeReviewTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CallStore _calls = null!;
     private CallCorrectionStore _corrections = null!;
     private SavedRecordStore _records = null!;
@@ -27,14 +24,11 @@ public sealed class RangeReviewTests : IAsyncLifetime
     private int _medicines;
     private int _old;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _master = (await customers.AddLocationAsync(customer, "Head office", town)).Location!.Id;
@@ -71,12 +65,6 @@ public sealed class RangeReviewTests : IAsyncLifetime
         _corrections = new CallCorrectionStore(_db, products);
         _records = new SavedRecordStore(_db, coverage, products, new OrderCutOff(Options.Create(new OrderCutOffOptions()), TimeProvider.System));
         _db.ChangeTracker.Clear();
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

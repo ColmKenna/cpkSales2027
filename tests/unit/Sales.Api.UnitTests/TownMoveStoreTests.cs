@@ -1,21 +1,18 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class TownMoveStoreTests : IAsyncLifetime
+public sealed class TownMoveStoreTests : OrderingTestBase
 {
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember Brian = new("rep-brian", "Brian", null);
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 7, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private GeographyStore _geography = null!;
     private CoverageStore _coverage = null!;
     private TownMoveStore _store = null!;
@@ -25,10 +22,9 @@ public sealed class TownMoveStoreTests : IAsyncLifetime
     private PlaceKey _wexford;
     private PlaceKey _arklow;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, _geography, new RepStore(_db), _clock);
         _store = new TownMoveStore(_db, _geography, _coverage, _clock);
@@ -38,12 +34,6 @@ public sealed class TownMoveStoreTests : IAsyncLifetime
         _arklow = new PlaceKey(
             CoverageLevel.Town, (await _geography.AddAsync("Arklow", _leinster, _wicklow.Id)).Place!.Id);
         _customer = (await new CustomerStore(_db).AddAsync("Murphy Group"))!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

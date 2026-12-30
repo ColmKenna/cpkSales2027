@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -336,8 +335,6 @@ public sealed partial class PlannedAbsenceTests(StaffSite site) : IClassFixture<
         [("seenStart", $"{first:yyyy-MM-dd}"), ("seenEnd", $"{last:yyyy-MM-dd}"), ("seenMinutes", "")];
 
     private static string Name(DateOnly day) => day.ToString("dddd d MMMM", CultureInfo.InvariantCulture);
-
-    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
     private async Task<int> ReadCountyAsync(int shop)
     {

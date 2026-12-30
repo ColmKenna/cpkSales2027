@@ -11,7 +11,7 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class TeamPerformanceStoreTests : IAsyncLifetime
+public sealed class TeamPerformanceStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
@@ -23,16 +23,13 @@ public sealed class TeamPerformanceStoreTests : IAsyncLifetime
     private readonly BusinessCalendar _calendar = new(new FakeTimeProvider(Now));
     private readonly QueryLog _queries = new();
     private readonly List<CatalogItem> _products = [];
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private Town _town = null!, _elsewhere = null!;
     private Customer _customer = null!, _otherCustomer = null!;
     private Location _shop = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _db.Reps.AddRange(new Rep { Id = Colm, Name = "Colm" }, new Rep { Id = Aoife, Name = "Aoife" });
         _town = NewTown("Rathdrum");
         _elsewhere = NewTown("Tralee");
@@ -47,12 +44,6 @@ public sealed class TeamPerformanceStoreTests : IAsyncLifetime
         _db.AddRange(_customer, _otherCustomer, _elsewhere);
         _db.AddRange(_products);
         await _db.SaveChangesAsync();
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

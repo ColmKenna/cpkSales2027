@@ -1,5 +1,4 @@
 extern alias Tablet;
-using System.Globalization;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -97,8 +96,6 @@ public sealed class TabletVisitTests(StaffSite site) : IClassFixture<StaffSite>,
         await AssertStatusAsync(HttpStatusCode.BadRequest, manager.GetAsync($"{Endpoint}?page=0"));
         Assert.Equal(UploadStatus.NotAllowed, (await site.SendAsync(move, site.CreateAccount([StaffRoles.Manager]))).Status);
     }
-
-    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
     private async Task<CapturedMove> MoveAsync(RepSnapshot day, int location, DateOnly to)
     {

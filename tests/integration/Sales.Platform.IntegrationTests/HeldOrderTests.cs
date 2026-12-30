@@ -1,6 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -168,13 +166,6 @@ public sealed class HeldOrderTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Duplicate order", rejected);
         string main = rejected[rejected.IndexOf("<main", StringComparison.Ordinal)..rejected.IndexOf("</main>", StringComparison.Ordinal)];
         Assert.DoesNotContain("<form", main);
-    }
-
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
     }
 
     private async Task<int> SubmitOrderAsync(StaffSite.Account rep, int location, Guid product, decimal quantity)

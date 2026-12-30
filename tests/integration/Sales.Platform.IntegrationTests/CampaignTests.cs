@@ -1,11 +1,8 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
@@ -23,9 +20,6 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
 
     /// <summary>A county with one shop that Colm owns and one that nobody does.</summary>
     private sealed record Area(int County, int Owned, int Unassigned, StaffSite.Account Colm);
-
-    [GeneratedRegex(@"<input type=""hidden"" name=""([^""]+)"" value=""([^""]*)""")]
-    private static partial Regex HiddenField();
 
     [Fact]
     public async Task Should_GiveTheRepsTheirVisitsAtOnce_When_TheManagerConfirms()
@@ -151,7 +145,7 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, Page, changed, Hidden(changed)));
 
         Task SetTypeArchivedAsync(bool isArchived) =>
-            WithDbAsync(db => new DueReasonTypeStore(db).SetArchivedAsync(2, isArchived));
+            site.WithDbAsync(db => new DueReasonTypeStore(db).SetArchivedAsync(2, isArchived));
 
         async Task AssertAskedAsync(string expected, (string Name, string Value) wrong)
         {
@@ -243,10 +237,10 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         Assert.DoesNotContain("Extend the due date</h3>", after);
         Assert.DoesNotContain("Autumn range launch", await ReadAsync(specialist, "/rep/planner"));
 
-        Task<int> VisitIdAsync(int shop) => WithDbAsync(db =>
+        Task<int> VisitIdAsync(int shop) => site.WithDbAsync(db =>
             db.VisitDues.Where(due => due.LocationId == shop).Select(due => due.Id).SingleAsync());
 
-        Task<DateOnly> DueByAsync() => WithDbAsync(db =>
+        Task<DateOnly> DueByAsync() => site.WithDbAsync(db =>
             db.VisitDues.Where(due => due.Id == open).Select(due => due.EndsOn).SingleAsync());
     }
 
@@ -282,7 +276,7 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains("Outcome: Closed", Text(await ReadAsync(browser, address)));
 
         // The rep corrects it, which completes the visit while another form is still open.
-        string saved = $"{location}/calls/{await WithDbAsync(db => db.Calls.Where(call => call.LocationId == area.Owned).Select(call => call.Id).SingleAsync())}";
+        string saved = $"{location}/calls/{await site.WithDbAsync(db => db.Calls.Where(call => call.LocationId == area.Owned).Select(call => call.Id).SingleAsync())}";
         Assert.Contains("Closed", await ReadAsync(rep, saved));
         Assert.Contains("This Call did not complete the visit.", await ReadAsync(rep, saved));
         string edit = await ReadAsync(rep, $"{saved}/edit");
@@ -432,8 +426,6 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
 
     private static string Address(Area area) => $"{Page}?area=County-{area.County}";
 
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
     private static string Text(string html) => VisibleText(html);
 
     private static (string Name, string Value)[] Fields(Area area) =>
@@ -456,28 +448,14 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
             .. changed is { } field ? [field] : Array.Empty<(string, string)>()
         ]);
 
-    /// <summary>The hidden fields of the form that confirms the campaign, which comes last.</summary>
-    private static (string, string)[] Hidden(string html) =>
-    [
-        .. HiddenField().Matches(html[html.IndexOf(@"id=""impact""", StringComparison.Ordinal)..])
-            .Where(field => !field.Groups[1].Value.StartsWith("__", StringComparison.Ordinal))
-            .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
-    ];
-
-    private Task<int> OutcomeAsync(int shop, string name) => WithDbAsync(db => db.CampaignOutcomes
+    private Task<int> OutcomeAsync(int shop, string name) => site.WithDbAsync(db => db.CampaignOutcomes
         .Where(outcome => outcome.Name == name &&
             db.VisitDues.Any(due => due.LocationId == shop && due.CampaignId == outcome.CampaignId))
         .Select(outcome => outcome.Id)
         .SingleAsync());
 
-    private Task<int> CountVisitsAsync(Area area) => WithDbAsync(db =>
+    private Task<int> CountVisitsAsync(Area area) => site.WithDbAsync(db =>
         db.VisitDues.CountAsync(due => due.LocationId == area.Owned || due.LocationId == area.Unassigned));
-
-    private async Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
 
     private async Task AssignAsync(int shop, StaffSite.Account rep)
     {
@@ -502,7 +480,7 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
     private async Task<Area> AddAreaAsync()
     {
         StaffSite.Account colm = AddRep("Colm");
-        Area area = await WithDbAsync(async db =>
+        Area area = await site.WithDbAsync(async db =>
         {
             var geography = new GeographyStore(db);
             var customers = new CustomerStore(db);
