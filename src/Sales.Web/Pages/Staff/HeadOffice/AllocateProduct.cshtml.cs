@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
@@ -122,36 +121,27 @@ public sealed class AllocateProductModel(HeadOfficeStockAllocationClient api) : 
 
         foreach (AllocationWaitingOrderDto order in Allocation.Orders)
         {
-            string? raw = Allocations.GetValueOrDefault(order.OrderId)?.Trim();
+            string? raw = Allocations.GetValueOrDefault(order.OrderId);
             decimal quantity = 0m;
-            if (!string.IsNullOrEmpty(raw))
+            if (string.IsNullOrWhiteSpace(raw))
             {
-                if (!decimal.TryParse(
-                        raw,
-                        NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                        CultureInfo.InvariantCulture,
-                        out quantity) ||
-                    quantity < 0m ||
-                    !Quantities.IsPrecise(quantity))
-                {
-                    SetRowError(order.OrderId,
-                        $"Enter a quantity from 0 to {Units.Format(order.Outstanding)} with up to {Quantities.MaxDecimals} decimal places.");
-                    quantity = 0m;
-                }
-                else if (isEach && !decimal.IsInteger(quantity))
-                {
-                    SetRowError(order.OrderId, "Enter a whole number for a product sold as Each.");
-                    quantity = 0m;
-                }
-                else if (quantity > order.Outstanding)
-                {
-                    SetRowError(order.OrderId,
-                        $"Cannot allocate more than {Units.Describe(order.Outstanding, Allocation.Unit)} outstanding.");
-                }
+                Allocations[order.OrderId] = "0";
+            }
+            else if (Units.Read(raw) is not { } typed)
+            {
+                SetRowError(order.OrderId,
+                    $"Enter a quantity from 0 to {Units.Format(order.Outstanding)} with up to {Quantities.MaxDecimals} decimal places.");
+            }
+            else if (isEach && !decimal.IsInteger(typed))
+            {
+                SetRowError(order.OrderId, "Enter a whole number for a product sold as Each.");
             }
             else
             {
-                Allocations[order.OrderId] = "0";
+                quantity = typed;
+                if (quantity > order.Outstanding)
+                    SetRowError(order.OrderId,
+                        $"Cannot allocate more than {Units.Describe(order.Outstanding, Allocation.Unit)} outstanding.");
             }
 
             ParsedAllocations[order.OrderId] = quantity;

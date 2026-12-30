@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -52,24 +51,14 @@ public sealed class ReleaseAllocationModel(HeadOfficeStockAllocationClient api) 
 
         foreach ((int orderId, string? rawValue) in source)
         {
-            string? raw = rawValue?.Trim();
-            decimal quantity = 0m;
-            if (!string.IsNullOrEmpty(raw))
+            decimal? quantity = string.IsNullOrWhiteSpace(rawValue) ? 0m : Units.Read(rawValue);
+            if (quantity is null)
             {
-                if (!decimal.TryParse(
-                        raw,
-                        NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                        CultureInfo.InvariantCulture,
-                        out quantity) ||
-                    quantity < 0m ||
-                    !Quantities.IsPrecise(quantity))
-                {
-                    SyntaxError = $"Order {orderId} has an invalid allocation quantity. Go back and enter a non-negative number with up to {Quantities.MaxDecimals} decimal places.";
-                    return Page();
-                }
+                SyntaxError = $"Order {orderId} has an invalid allocation quantity. Go back and enter a non-negative number with up to {Quantities.MaxDecimals} decimal places.";
+                return Page();
             }
 
-            entries.Add(new ReleaseAllocationEntryDto(orderId, quantity));
+            entries.Add(new ReleaseAllocationEntryDto(orderId, quantity.Value));
         }
 
         ApiCallResult<ReleaseAllocationPreviewDto> result = await ReadAccessAsync(
