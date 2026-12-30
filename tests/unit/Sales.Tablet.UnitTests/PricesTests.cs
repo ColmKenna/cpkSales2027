@@ -62,6 +62,25 @@ public sealed class PricesTests : IAsyncLifetime
         Assert.Empty(_screen.FindAll(".break-prompt"));
     }
 
+    [Fact]
+    public async Task Should_ShowEachCustomersOwnPrices_When_TheRepGoesToAnotherLocation()
+    {
+        await OpenAsync(day => day.With(1, location => location with { PriceTierIds = [7] }) with
+        {
+            Pricing = day.Pricing with { PriceTiers = [new(7, "Gold", 10m, [])] }
+        });
+        await SearchAsync("cream");
+        Assert.Contains("€9.00", Text("#products"));
+
+        // The search stays, so the same products get other prices.
+        await GoAsync("locations/2/prices");
+        Assert.Contains("€10.00", Text("#products"));
+        Assert.DoesNotContain("€9.00", Text("#products"));
+
+        await GoAsync("locations/1/prices");
+        Assert.Contains("€9.00", Text("#products"));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("0")]

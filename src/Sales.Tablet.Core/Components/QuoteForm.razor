@@ -3,6 +3,19 @@
 
 @{
     PricedOrder order = Quote.Order;
+    SnapshotLocation? location = Order is null ? null : Day.Snapshot!.FindLocation(Order.LocationId);
+
+    // ProductFinder renders the details and actions consecutively for each result.
+    (Guid Id, RepProductDto? Product)? row = null;
+    RepProductDto? ProductFor(Guid id)
+    {
+        if (row is { } known && known.Id == id)
+            return known.Product;
+
+        RepProductDto? product = Prices.Find(id);
+        row = (id, product);
+        return product;
+    }
 }
 <OfferSummary Order="order" Lost="Quote.Lost" Add="AddMissingAsync" />
 @if (Quote.Lines.Count > 0)
@@ -53,7 +66,7 @@
                         {
                             <div class="notice"><span><strong>@product.UnavailableNotice.</strong> It stays on the Order, but you can only lower its quantity or remove it. If it is Unavailable at the order cut-off, it comes off then.</span></div>
                         }
-                        @if (Order is not null && priced is { IsFree: false } && Location?.FindExceeded(line.ProductId, line.Unit, priced.Quantity) is { } usual)
+                        @if (Order is not null && priced is { IsFree: false } && location?.FindExceeded(line.ProductId, line.Unit, priced.Quantity) is { } usual)
                         {
                             <div class="notice">Usually about @Units.Describe(usual, line.Unit) here</div>
                         }
@@ -204,7 +217,7 @@
     }
     <ProductFinder Id="product">
         <Details Context="found">
-            @if (Prices.Find(found.Id) is { } product)
+            @if (ProductFor(found.Id) is { } product)
             {
                 <PriceDetails Product="product" />
                 @if (product.Breaks.Length > 0)
@@ -218,7 +231,7 @@
             }
         </Details>
         <ChildContent Context="found">
-            @if (Prices.Find(found.Id) is { } product)
+            @if (ProductFor(found.Id) is { } product)
             {
                 <div class="actions">
                     @if (Quote.Find(product.Id) is { } line)
@@ -259,8 +272,6 @@
 
     /// <summary>Raised when the lines have changed and need new prices.</summary>
     [Parameter, EditorRequired] public EventCallback Changed { get; set; }
-
-    private SnapshotLocation? Location => Order is null ? null : Day.Snapshot!.FindLocation(Order.LocationId);
 
     protected override void OnParametersSet()
     {
