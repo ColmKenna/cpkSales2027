@@ -138,7 +138,7 @@ internal sealed class SnapshotLocationStore(
         })
     ];
 
-    /// <summary>Reads the chains one by one, because a rep has only a few Master Locations.</summary>
+    /// <summary>Reads all chains for the snapshot together.</summary>
     /// <param name="visible">The products that the snapshot has.</param>
     private async Task<IReadOnlyDictionary<int, SnapshotChain>> ReadChainsAsync(
         int[] locationIds, string repId, HashSet<Guid> visible, CancellationToken cancellationToken)
@@ -151,45 +151,36 @@ internal sealed class SnapshotLocationStore(
         if (branchesOf.Count == 0)
             return new Dictionary<int, SnapshotChain>();
 
-        ILookup<int, ReviewedRange> reviews = await calls.ReadChainReviewsAsync(
-            [.. branchesOf.Keys], repId, cancellationToken);
-        HashSet<int> started = await db.MultiBranchOrders.Where(order => order.RepId == repId)
+        int[] masterIds = [.. branchesOf.Keys];
+        ILookup<int, ReviewedRange> reviews = await calls.ReadChainReviewsAsync(masterIds, repId, cancellationToken);
+        HashSet<int> started = await db.MultiBranchOrders
+            .Where(order => order.RepId == repId && masterIds.Contains(order.MasterLocationId))
             .Select(order => order.MasterLocationId)
             .ToHashSetAsync(cancellationToken);
-        Dictionary<int, SnapshotChain> chainOf = [];
-        foreach ((int masterId, int count) in branchesOf)
-            chainOf[masterId] = await BuildChainAsync(
-                masterId, count, repId, visible, started.Contains(masterId), [.. reviews[masterId]], cancellationToken);
-
-        return chainOf;
-    }
-
-    private async Task<SnapshotChain> BuildChainAsync(
-        int masterId,
-        int branchCount,
-        string repId,
-        HashSet<Guid> visible,
-        bool isOrderStarted,
-        IReadOnlyList<ReviewedRange> reviewedRanges,
-        CancellationToken cancellationToken)
-    {
-        IReadOnlyList<ChainBranch> branches = await chains.ReadBranchesAsync(masterId, repId, cancellationToken);
-        IReadOnlyList<RepRange> agreed = await products.ReadAgreedRangesAsync(repId, masterId, cancellationToken);
-        int[] rangeIds = [.. agreed.Select(range => range.Id)];
+        ILookup<int, ChainBranch> branches = await chains.ReadBranchesByMasterAsync(masterIds, repId, cancellationToken);
+        ILookup<int, RepRange> agreed = await products.ReadAgreedRangesByMasterAsync(repId, masterIds, cancellationToken);
+        int[] rangeIds = [.. agreed.SelectMany(group => group).Select(range => range.Id).Distinct()];
         ILookup<int, Guid> productsOf = (await db.RangeProducts.AsNoTracking()
                 .Where(link => rangeIds.Contains(link.RangeId))
                 .Select(link => new { link.RangeId, link.ProductId })
                 .ToListAsync(cancellationToken))
             .Where(link => visible.Contains(link.ProductId))
             .ToLookup(link => link.RangeId, link => link.ProductId);
-        return new SnapshotChain(
-            branches,
-            branchCount - branches.Count,
-            [.. agreed.Select(range => new SnapshotRange(range.Id, range.Name, [.. productsOf[range.Id]]))],
-            isOrderStarted)
+        Dictionary<int, SnapshotChain> chainOf = [];
+        foreach ((int masterId, int count) in branchesOf)
         {
-            ReviewedRanges = reviewedRanges
-        };
+            ChainBranch[] open = [.. branches[masterId]];
+            chainOf[masterId] = new SnapshotChain(
+                open,
+                count - open.Length,
+                [.. agreed[masterId].Select(range => new SnapshotRange(range.Id, range.Name, [.. productsOf[range.Id]]))],
+                started.Contains(masterId))
+            {
+                ReviewedRanges = [.. reviews[masterId]]
+            };
+        }
+
+        return chainOf;
     }
 
     private async Task<ILookup<int, SnapshotCall>> ReadRecentCallsAsync(

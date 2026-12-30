@@ -18,6 +18,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
+    private readonly SqlCaptureInterceptor _sql = new();
     private readonly FakeTimeProvider _clock = new(Morning);
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
@@ -31,7 +32,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        _db = _database.CreateContext(_sql);
         _calendar = new BusinessCalendar(_clock);
         _geography = new GeographyStore(_db);
         _reps = new RepStore(_db);
@@ -122,8 +123,10 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
 
         await _db.SaveChangesAsync();
 
+        _sql.Commands.Clear();
         SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
 
+        int oneChain = _sql.Commands.Count;
         RepSnapshot persisted = await _db.RepSnapshots.AsNoTracking().SingleAsync(s => s.Id == content.Id);
         Assert.Equal(Colm.Id, persisted.RepId);
         Assert.NotNull(persisted.Prices);
@@ -147,6 +150,19 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
 
         ReplacedProduct keptReplacement = Assert.Single(content.Replacements);
         Assert.Equal((leaving, replacement), (keptReplacement.ProductId, keptReplacement.ReplacementId));
+
+        await _db.Locations.Where(l => l.Id == shopB)
+            .ExecuteUpdateAsync(l => l.SetProperty(row => row.MasterLocationId, shopA));
+        _db.AgreedRanges.Add(new AgreedRange { MasterLocationId = shopA, RangeId = rangeId, AgreedAtUtc = Morning });
+        await _db.SaveChangesAsync();
+        _sql.Commands.Clear();
+        SnapshotContent expanded = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.Equal(oneChain, _sql.Commands.Count);
+        SnapshotChain second = expanded.Locations.Single(l => l.Match.Id == shopA).Chain!;
+        Assert.Equal(shopB, Assert.Single(second.Branches).Id);
+        Assert.False(second.IsOrderStarted);
+        Assert.Equal([replacement], Assert.Single(second.AgreedRanges).ProductIds);
+        Assert.Equal(2, expanded.Locations.Single(l => l.Match.Id == master).Chain!.Branches.Count);
     }
 
     private SnapshotStore CreateSnapshotStore()

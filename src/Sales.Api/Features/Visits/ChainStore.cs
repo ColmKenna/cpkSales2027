@@ -106,14 +106,22 @@ internal sealed class ChainStore(
     public async Task<IReadOnlyList<ChainBranch>> ReadBranchesAsync(
         int masterLocationId, string? repId, CancellationToken cancellationToken = default)
     {
+        ILookup<int, ChainBranch> branches = await ReadBranchesByMasterAsync([masterLocationId], repId, cancellationToken);
+        return [.. branches[masterLocationId]];
+    }
+
+    public async Task<ILookup<int, ChainBranch>> ReadBranchesByMasterAsync(
+        int[] masterIds, string? repId, CancellationToken cancellationToken)
+    {
         DateOnly today = calendar.Today;
         IQueryable<Location> open = db.Locations.AsNoTracking()
-            .Where(l => l.MasterLocationId == masterLocationId)
+            .Where(l => l.MasterLocationId != null && masterIds.Contains(l.MasterLocationId.Value))
             .NotClosedForGood();
         var rows = await open
             .InListOrder()
             .Select(l => new
             {
+                MasterId = l.MasterLocationId!.Value,
                 l.Id,
                 l.Name,
                 Town = l.Town.Name,
@@ -124,7 +132,8 @@ internal sealed class ChainStore(
             })
             .ToListAsync(cancellationToken);
         if (repId is null)
-            return [.. rows.Select(row => new ChainBranch(row.Id, row.Name, row.Town, row.Closure, null, false, false))];
+            return rows.ToLookup(row => row.MasterId,
+                row => new ChainBranch(row.Id, row.Name, row.Town, row.Closure, null, false, false));
 
         var owners = await db.OwnersNow()
             .Where(owner => open.Any(l => l.Id == owner.Location.Id))
@@ -137,15 +146,12 @@ internal sealed class ChainStore(
             .Where(l => open.Any(branch => branch.Id == l.Id))
             .Select(l => l.Id)
             .ToHashSetAsync(cancellationToken);
-        return
-        [
-            .. rows.Select(row =>
-            {
-                var owner = owners.GetValueOrDefault(row.Id);
-                return new ChainBranch(
-                    row.Id, row.Name, row.Town, row.Closure, owner?.Name, owner?.RepId == repId, mine.Contains(row.Id));
-            })
-        ];
+        return rows.ToLookup(row => row.MasterId, row =>
+        {
+            var owner = owners.GetValueOrDefault(row.Id);
+            return new ChainBranch(
+                row.Id, row.Name, row.Town, row.Closure, owner?.Name, owner?.RepId == repId, mine.Contains(row.Id));
+        });
     }
 
     private async Task<IReadOnlyList<ChainRange>> ReadAgreedAsync(
