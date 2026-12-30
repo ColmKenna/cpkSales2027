@@ -1834,6 +1834,11 @@ body:has(:focus-visible) .branch-quantities > .branch-summary {
     margin-bottom: .5rem;
 }
 
+/* The boxes line up whatever the number in the name. */
+.outcome-list li > label[for] {
+    min-width: 6rem;
+}
+
 .outcome-list li > input {
     flex: 0 1 24rem;
     width: auto;
