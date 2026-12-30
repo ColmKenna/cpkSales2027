@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
@@ -12,7 +13,7 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RepPerformanceStoreTests : IAsyncLifetime
+public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Colm = new("rep-colm", "Colm", "colm@example.com");
@@ -269,6 +270,47 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
         Assert.Equal(Aoife.Id, Assert.Single(team.Actuals).RepId);
         var order = Assert.Single(team.Captures);
         Assert.Equal((Colm.Id, "Specialist", 300m, 3m), (order.RepId, order.Role, order.Value, order.Units));
+    }
+
+    [Fact]
+    public async Task Should_ReadFiftyOrdersAcrossMonthsWithRoundedPriorYearTotals()
+    {
+        var first = new DateOnly(2026, 8, 1);
+        List<int> ids = [];
+        for (int i = 0; i < 50; i++)
+        {
+            DateOnly month = first.AddMonths(i % 10);
+            ids.Add(await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Pending,
+                BusinessCalendar.StartOf(month), (_generalProduct, 3, 10, false)));
+        }
+        for (int i = 0; i < 10; i++)
+        {
+            DateOnly prior = first.AddMonths(i).AddYears(-1);
+            for (int j = 0; j < 10; j++)
+                await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Accepted,
+                    BusinessCalendar.StartOf(prior).AddMinutes(j), (_generalProduct, 1.005m + i, 1, false));
+            await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Accepted,
+                BusinessCalendar.StartOf(prior.AddMonths(1)).AddSeconds(-1), (_generalProduct, 0.004m, 1, false));
+        }
+
+        var counter = new CommandCounter();
+        var sql = new SqlCaptureInterceptor();
+        await using OrderingDbContext db = _database.CreateContext(counter, sql);
+        var store = new LargeBaselineStore(db);
+        int[] page = [.. ids];
+        await store.ReadAsync(page);
+        int before = counter.Count;
+        sql.Commands.Clear();
+        var watch = Stopwatch.StartNew();
+        Dictionary<int, LargeBaseline> results = await store.ReadAsync(page);
+        watch.Stop();
+        output.WriteLine($"50 orders, 10 months, 110 historical lines: {counter.Count - before} commands in {watch.Elapsed.TotalMilliseconds:F2} ms");
+        for (int i = 0; i < ids.Count; i++)
+        {
+            int offset = i % 10;
+            Assert.Equal(new LargeBaseline(first.AddMonths(offset), 10 * (1.01m + offset), 30, BaselineSource.PriorYear),
+                results[ids[i]]);
+        }
     }
 
     [Fact]
