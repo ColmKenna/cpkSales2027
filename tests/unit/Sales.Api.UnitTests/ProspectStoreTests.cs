@@ -3,8 +3,10 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
@@ -269,6 +271,47 @@ public sealed class ProspectStoreTests : IAsyncLifetime
 
         async Task<CreateProspectStatus> CreateAsync(ProspectEntry entry, string repId = Colm) =>
             (await _store.CreateAsync(repId, entry)).Status;
+    }
+
+    [Fact]
+    public async Task Should_KeepWhatItSells_When_TheRepLostAccessToAProductBeforeSync()
+    {
+        Guid codeine = (await new CatalogStore(_db, _clock).TryAddAsync("COD-1", "Codeine", 5m)).Item!.Id;
+        var snapshot = new RepSnapshot
+        {
+            Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = []
+        };
+        _db.Reps.Add(new Rep { Id = Colm, Name = "Colm" });
+        _db.RepSnapshots.Add(snapshot);
+        var group = new RestrictionGroup { Name = "Pharmacy", NormalizedName = "PHARMACY" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        await new ProductStore(_db, _clock).SetRestrictionGroupAsync(codeine, group.Id);
+        _clock.Advance(TimeSpan.FromHours(8));
+        ProspectEntry entry = Selling(codeine) with
+        {
+            Captured = new OfflineCapture(snapshot.Id, snapshot.TakenAtUtc.AddHours(1))
+        };
+
+        Assert.Equal(CreateProspectStatus.ProductUnavailable, await CreateAsync(Selling(codeine)));
+        Assert.Equal(CreateProspectStatus.ProductUnavailable, await CreateAsync(
+            Selling(Guid.NewGuid()) with { Captured = entry.Captured }));
+        Assert.Equal(CreateProspectStatus.NotInSnapshot, await CreateAsync(entry, "rep-aoife"));
+        Assert.Equal(CreateProspectStatus.Created, await CreateAsync(entry));
+
+        Prospect saved = await _db.Prospects.AsNoTracking()
+            .Include(p => p.SellingNotes).ThenInclude(note => note.Products)
+            .SingleAsync();
+        Assert.Equal(entry.Captured!.At, saved.CreatedAtUtc);
+        Assert.Equal(codeine, Assert.Single(Assert.Single(saved.SellingNotes).Products).ProductId);
+
+        ProspectEntry Selling(Guid product) => Entry() with
+        {
+            Sells = [new CompetitorNoteEntry("A cheaper one", CompetitorNoteLink.Products, [product], null)]
+        };
+
+        async Task<CreateProspectStatus> CreateAsync(ProspectEntry prospect, string repId = Colm) =>
+            (await _store.CreateAsync(repId, prospect)).Status;
     }
 
     [Fact]
