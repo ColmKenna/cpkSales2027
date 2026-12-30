@@ -121,7 +121,7 @@ else
                                     <strong>@line.Name</strong> @line.Sku
                                     @if (product is null)
                                     {
-                                        <div class="field-validation-error">No longer available to you. Remove it.</div>
+                                        <div class="field-validation-error" id="@($"error-{line.ProductId}")">No longer available to you. Remove it.</div>
                                     }
                                     else
                                     {
@@ -138,7 +138,8 @@ else
                                     }
                                 </div>
                                 <div class="actions">
-                                    <button type="button" class="btn btn-secondary" aria-label="@($"Remove for every branch: {line.Name}")" @onclick="() => RemoveAsync(order, line)">Remove</button>
+                                    <button type="button" class="btn btn-secondary" aria-label="@($"Remove for every branch: {line.Name}")"
+                                            aria-describedby="@(product is null ? $"error-{line.ProductId}" : null)" @onclick="() => RemoveAsync(order, line)">Remove</button>
                                 </div>
                             </li>
                         }
