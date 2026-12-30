@@ -60,8 +60,11 @@ public sealed class TabletDay(
     private DateOnly _lastCheckedDay;
 
     // The latest ones, because a page asks for them each time that it is drawn.
-    private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given,
-        (Guid ProductId, decimal Quantity)[] Taken, LocationPrices Prices)? _prices;
+    private PriceCache? _prices;
+
+    private sealed record PriceCache(
+        RepSnapshot Snapshot, int LocationId, DateOnly Day, CapturedOrder? Excluded, long Version,
+        decimal Given, (Guid ProductId, decimal Quantity)[] Taken, LocationPrices Prices);
 
     private static readonly DayMessage WindowPassed = new(
         "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again.",
@@ -196,17 +199,28 @@ public sealed class TabletDay(
     /// <param name="order">The Order that they are for, or null. What others give free is not there for this one.</param>
     public LocationPrices? PricesAt(int locationId, CapturedOrder? order = null)
     {
-        if (Snapshot is not { } snapshot || snapshot.FindLocation(locationId) is not { } location)
+        if (Snapshot is not { } snapshot)
             return null;
 
-        decimal given = orders.GivenSince(snapshot, Today, order);
+        DateOnly today = Today;
+        long version = orders.Version;
+        PriceCache? known = _prices;
+        if (known is not null && (!ReferenceEquals(known.Snapshot, snapshot) ||
+            known.LocationId != locationId || known.Day != today))
+            known = null;
+        if (known is not null && known.Version == version && ReferenceEquals(known.Excluded, order))
+            return known.Prices;
+
+        if (snapshot.FindLocation(locationId) is not { } location)
+            return null;
+
+        decimal given = orders.GivenSince(snapshot, today, order);
         (Guid, decimal)[] taken = orders.TakenSince(snapshot, order);
-        if (_prices is not { } known || (known.LocationId, known.Day, known.Given) != (locationId, Today, given) ||
-            known.Snapshot != snapshot || !known.Taken.SequenceEqual(taken))
-            _prices = known =
-                (snapshot, locationId, Today, given, taken,
-                    new LocationPrices(snapshot, location, Today, given, taken));
-        return known.Prices;
+        LocationPrices prices = known is not null && known.Given == given && known.Taken.SequenceEqual(taken)
+            ? known.Prices
+            : new LocationPrices(snapshot, location, today, given, taken);
+        _prices = new PriceCache(snapshot, locationId, today, order, version, given, taken, prices);
+        return prices;
     }
 
     /// <summary>

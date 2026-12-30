@@ -75,6 +75,9 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
     // One that the rep began and has said nothing on. It is only kept once they do.
     private T? _started;
 
+    // Unlike Changed, this also covers edits to existing drafts and changes made during a sync.
+    internal long Version { get; private set; }
+
     internal override string Kind => kind;
     internal override IEnumerable<CapturedWork> Work => All;
 
@@ -95,6 +98,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         (List<T> items, int unreadable) = await files.ReadAsync(repId);
         Close();
         _items.AddRange(items);
+        Version++;
         Unreadable = unreadable;
     }
 
@@ -103,6 +107,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
     public override void Close()
     {
         _items.Clear();
+        Version++;
         (_started, Unreadable, Problem) = (null, 0, null);
     }
 
@@ -121,6 +126,8 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
             _started = null;
         }
 
+        // A render can see the new in-memory values while the file is still being written.
+        Version++;
         string? before = Problem;
         _waiting[item.Id] = files.Serialize(item);
 
@@ -196,6 +203,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         if (!await KeepAsync(item))
         {
             item.MayHaveArrived = mayHaveArrived;
+            Version++;
             return new UploadResult(UploadStatus.Failed, null);
         }
 
@@ -225,7 +233,10 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         (item.State, item.SavedAt, item.Refusal) = (WorkState.Ready, savedAt, null);
         bool isSaved = await KeepAsync(item);
         if (!isSaved)
+        {
             (item.State, item.SavedAt, item.Refusal) = before;
+            Version++;
+        }
         RaiseChanged();
         return isSaved;
     }
@@ -237,6 +248,7 @@ public abstract class WorkBook<T>(string kind, WorkFiles<T> files, TimeProvider 
         {
             _waiting.Remove(item.Id);
             _items.Remove(item);
+            Version++;
             if (_started == item)
                 _started = null;
             if (_waiting.Count == 0)
