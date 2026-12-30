@@ -32,6 +32,20 @@ public sealed class OfflineCallTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_LinkEachProblemToItsField_When_TheCallIsNotFinished()
+    {
+        await RecordAsync(1);
+        Assert.Empty(_screen.FindAll("[aria-invalid]"));
+
+        await ClickAsync("Save Call");
+
+        Assert.NotEmpty(_screen.Find("#channel-error").TextContent);
+        Assert.Equal(2, _screen.FindAll("[name=Channel][aria-invalid=true][aria-describedby=channel-error]").Count);
+        await _screen.Find("#channel-phone").ChangeAsync("Phone");
+        Assert.Empty(_screen.FindAll("[name=Channel][aria-invalid]"));
+    }
+
+    [Fact]
     public async Task Should_SendOnlyTheChosenRangeChanges_When_AReviewSurvivesARestartAndANewSnapshot()
     {
         _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(1, row => row with

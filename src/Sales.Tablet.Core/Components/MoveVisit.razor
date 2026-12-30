@@ -3,7 +3,7 @@
 
 @if (_problem is not null)
 {
-    <div class="alert alert-error" role="alert">@_problem</div>
+    <div id="@ProblemId" class="alert alert-error" role="alert">@_problem</div>
 }
 @if (_late is { } late && Stop.FindMissedDeadline(late, From) is { } deadline)
 {
@@ -30,7 +30,7 @@ else
                 {
                     <small>@suggested</small>
                 }
-                <select @bind="_day" required>
+                <select @bind="_day" required aria-describedby="@(_problem is null ? null : ProblemId)" aria-invalid="@(_problem is null ? null : "true")">
                     <option value="">Choose a day</option>
                     @foreach (DateOnly day in Planner.DaysToMoveTo.Where(day => day != From))
                     {
@@ -55,6 +55,9 @@ else
     private DateOnly? _late;
 
     private string? _problem;
+
+    /// <summary>A page can have several stops, and the same stop on several days.</summary>
+    private string ProblemId => $"move-error-{Stop.Location.Id}-{Stop.OneOff?.Id}-{From:yyyyMMdd}";
 
     [Parameter, EditorRequired] public PlannerDto Planner { get; set; } = null!;
     [Parameter, EditorRequired] public PlannedLocationDto Stop { get; set; } = null!;

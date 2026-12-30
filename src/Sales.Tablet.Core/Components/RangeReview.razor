@@ -42,7 +42,7 @@
         {
             <div class="field">
                 <label for="remove-range">Remove an Agreed Range</label>
-                <select id="remove-range" aria-describedby="range-error" @onchange="ProposeAsync">
+                <select id="remove-range" aria-describedby="range-error" aria-invalid="@(Problem is null ? null : "true")" @onchange="ProposeAsync">
                     <option value="">Choose a range</option>
                     @foreach (ReviewedRange range in _remove)
                     {
@@ -55,7 +55,7 @@
         {
             <div class="field">
                 <label for="add-range">Add a range</label>
-                <select id="add-range" aria-describedby="range-error" @onchange="ProposeAsync">
+                <select id="add-range" aria-describedby="range-error" aria-invalid="@(Problem is null ? null : "true")" @onchange="ProposeAsync">
                     <option value="">Choose a range</option>
                     @foreach (ReviewedRange range in _add)
                     {

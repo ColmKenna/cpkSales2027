@@ -45,6 +45,20 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_LinkTheProblemToTheBranches_When_NoneIsChosen()
+    {
+        await SignInAsync();
+        await StartAsync();
+        Assert.False(_screen.Find("#branches fieldset").HasAttribute("aria-describedby"));
+
+        foreach (ChainBranchDto branch in new[] { Quay, Square, Station })
+            await _screen.Find($"#branch-{branch.Id}").ChangeAsync(false);
+
+        Assert.Equal("branches-error", _screen.Find("#branches fieldset").GetAttribute("aria-describedby"));
+        Assert.Equal("Choose at least one branch.", Text("#branches-error"));
+    }
+
+    [Fact]
     public async Task Should_HandTheOrderOverToTheWebsite_When_TheRepBuiltItWithoutAConnection()
     {
         await SignInAsync();

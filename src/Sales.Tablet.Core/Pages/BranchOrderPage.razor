@@ -69,7 +69,7 @@ else
                 <p>@(order.Lines.Count == 0
                         ? "Every open branch is ticked at first. You can change this later."
                         : "A branch that you add gets the quantity for all branches of each product. One that you take off loses the quantities that you adjusted for it.")</p>
-                <fieldset class="choices branch-choices">
+                <fieldset class="choices branch-choices" aria-describedby="@(branches.Length == 0 ? "branches-error" : null)">
                     <legend class="sr-only">Branches</legend>
                     @foreach (ChainBranchDto branch in (chain?.Branches ?? []).UnionBy(branches, branch => branch.Id))
                     {
@@ -96,7 +96,7 @@ else
                 <p>It isn't for @order.Location itself. If it is a shop too, take its own Order separately.</p>
                 @if (branches.Length == 0)
                 {
-                    <p class="field-validation-error" role="alert">Choose at least one branch.</p>
+                    <p id="branches-error" class="field-validation-error" role="alert">Choose at least one branch.</p>
                 }
                 else
                 {

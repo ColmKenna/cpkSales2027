@@ -114,7 +114,9 @@ public sealed class OfflineProspectingTests : IAsyncLifetime
         await _screen.Find("#name").InputAsync("Arklow Chemist");
         await ClickAsync("Save Prospect");
         Assert.Contains("Choose High, Medium or Low.", _screen.Find("#susceptibility-error").TextContent);
+        Assert.Equal(3, _screen.FindAll("[name=Susceptibility][aria-invalid=true][aria-describedby=susceptibility-error]").Count);
         await _screen.Find("#susceptibility-high").ChangeAsync("High");
+        Assert.Empty(_screen.FindAll("[name=Susceptibility][aria-invalid]"));
         await ClickAsync("Add what they sell");
         await _screen.Find("#note-text-0").InputAsync("Rival plasters");
         await ClickAsync("Use my position");

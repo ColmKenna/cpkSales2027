@@ -22,11 +22,11 @@
                     Choose="town => SetAsync(() => Prospect.Town = town)" />
     </section>
     <section class="card">
-        <fieldset class="choices" aria-describedby="susceptibility-error">
+        <fieldset class="choices">
             <legend>Susceptibility: how open are they to buying from us?</legend>
             @foreach (string level in CapturedProspect.Levels)
             {
-                <label><input type="radio" name="Susceptibility" id="susceptibility-@level.ToLowerInvariant()" value="@level" checked="@(Prospect.Susceptibility == level)" @onchange="() => SetAsync(() => Prospect.Susceptibility = level)" /> @level</label>
+                <label><input type="radio" name="Susceptibility" id="susceptibility-@level.ToLowerInvariant()" value="@level" aria-describedby="susceptibility-error" aria-invalid="@Invalid(nameof(Prospect.Susceptibility))" checked="@(Prospect.Susceptibility == level)" @onchange="() => SetAsync(() => Prospect.Susceptibility = level)" /> @level</label>
             }
             <FieldProblem Id="susceptibility-error" Text="@Problem(nameof(Prospect.Susceptibility))" />
         </fieldset>

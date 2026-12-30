@@ -62,7 +62,7 @@
                 }
                 else if (_picking != note)
                 {
-                    <button type="button" class="btn btn-secondary" aria-label="Add products to note @(i + 1)"
+                    <button type="button" class="btn btn-secondary" aria-label="Add products to note @(i + 1)" aria-describedby="note-link-error-@i"
                             @onclick="() => _picking = note">Add products</button>
                 }
                 else
