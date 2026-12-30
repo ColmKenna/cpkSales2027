@@ -66,6 +66,27 @@ public sealed class SnapshotReaderTests
     }
 
     [Fact]
+    public async Task Should_ReloadUnderCapacityPressure_When_OnlyOneEntryFits()
+    {
+        await using var database = await OrderingTestDatabase.CreateAsync();
+        await using OrderingDbContext db = database.CreateContext();
+        RepSnapshot row = await SaveAsync(db, null);
+        var other = Guid.NewGuid();
+        db.RepSnapshots.Add(new RepSnapshot
+        {
+            Id = other, RepId = row.RepId, TakenAtUtc = row.TakenAtUtc, LocationIds = row.LocationIds
+        });
+        await db.SaveChangesAsync();
+        using var reader = new SnapshotReader(new SnapshotEntry(row, null).EstimateBytes(), SnapshotFacts.Unpack);
+        var first = await reader.ReadAsync(db, row.Id, row.RepId, default);
+        Assert.Same(first, await reader.ReadAsync(db, row.Id, row.RepId, default));
+        var second = await reader.ReadAsync(db, other, row.RepId, default);
+        Assert.NotNull(second);
+        // The entry exceeding the size limit is returned to the caller but evicted from the cache.
+        Assert.NotSame(second, await reader.ReadAsync(db, other, row.RepId, default));
+    }
+
+    [Fact]
     public async Task Should_ReturnAnOversizeSnapshotWithoutRetainingIt()
     {
         await using var database = await OrderingTestDatabase.CreateAsync();

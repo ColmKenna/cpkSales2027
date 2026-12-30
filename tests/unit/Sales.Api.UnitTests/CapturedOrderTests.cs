@@ -18,6 +18,8 @@ namespace Sales.Api.UnitTests;
 public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private readonly SqlCaptureInterceptor _sql = new();
+    private SnapshotReader _reader = null!;
+    private int _unpacks;
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
@@ -50,7 +52,12 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
         _repProducts = new RepProductStore(_db, _clock);
         _cutOff = TestCutOff.At(17, _clock);
         _orders = new DraftOrderStore(_db, _coverage, _repProducts, _cutOff, _clock);
-        _capturedOrders = new CapturedOrderStore(_db, _coverage, _repProducts, _orders, _cutOff, _clock);
+        _reader = new SnapshotReader(128L * 1024 * 1024, bytes =>
+        {
+            _unpacks++;
+            return SnapshotFacts.Unpack(bytes);
+        });
+        _capturedOrders = new CapturedOrderStore(_db, _coverage, _repProducts, _orders, _cutOff, _clock, _reader);
 
         int region = (await _geography.AddAsync("Leinster", null, null)).Place!.Id;
         int county = (await _geography.AddAsync("Wicklow", region, null)).Place!.Id;
@@ -82,6 +89,7 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
 
     public async ValueTask DisposeAsync()
     {
+        _reader.Dispose();
         await _db.DisposeAsync();
         await _database.DisposeAsync();
     }
@@ -326,23 +334,23 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
     [Fact]
     public async Task Should_ValidateOrdersAndRangeReviewsFromOneSnapshot()
     {
-        SnapshotFacts facts = SnapshotFacts.Of(await CreateSnapshotStore().TakeAsync(Colm));
-        ProductFacts sample = facts.Products.Single(product => product.Id == _paid);
-        ProductFacts[] extra = [.. Enumerable.Range(0, 1000).Select(_ => sample with { Id = Guid.NewGuid() })];
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+        CountableProduct sample = content.Products.Single(product => product.Id == _paid);
+        CountableProduct[] extra = [.. Enumerable.Range(0, 1000).Select(_ => sample with { Id = Guid.NewGuid() })];
         var id = Guid.NewGuid();
         _db.RepSnapshots.Add(new RepSnapshot
         {
             Id = id, RepId = Colm.Id, TakenAtUtc = Morning, LocationIds = [_shop],
-            Prices = (facts with { Products = [.. facts.Products, .. extra] }).Pack()
+            Prices = SnapshotFacts.Of(content with { Products = [.. content.Products, .. extra] }).Pack()
         });
         await _db.SaveChangesAsync();
-        var calls = new CallStore(_db, _coverage, _repProducts, _clock);
+        var calls = new CallStore(_db, _coverage, _repProducts, _clock, _reader);
         var order = NewOrder(Guid.NewGuid(), id, Morning, null, [new CapturedLine(_paid, 2, UnitOfMeasure.Each, 10)]);
         var proposal = new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, null, [], [])
         {
             Captured = order.Captured, RangeChanges = [new RangeChange(999, RangeChangeKind.Assign)]
         };
-        await MeasureAsync("order", async () =>
+        await MeasureAsync("order", 1, async () =>
         {
             CapturedOrderResult result = await _capturedOrders.SaveAsync(_shop, Colm.Id,
                 order with { SubmissionId = Guid.NewGuid() });
@@ -353,13 +361,15 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
             Assert.Empty(outcome.OffSaleIds);
             Assert.Empty(outcome.OversoldIds);
         });
-        await MeasureAsync("disallowed range proposal", async () =>
+        await MeasureAsync("disallowed range proposal", 0, async () =>
         {
             SaveCallResult result = await calls.SaveAsync(_shop, Colm.Id, proposal with { SubmissionId = Guid.NewGuid() });
             Assert.Equal(SaveCallStatus.RangesChanged, result.Status);
         });
 
-        async Task MeasureAsync(string label, Func<Task> upload)
+        Assert.Equal(1, _unpacks);
+
+        async Task MeasureAsync(string label, int expectedReads, Func<Task> upload)
         {
             _sql.Commands.Clear();
             await upload();
@@ -374,8 +384,39 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
             }
             long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / times.Length;
             int reads = _sql.Commands.Count(sql => sql.Contains("RepSnapshots"));
+            Assert.Equal(expectedReads, reads);
             output.WriteLine($"{label}: {reads} snapshot queries including warmup, {bytes} bytes/upload, p95 {times.Order().ElementAt(18):F3} ms");
         }
+    }
+
+    [Fact]
+    public async Task Should_ReadOnceForAColdProposalAndRespectLegacySnapshots()
+    {
+        var calls = new CallStore(_db, _coverage, _repProducts, _clock, _reader);
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+        var proposal = new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "Review", [], [])
+        {
+            Captured = new OfflineCapture(content.Id, Morning), RangeChanges = [new RangeChange(999, RangeChangeKind.Assign)]
+        };
+        _sql.Commands.Clear();
+        Assert.Equal(SaveCallStatus.RangesChanged, (await calls.SaveAsync(_shop, Colm.Id, proposal)).Status);
+        Assert.Equal(SaveCallStatus.NotInSnapshot, (await calls.SaveAsync(_otherShop, Colm.Id, proposal)).Status);
+        Assert.Equal(SaveCallStatus.NotInSnapshot, (await calls.SaveAsync(_shop, "other", proposal)).Status);
+        Assert.Single(_sql.Commands, sql => sql.Contains("RepSnapshots"));
+        Assert.Equal(1, _unpacks);
+
+        var legacy = new OfflineCapture(Guid.NewGuid(), Morning);
+        _db.RepSnapshots.Add(new RepSnapshot
+        {
+            Id = legacy.SnapshotId, RepId = Colm.Id, TakenAtUtc = Morning, LocationIds = [_shop]
+        });
+        await _db.SaveChangesAsync();
+        var call = proposal with { Captured = legacy };
+        Assert.Equal(SaveCallStatus.RangesChanged, (await calls.SaveAsync(_shop, Colm.Id, call)).Status);
+        Assert.Equal(SaveCallStatus.Saved, (await calls.SaveAsync(_shop, Colm.Id, call with { RangeChanges = [] })).Status);
+        CapturedOrder order = NewOrder(Guid.NewGuid(), legacy.SnapshotId, Morning, null, []);
+        Assert.Equal(CapturedOrderStatus.NotInSnapshot, (await _capturedOrders.SaveAsync(_shop, Colm.Id, order)).Status);
+        Assert.Equal(1, _unpacks);
     }
 
     private SnapshotStore CreateSnapshotStore()

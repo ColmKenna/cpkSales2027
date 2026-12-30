@@ -200,7 +200,8 @@ internal readonly record struct SaveCallResult(SaveCallStatus Status, int? CallI
 
 /// <summary>Records what a rep did on a call.</summary>
 internal sealed class CallStore(
-    OrderingDbContext db, CoverageStore coverage, RepProductStore products, TimeProvider timeProvider)
+    OrderingDbContext db, CoverageStore coverage, RepProductStore products, TimeProvider timeProvider,
+    SnapshotReader? snapshots = null)
 {
     private readonly BusinessCalendar _calendar = new(timeProvider);
 
@@ -241,12 +242,14 @@ internal sealed class CallStore(
         DateTimeOffset now = timeProvider.GetUtcNow();
         if (submission.Captured is { } captured)
         {
-            if (await db.FindCapturedAtAsync(repId, captured, locationId, now, cancellationToken) is not { } capturedAt)
+            SnapshotEntry? snapshot = await (snapshots?.ReadAsync(db, captured.SnapshotId, repId, cancellationToken)
+                ?? SnapshotReader.LoadAsync(db, captured.SnapshotId, repId, cancellationToken, SnapshotFacts.Unpack));
+            if (snapshot is null || !snapshot.ContainsLocation(locationId))
                 return (new SaveCallResult(SaveCallStatus.NotInSnapshot), now);
-            if (submission.RangeChanges.Count > 0 && !await CouldProposeAsync(
-                    locationId, repId, captured.SnapshotId, submission.RangeChanges, cancellationToken))
+            if (submission.RangeChanges.Count > 0 &&
+                !CouldPropose(snapshot.Facts, locationId, submission.RangeChanges))
                 return (new SaveCallResult(SaveCallStatus.RangesChanged), now);
-            now = capturedAt;
+            now = captured.Clamp(snapshot.TakenAtUtc, now);
         }
         else if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
             return (new SaveCallResult(SaveCallStatus.NotAssigned), now);
@@ -532,18 +535,9 @@ internal sealed class CallStore(
         return changes.All(change => ranges.GetValueOrDefault(change.RangeId)?.AllowedChange() == change);
     }
 
-    /// <summary>Only a tablet call with a proposal needs the packed snapshot. Later changes cannot invalidate it.</summary>
-    private async Task<bool> CouldProposeAsync(
-        int locationId, string repId, Guid snapshotId, IReadOnlyList<RangeChange> changes, CancellationToken cancellationToken)
-    {
-        byte[]? packed = await db.RepSnapshots.AsNoTracking()
-            .Where(snapshot => snapshot.Id == snapshotId && snapshot.RepId == repId)
-            .Select(snapshot => snapshot.Prices)
-            .SingleOrDefaultAsync(cancellationToken);
-        return packed is not null &&
-            SnapshotFacts.Unpack(packed).RangeChanges.TryGetValue(locationId, out RangeChange[]? allowed) &&
-            changes.All(allowed.Contains);
-    }
+    private static bool CouldPropose(SnapshotFacts? facts, int locationId, IReadOnlyList<RangeChange> changes) =>
+        facts is not null && facts.RangeChanges.TryGetValue(locationId, out RangeChange[]? allowed) &&
+        changes.All(allowed.Contains);
 
     /// <summary>
     ///     Lists the campaigns that a call to a location today can have an outcome for, first deadline first. Anyone who

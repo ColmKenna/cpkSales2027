@@ -47,12 +47,10 @@ internal sealed class SnapshotReader : IDisposable
             if (_cache.TryGetValue(id, out hit))
                 return hit?.RepId == repId ? hit : null;
 
-            RepSnapshot? row = await db.RepSnapshots.AsNoTracking()
-                .SingleOrDefaultAsync(s => s.Id == id && s.RepId == repId, cancellationToken);
-            if (row is null || row.RepId != repId)
+            SnapshotEntry? entry = await LoadAsync(db, id, repId, cancellationToken, _unpack);
+            if (entry is null)
                 return null;
 
-            var entry = new SnapshotEntry(row, row.Prices is null ? null : _unpack(row.Prices));
             return _cache.Set(id, entry, new MemoryCacheEntryOptions
             {
                 Size = entry.EstimateBytes(),
@@ -64,6 +62,17 @@ internal sealed class SnapshotReader : IDisposable
         {
             gate.Release();
         }
+    }
+
+    internal static async Task<SnapshotEntry?> LoadAsync(
+        OrderingDbContext db, Guid id, string repId, CancellationToken cancellationToken,
+        Func<byte[], SnapshotFacts> unpack)
+    {
+        RepSnapshot? row = await db.RepSnapshots.AsNoTracking()
+            .SingleOrDefaultAsync(s => s.Id == id && s.RepId == repId, cancellationToken);
+        if (row is null || row.RepId != repId)
+            return null;
+        return new SnapshotEntry(row, row.Prices is null ? null : unpack(row.Prices));
     }
 
     public void Dispose()

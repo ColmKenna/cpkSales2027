@@ -26,11 +26,14 @@ internal static class OfflineCaptures
         if (snapshot is null || (locationId is { } id && !snapshot.LocationIds.Contains(id)))
             return null;
 
-        // The tablet's clock can be wrong, but the rep recorded it after the snapshot and before now.
-        return captured.At < snapshot.TakenAtUtc ? snapshot.TakenAtUtc
+        return captured.Clamp(snapshot.TakenAtUtc, now);
+    }
+
+    // The tablet's clock can be wrong, but the rep recorded it after the snapshot and before now.
+    public static DateTimeOffset Clamp(this OfflineCapture captured, DateTimeOffset takenAtUtc, DateTimeOffset now) =>
+        captured.At < takenAtUtc ? takenAtUtc
             : captured.At > now ? now
             : captured.At.ToUniversalTime();
-    }
 }
 
 /// <summary>What the server says about something that a tablet sent, once it is saved.</summary>
