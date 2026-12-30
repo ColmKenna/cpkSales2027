@@ -1,0 +1,40 @@
+@model TargetPeriodView
+@{
+    TargetPeriodInfoDto period = Model.Period;
+}
+<section class="card" id="target-period">
+    <h2>@period.Title</h2>
+    <p>@period.RangeText</p>
+    <nav class="tabs" aria-label="Period length">
+        <a asp-page="@Model.Page"
+           asp-all-route-data="Model.At(period.IsQuarter ? period.Code : period.AlternateModeCode, Model.Everywhere)"
+           aria-current="@(period.IsQuarter ? "page" : null)">Quarters</a>
+        <a asp-page="@Model.Page"
+           asp-all-route-data="Model.At(period.IsQuarter ? period.AlternateModeCode : period.Code, Model.Everywhere)"
+           aria-current="@(period.IsQuarter ? null : "page")">Months</a>
+    </nav>
+    <div class="actions">
+        @if (period.PreviousCode is { } previous)
+        {
+            <a class="btn btn-secondary" asp-page="@Model.Page"
+               asp-all-route-data="Model.At(previous, Model.Everywhere)">Previous: @period.PreviousTitle</a>
+        }
+        @if (period.NextCode is { } next)
+        {
+            <a class="btn btn-secondary" asp-page="@Model.Page"
+               asp-all-route-data="Model.At(next, Model.Everywhere)">Next: @period.NextTitle</a>
+        }
+    </div>
+    @if (Model.Area is { Length: > 0 } area)
+    {
+        <p>Your area: <strong>@string.Join("; ", area.Select(place => place.FullName))</strong>. <a asp-page="./MyArea">Change your area</a></p>
+        <nav class="tabs" aria-label="Area">
+            <a asp-page="@Model.Page" asp-all-route-data="Model.At(period.Code, false)" aria-current="@(Model.Everywhere ? null : "page")">My area</a>
+            <a asp-page="@Model.Page" asp-all-route-data="Model.At(period.Code, true)" aria-current="@(Model.Everywhere ? "page" : null)">Everywhere</a>
+        </nav>
+    }
+    else if (Model.Area is not null)
+    {
+        <p>You have not chosen your area, so all @Model.Subject are shown. <a asp-page="./MyArea">Choose your area</a></p>
+    }
+</section>
