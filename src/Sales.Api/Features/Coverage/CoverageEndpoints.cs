@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sales.Api.Auth;
@@ -137,7 +138,8 @@ internal static class CoverageEndpoints
         {
             AssignStatus.PlaceNotFound => Results.NotFound(),
             AssignStatus.ImpactChanged => Results.Conflict(),
-            _ => Results.Ok(new AssignedPlace((await store.FindAsync(place, cancellationToken))!, rep))
+            AssignStatus.Assigned => Results.Ok(new AssignedPlace((await store.FindAsync(place, cancellationToken))!, rep)),
+            _ => throw new UnreachableException($"Unexpected {nameof(AssignStatus)}: {status}.")
         };
     }
 

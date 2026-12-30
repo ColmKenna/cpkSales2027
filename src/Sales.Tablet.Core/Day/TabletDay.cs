@@ -547,30 +547,7 @@ public sealed class TabletDay(
             return;
         await ReadRequestsAsync(Session!);
 
-        if (refused.Count > 0)
-            Message = Message! with
-            {
-                Text = $"{Message.Text} {CapturedWork.Count(refused)} not accepted. See Unsent work.", IsProblem = true
-            };
-        if (failed.Count > 0)
-            Message = Message! with
-            {
-                Text = $"{Message.Text} {CapturedWork.Count(failed)} could not be sent. Sync again later.", IsProblem = true
-            };
-        if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
-            Message = Message! with
-            {
-                Text = $"{Message.Text} The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you " +
-                       "moved. See Schedule Conflicts in your Planner.",
-                IsProblem = true
-            };
-        if (waiting.Count > 0)
-            Message = Message! with
-            {
-                Text = $"{Message.Text} {CapturedWork.Count(waiting)} not sent yet, because the Lead has to go first. " +
-                       "See Unsent work.",
-                IsProblem = true
-            };
+        ReportUnsent(sent, refused, failed, waiting);
 
         async Task<bool> RenewAsync()
         {
@@ -599,6 +576,24 @@ public sealed class TabletDay(
 
             return !WindowExpired;
         }
+    }
+
+    /// <summary>Adds to what the app says about the Sync what the rep still has to look at.</summary>
+    /// <param name="waiting">What has to go after its Lead.</param>
+    private void ReportUnsent(
+        List<CapturedWork> sent, List<CapturedWork> refused, List<CapturedWork> failed, List<CapturedWork> waiting)
+    {
+        if (refused.Count > 0)
+            AddProblem($"{CapturedWork.Count(refused)} not accepted. See Unsent work.");
+        if (failed.Count > 0)
+            AddProblem($"{CapturedWork.Count(failed)} could not be sent. Sync again later.");
+        if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
+            AddProblem($"The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you moved. " +
+                "See Schedule Conflicts in your Planner.");
+        if (waiting.Count > 0)
+            AddProblem($"{CapturedWork.Count(waiting)} not sent yet, because the Lead has to go first. See Unsent work.");
+
+        void AddProblem(string text) => Message = Message! with { Text = $"{Message.Text} {text}", IsProblem = true };
     }
 
     private async Task DownloadAsync(IReadOnlyCollection<CapturedWork> sent)

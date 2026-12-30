@@ -62,18 +62,7 @@ internal sealed class PromotionProducts(OrderingDbContext db)
         Dictionary<int, Members> categories = await ReadCategoriesAsync(
             [.. mixes.Select(p => p.CategoryId).OfType<int>().Distinct()], cancellationToken);
 
-        // A reward from the range itself is not one more product, unless it is sold by measure and so doesn't count there.
-        int[] rewardedRangeIds = [.. onRanges.Select(p => p.TriggerRangeId!.Value).Distinct()];
-        Guid[] rewardIds = [.. onRanges.Select(p => p.RewardProductId).Distinct()];
-        HashSet<(int, Guid)> rewardsInRange = onRanges.Length == 0
-            ? []
-            :
-            [
-                .. (await db.RangeProducts.AsNoTracking()
-                    .Where(link => rewardedRangeIds.Contains(link.RangeId) && rewardIds.Contains(link.ProductId))
-                    .Select(link => new { link.RangeId, link.ProductId })
-                    .ToListAsync(cancellationToken)).Select(link => (link.RangeId, link.ProductId))
-            ];
+        HashSet<(int RangeId, Guid ProductId)> rewardsInRange = await ReadRewardsInRangeAsync(onRanges, cancellationToken);
 
         return promotions.ToDictionary(p => p.Id, p => p switch
         {
@@ -94,6 +83,8 @@ internal sealed class PromotionProducts(OrderingDbContext db)
                     FindObstacle([(bought, offer.TriggerUnit), reward]));
 
             Members members = ranges[offer.TriggerRangeId!.Value];
+
+            // A reward from the range itself is not one more product, unless it is sold by measure and so doesn't count there.
             bool isCounted = offer.RewardProduct.Unit == UnitOfMeasure.Each &&
                 rewardsInRange.Contains((offer.TriggerRangeId.Value, offer.RewardProductId));
             return new PromotionProductState(
@@ -134,6 +125,22 @@ internal sealed class PromotionProducts(OrderingDbContext db)
             ];
             return products.Length == 0 ? null : new PromotionObstacle(reason, products);
         }
+    }
+
+    /// <summary>Finds the rewards that are in the range to buy from.</summary>
+    private async Task<HashSet<(int RangeId, Guid ProductId)>> ReadRewardsInRangeAsync(
+        BuyXGetYPromotion[] onRanges, CancellationToken cancellationToken)
+    {
+        if (onRanges.Length == 0)
+            return [];
+
+        int[] rangeIds = [.. onRanges.Select(p => p.TriggerRangeId!.Value).Distinct()];
+        Guid[] rewardIds = [.. onRanges.Select(p => p.RewardProductId).Distinct()];
+        var links = await db.RangeProducts.AsNoTracking()
+            .Where(link => rangeIds.Contains(link.RangeId) && rewardIds.Contains(link.ProductId))
+            .Select(link => new { link.RangeId, link.ProductId })
+            .ToListAsync(cancellationToken);
+        return [.. links.Select(link => (link.RangeId, link.ProductId))];
     }
 
     /// <summary>Counts the products in each range that are sold as Each. Others don't count towards a promotion on it.</summary>

@@ -165,16 +165,28 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
     /// <summary>Checks what was entered against the locations as they are now, and asks to confirm it when it can be saved.</summary>
     private PageResult Review()
     {
-        CampaignLocationDto[] found = Form.Choices.Locations;
         HashSet<int> ticked = [.. LocationIds];
-        int lost = ticked.Count(id => !Array.Exists(found, item => item.Location.Id == id));
+        int lost = ticked.Count(id => !Array.Exists(Form.Choices.Locations, item => item.Location.Id == id));
         if (lost > 0)
             ErrorMessage ??= $"{TransferAreasModel.CountLocations(lost)} that {(lost == 1 ? "was" : "were")} ticked " +
                 $"{(lost == 1 ? "is" : "are")} no longer in the list. Check the rest below.";
 
+        List<PlannedCampaignVisit> plan = PlanVisits(ticked);
+        CheckDetails();
+        if (ModelState.IsValid && lost == 0)
+            Plan = plan;
+        return Page();
+    }
+
+    /// <summary>
+    ///     Settles who visits each location, and marks the form when that can't be done for one of the ticked ones or when
+    ///     there is none.
+    /// </summary>
+    private List<PlannedCampaignVisit> PlanVisits(HashSet<int> ticked)
+    {
         List<PlannedCampaignVisit> plan = [];
         int undecided = 0;
-        foreach (CampaignLocationDto item in found)
+        foreach (CampaignLocationDto item in Form.Choices.Locations)
         {
             int id = item.Location.Id;
             if (string.IsNullOrEmpty(RepIds.GetValueOrDefault(id)))
@@ -204,6 +216,12 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
                 "or untick them.");
         else if (plan.Count == 0)
             ModelState.AddModelError(nameof(LocationIds), "Tick at least one Location.");
+        return plan;
+    }
+
+    /// <summary>Marks what the campaign says that can't be saved as it is: its name, days, reason and outcomes.</summary>
+    private void CheckDetails()
+    {
         if (string.IsNullOrWhiteSpace(CampaignName) || CampaignName.Trim().Length > CampaignRules.MaxNameLength)
             ModelState.AddModelError(
                 nameof(CampaignName), $"Enter a name for the campaign of up to {CampaignRules.MaxNameLength} characters.");
@@ -218,10 +236,6 @@ public sealed class NewCampaignModel(ManagerClient api) : StaffDataPageModel
         else if (CampaignRules.FindOutcomesProblem(
                      [.. EnteredOutcomes.Select(o => ((string?)o.Name, o.CompletesVisit))]) is { } outcomesProblem)
             ModelState.AddModelError(nameof(Outcomes), outcomesProblem);
-
-        if (ModelState.IsValid && lost == 0)
-            Plan = plan;
-        return Page();
     }
 
     /// <summary>Who visits a location: who the manager chose, or who usually would. Null while they have to choose.</summary>

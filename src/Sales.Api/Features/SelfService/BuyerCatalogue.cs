@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 
@@ -42,15 +43,7 @@ internal static class BuyerCatalogue
         if (page is < 1 or > 100000 || search?.Length > 120)
             return Results.BadRequest();
 
-        var now = clock.GetUtcNow();
-        var since = BusinessCalendar.StartOf(BusinessCalendar.DayOf(now).AddMonths(-6));
-        var purchases = await db.LocationOrders.AsNoTracking()
-            .Where(o => o.CustomerContactId == account.ContactId && scope.Any(l => l.Id == o.LocationId) &&
-                (o.State == LocationOrderState.Pending || o.State == LocationOrderState.Held || o.State == LocationOrderState.Accepted) &&
-                o.CapturedAtUtc >= since && o.CapturedAtUtc <= now)
-            .SelectMany(o => o.Lines.Where(l => !l.IsReward && !l.IsFree && l.Product.RestrictionGroupId == null)
-                .Select(l => new { l.OrderId, l.ProductId })).ToListAsync(token);
-        var usual = Usual(purchases.Select(p => (p.OrderId, p.ProductId)));
+        var usual = await ReadUsualAsync(db, account, scope, clock.GetUtcNow(), token);
         int parentId = place.MasterLocationId ?? locationId;
         var preferred = await db.AgreedRanges.Where(a => a.MasterLocationId == parentId && !a.Range.IsArchived)
             .SelectMany(a => a.Range.Products.Select(p => p.ProductId))
@@ -82,5 +75,19 @@ internal static class BuyerCatalogue
             .Select(id => new { product = BuyerProduct.From(details[id]), curated = curated.Length == 0 || curated.Contains(id) });
         var categories = await products.BuyerCategoriesAsync(token);
         return Results.Ok(new { items, categories, more = keys.Count > size, landing });
+    }
+
+    /// <summary>Finds what the buyer paid for on two or more orders of the last six months, for any of their locations.</summary>
+    private static async Task<HashSet<Guid>> ReadUsualAsync(OrderingDbContext db, CustomerAccess account,
+        IQueryable<Location> scope, DateTimeOffset now, CancellationToken token)
+    {
+        var since = BusinessCalendar.StartOf(BusinessCalendar.DayOf(now).AddMonths(-6));
+        var purchases = await db.LocationOrders.AsNoTracking()
+            .Where(o => o.CustomerContactId == account.ContactId && scope.Any(l => l.Id == o.LocationId) &&
+                (o.State == LocationOrderState.Pending || o.State == LocationOrderState.Held || o.State == LocationOrderState.Accepted) &&
+                o.CapturedAtUtc >= since && o.CapturedAtUtc <= now)
+            .SelectMany(o => o.Lines.Where(l => !l.IsReward && !l.IsFree && l.Product.RestrictionGroupId == null)
+                .Select(l => new { l.OrderId, l.ProductId })).ToListAsync(token);
+        return Usual(purchases.Select(p => (p.OrderId, p.ProductId)));
     }
 }

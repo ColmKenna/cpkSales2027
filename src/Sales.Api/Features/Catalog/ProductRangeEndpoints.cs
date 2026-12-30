@@ -1,3 +1,4 @@
+using System.Diagnostics;
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
@@ -78,7 +79,8 @@ internal static class ProductRangeEndpoints
         {
             ChangeRangeStatus.DuplicateName => Results.Conflict(),
             ChangeRangeStatus.UnknownProduct => UnknownProduct(),
-            _ => Results.Created((string?)null, result.Range)
+            ChangeRangeStatus.Done => Results.Created((string?)null, result.Range),
+            _ => throw new UnreachableException($"Unexpected {nameof(ChangeRangeStatus)}: {result.Status}.")
         };
     }
 
@@ -94,7 +96,8 @@ internal static class ProductRangeEndpoints
         {
             ChangeRangeStatus.NotFound => Results.NotFound(),
             ChangeRangeStatus.UnknownProduct => UnknownProduct(),
-            _ => Results.Ok(result.Range)
+            ChangeRangeStatus.Done => Results.Ok(result.Range),
+            _ => throw new UnreachableException($"Unexpected {nameof(ChangeRangeStatus)}: {result.Status}.")
         };
     }
 
@@ -114,7 +117,8 @@ internal static class ProductRangeEndpoints
         {
             ChangeRangeStatus.NotFound => Results.NotFound(),
             ChangeRangeStatus.WouldBecomeUnavailable => Results.Conflict(),
-            _ => Results.Ok(result.Range)
+            ChangeRangeStatus.Done => Results.Ok(result.Range),
+            _ => throw new UnreachableException($"Unexpected {nameof(ChangeRangeStatus)}: {result.Status}.")
         };
     }
 
@@ -129,7 +133,8 @@ internal static class ProductRangeEndpoints
         {
             ChangeRangeStatus.NotFound => Results.NotFound(),
             ChangeRangeStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Created((string?)null, result.Range)
+            ChangeRangeStatus.Done => Results.Created((string?)null, result.Range),
+            _ => throw new UnreachableException($"Unexpected {nameof(ChangeRangeStatus)}: {result.Status}.")
         };
     }
 
@@ -142,7 +147,8 @@ internal static class ProductRangeEndpoints
         {
             ArchiveRangeStatus.NotFound => Results.NotFound(),
             ArchiveRangeStatus.AlreadyArchived => Results.Conflict(),
-            _ => Results.Ok(result.Preview)
+            ArchiveRangeStatus.Archived => Results.Ok(result.Preview),
+            _ => throw new UnreachableException($"Unexpected {nameof(ArchiveRangeStatus)}: {result.Status}.")
         };
     }
 
@@ -172,7 +178,8 @@ internal static class ProductRangeEndpoints
         {
             UnarchiveRangeStatus.NotFound => Results.NotFound(),
             UnarchiveRangeStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Ok(result.Range)
+            UnarchiveRangeStatus.Active => Results.Ok(result.Range),
+            _ => throw new UnreachableException($"Unexpected {nameof(UnarchiveRangeStatus)}: {result.Status}.")
         };
     }
 

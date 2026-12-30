@@ -1,3 +1,4 @@
+using System.Diagnostics;
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
@@ -52,7 +53,8 @@ internal static class RestrictionGroupEndpoints
         {
             DeleteRestrictionGroupStatus.NotFound => Results.NotFound(),
             DeleteRestrictionGroupStatus.InUse => Results.Conflict(),
-            _ => Results.Ok(result.Group)
+            DeleteRestrictionGroupStatus.Deleted => Results.Ok(result.Group),
+            _ => throw new UnreachableException($"Unexpected {nameof(DeleteRestrictionGroupStatus)}: {result.Status}.")
         };
     }
 }

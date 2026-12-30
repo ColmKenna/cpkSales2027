@@ -37,43 +37,20 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
     public async Task<IActionResult> OnPostAsync(
         DateOnly? extendedStart, DateOnly? extendedEnd, int? extendedMinutes, CancellationToken cancellationToken)
     {
-        int? minutes = null;
-        if (!string.IsNullOrWhiteSpace(Hours))
-            minutes = Units.Read(Hours) is { } hours and > 0m and <= WorkingDayRules.MaxHours &&
-                decimal.IsInteger(hours * 60)
-                    ? (int)(hours * 60)
-                    : 0; // The rules refuse this.
         if (string.IsNullOrEmpty(RepId))
             return await ExplainAsync(() => "Choose a rep.", cancellationToken, nameof(RepId));
         if (StartsOn is not { } first || EndsOn is not { } last)
             return await ExplainAsync(() => "Enter the first and the last day off.", cancellationToken,
                 StartsOn is null ? nameof(StartsOn) : null, EndsOn is null ? nameof(EndsOn) : null);
 
+        var days = new AbsentDaysDto(first, last, ReadMinutesOff());
         AbsentDaysDto? extended = extendedStart is { } start && extendedEnd is { } end
             ? new AbsentDaysDto(start, end, extendedMinutes)
             : null;
         ApiCallResult<RecordedAbsenceDto> result = await ReadAccessAsync(
-            api.RecordAbsenceAsync(RepId, new AbsentDaysDto(first, last, minutes), extended, cancellationToken));
+            api.RecordAbsenceAsync(RepId, days, extended, cancellationToken));
         if (result.StatusCode == HttpStatusCode.BadRequest)
-            return await ExplainAsync(() =>
-            {
-                if (Data.Reps.FirstOrDefault(rep => rep.Id == RepId) is { } chosen)
-                {
-                    var (field, message) = AbsenceRules.Validate(first, last, minutes, Data.Today, chosen.WorkingDayMinutes);
-                    if (message is not null)
-                    {
-                        string key = field switch
-                        {
-                            AbsenceRules.Field.Start => nameof(StartsOn),
-                            AbsenceRules.Field.End => nameof(EndsOn),
-                            _ => nameof(Hours)
-                        };
-                        ModelState.AddModelError(key, message);
-                        return message;
-                    }
-                }
-                return "These days could not be saved. Check them and try again.";
-            }, cancellationToken);
+            return await ExplainAsync(() => ExplainRefusal(days), cancellationToken);
         if (result.Value is not { } answer)
             return StaffAccessFilter.Failure(result.StatusCode);
 
@@ -116,6 +93,42 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
             "is undone."
             : "The absence was ended. Visits that lost their day still need another.";
         return RedirectToPage();
+    }
+
+    /// <summary>
+    ///     The part of a day in <see cref="Hours" />, or null for whole days. What can't be read is 0, which the rules
+    ///     refuse.
+    /// </summary>
+    private int? ReadMinutesOff()
+    {
+        if (string.IsNullOrWhiteSpace(Hours))
+            return null;
+        return Units.Read(Hours) is { } hours and > 0m and <= WorkingDayRules.MaxHours && decimal.IsInteger(hours * 60)
+            ? (int)(hours * 60)
+            : 0;
+    }
+
+    /// <summary>Says why the days were refused, and marks the field that it is about when the rules know it.</summary>
+    private string ExplainRefusal(AbsentDaysDto days)
+    {
+        const string unknown = "These days could not be saved. Check them and try again.";
+        if (Data.Reps.FirstOrDefault(rep => rep.Id == RepId) is not { } chosen)
+            return unknown;
+
+        var (field, message) = AbsenceRules.Validate(
+            days.StartsOn, days.EndsOn, days.MinutesOff, Data.Today, chosen.WorkingDayMinutes);
+        if (message is null)
+            return unknown;
+
+        ModelState.AddModelError(
+            field switch
+            {
+                AbsenceRules.Field.Start => nameof(StartsOn),
+                AbsenceRules.Field.End => nameof(EndsOn),
+                _ => nameof(Hours)
+            },
+            message);
+        return message;
     }
 
     /// <param name="describe">Says what was wrong, once the page is loaded.</param>
