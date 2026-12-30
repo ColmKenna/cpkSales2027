@@ -201,7 +201,7 @@ public sealed partial class BuyerBranchOrderTests(StaffSite site, ITestOutputHel
         using HttpClient buyer = site.Browser();
         int mary = await buyer.InviteBuyerAsync(db, master, $"Mary {key}");
 
-        Assert.Contains("Order for multiple branches", await ReadAsync(buyer, "/customer"));
+        Assert.Matches(@"Order for multiple branches<span class=""sr-only""> of [^<]+</span></a>", await ReadAsync(buyer, "/customer"));
         string page = await ReadAsync(buyer, Page(master));
         Assert.Equal(3, CheckedBranchesPattern().Count(page));
         Assert.DoesNotContain("No rep yet", page);

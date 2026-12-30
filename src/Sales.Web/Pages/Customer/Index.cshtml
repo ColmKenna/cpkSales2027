@@ -51,7 +51,7 @@ else
         @foreach (var group in Model.Account.Chains)
         {
             <p>@group.Name · @group.BranchCount branches</p>
-            <a class="btn btn-primary" asp-page="./Branches" asp-route-chainId="@group.Id">@(group.IsOrderStarted ? "Continue your order for multiple branches" : "Order for multiple branches")</a>
+            <a class="btn btn-primary" asp-page="./Branches" asp-route-chainId="@group.Id">@(group.IsOrderStarted ? "Continue your order for multiple branches" : "Order for multiple branches")<span class="sr-only"> of @group.Name</span></a>
         }
         @foreach (var location in Model.Account.Locations)
         {
