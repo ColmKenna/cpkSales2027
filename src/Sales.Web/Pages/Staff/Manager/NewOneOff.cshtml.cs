@@ -62,17 +62,7 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
             return failure;
 
         int? minutes = ModelState.ReadMinutes(Minutes, nameof(Minutes));
-        if (!Array.Exists(Form.Reps, rep => rep.Id == RepId))
-            ModelState.AddModelError(nameof(RepId), "Choose who makes the visit.");
-        if (CampaignRules.FindWindowProblem(StartsOn, EndsOn, Details.Today) is { } windowProblem)
-            ModelState.AddModelError(nameof(EndsOn), windowProblem);
-        else if (SuggestedOn is { } day &&
-                 OneOffRules.FindSuggestedDayProblem(day, StartsOn!.Value, EndsOn!.Value) is { } dayProblem)
-            ModelState.AddModelError(nameof(SuggestedOn), dayProblem);
-        if (Reason?.Trim().Length > CampaignRules.MaxReasonLength)
-            ModelState.AddModelError(nameof(Reason), $"Use at most {CampaignRules.MaxReasonLength} characters.");
-        if (ReasonTypeId is not null && !Array.Exists(Details.ReasonTypes, type => type.Id == ReasonTypeId))
-            ModelState.AddModelError(nameof(ReasonTypeId), "Choose a type from the list.");
+        CheckEntries();
         if (!ModelState.IsValid)
             return Page();
 
@@ -105,6 +95,22 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
 
         StatusMessage = $"The one-off visit is added. {Array.Find(Form.Reps, rep => rep.Id == RepId)!.Name} can see it now.";
         return RedirectToPage("./LocationCoverage", new { Id });
+    }
+
+    /// <summary>Marks each field that can't be saved as it is, compared with the form as it is now.</summary>
+    private void CheckEntries()
+    {
+        if (!Array.Exists(Form.Reps, rep => rep.Id == RepId))
+            ModelState.AddModelError(nameof(RepId), "Choose who makes the visit.");
+        if (CampaignRules.FindWindowProblem(StartsOn, EndsOn, Details.Today) is { } windowProblem)
+            ModelState.AddModelError(nameof(EndsOn), windowProblem);
+        else if (SuggestedOn is { } day &&
+                 OneOffRules.FindSuggestedDayProblem(day, StartsOn!.Value, EndsOn!.Value) is { } dayProblem)
+            ModelState.AddModelError(nameof(SuggestedOn), dayProblem);
+        if (Reason?.Trim().Length > CampaignRules.MaxReasonLength)
+            ModelState.AddModelError(nameof(Reason), $"Use at most {CampaignRules.MaxReasonLength} characters.");
+        if (ReasonTypeId is not null && !Array.Exists(Details.ReasonTypes, type => type.Id == ReasonTypeId))
+            ModelState.AddModelError(nameof(ReasonTypeId), "Choose a type from the list.");
     }
 
     /// <summary>Starts from the Primary Rep that the location has now.</summary>
