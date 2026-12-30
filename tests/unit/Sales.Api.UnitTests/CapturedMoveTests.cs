@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
@@ -14,7 +15,7 @@ namespace Sales.Api.UnitTests;
 ///     scheduled for Friday, and Colm syncs. At 10:00 they move it to Saturday without a connection. Whatever happens at the
 ///     office happens at 11:00, and the move arrives at 12:00.
 /// </summary>
-public sealed class CapturedMoveTests : IAsyncLifetime
+public sealed class CapturedMoveTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
@@ -327,6 +328,60 @@ public sealed class CapturedMoveTests : IAsyncLifetime
         Assert.Equal(2, (await Conflicts().ListAsync(Fiona, true, 1)).Open.Count);
         await _areas.SetAsync(Fiona, [new PlaceKey(CoverageLevel.Region, _region)]);
         Assert.Equal(2, (await ListAsync()).Open.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_SettleMatchingConflictsTogether(bool repOnly)
+    {
+        await new RepStore(_db).SaveAsync(Aoife);
+        var counter = new CommandCounter();
+        await using var db = _database.CreateContext(counter);
+        var store = new ScheduleConflictStore(db, new ManagedAreaStore(db), _clock);
+        for (int i = 0; i < 200; i++)
+            AddConflict(i % 5 == 0 ? Colm.Id : Aoife.Id, _shop, i >= 100);
+        await _db.SaveChangesAsync();
+
+        // Warm the read and update query plans, then restore the exact same open set.
+        await ReadAsync();
+        await db.ScheduleConflicts.Where(c => c.End == ScheduleConflictEnd.DayChosen)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(c => c.End, (ScheduleConflictEnd?)null)
+                .SetProperty(c => c.EndedAtUtc, (DateTimeOffset?)null)
+                .SetProperty(c => c.EndedDay, (DateOnly?)null).SetProperty(c => c.EndedMakerId, (string?)null));
+        int before = counter.Count;
+        var watch = Stopwatch.StartNew();
+        await ReadAsync();
+        watch.Stop();
+        output.WriteLine($"Rep only {repOnly}, 100 open and 100 resolved: {counter.Count - before} commands, {watch.Elapsed.TotalMilliseconds:F2} ms");
+        Assert.Equal(20, await db.ScheduleConflicts.CountAsync(c =>
+            c.Move.RepId == Colm.Id && c.End == ScheduleConflictEnd.DayChosen && c.EndedDay == Oct(9) &&
+            c.EndedMakerId == Colm.Id));
+        Assert.Equal(100, await db.ScheduleConflicts.CountAsync(c => c.End == ScheduleConflictEnd.MovedAgain));
+
+        async Task ReadAsync()
+        {
+            if (repOnly)
+                Assert.Empty(await store.ListOpenAsync(Colm.Id));
+            else
+                await store.SettleAsync();
+        }
+    }
+
+    private void AddConflict(string repId, int shop, bool resolved = false)
+    {
+        _db.ScheduleConflicts.Add(new ScheduleConflict
+        {
+            Move = new VisitMove
+            {
+                RepId = repId, SubmissionId = Guid.NewGuid(), SnapshotId = _snapshot, LocationId = shop,
+                OneOffId = null, From = Oct(8), Day = Oct(10), CapturedAtUtc = At(10)
+            },
+            VisitDueId = shop == _shop ? _visit : null, Reason = ScheduleConflictReason.WindowMoved,
+            RaisedAtUtc = At(11), State = VisitDueState.Open, StartsOn = Oct(5), EndsOn = Oct(11),
+            ScheduledOn = Oct(8), MakerId = Colm.Id,
+            End = resolved ? ScheduleConflictEnd.MovedAgain : null, EndedAtUtc = resolved ? At(11) : null
+        });
     }
 
     private static DateOnly Oct(int day) => new(2026, 10, day);
