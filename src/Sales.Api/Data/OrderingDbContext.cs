@@ -605,6 +605,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree, l.IsReward });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+
+            // Adds up what reps gave free of charge this month.
+            line.HasIndex(l => l.GivenOn).HasFilter("IsFree = 1").IncludeProperties(l => l.Quantity);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
             line.Property(l => l.OverridePrice).HasPrecision(18, 2);
             line.Property(l => l.OverrideReason).HasMaxLength(CallLimits.MaxOverrideReasonLength);

@@ -4132,6 +4132,33 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
         }
     }
 
+    [Fact]
+    public async Task Should_ReadOnlyThisMonthsFreeLines_When_WorkingOutWhatARepMayStillGive()
+    {
+        await MigrateAsync();
+        await SeedOrderHistoryAsync();
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+        await db.Reps.ExecuteUpdateAsync(rep => rep.SetProperty(r => r.FreePerMonth, 50));
+        var clock = new FakeTimeProvider(FixedUtcNow);
+        var coverage = new CoverageStore(db, new GeographyStore(db), new RepStore(db), clock);
+
+        (_, decimal remaining) = await new DraftOrderStore(
+            db, coverage, new RepProductStore(db, clock), TestCutOff.FarAway(), clock).ReadAllowancesAsync("rep-a");
+
+        // 980 orders have a free product, and 19 of those are from this month.
+        Assert.Equal(50m - 19m, remaining);
+        (string sql, IReadOnlyList<(string Name, object? Value)> parameters) = Assert.Single(
+            capture.Commands, command => command.Sql.Contains("[LocationOrderLines]", StringComparison.Ordinal));
+        XDocument plan = await SqlServerQueryDiagnostics.CapturePlanAsync(_connectionString, sql, parameters);
+        Assert.True(plan.SeeksIndex("IX_LocationOrderLines_GivenOn"), $"Expected a seek, got plan:\n{plan}");
+        Assert.InRange(
+            await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters, "LocationOrderLines"), 1, 5);
+    }
+
     /// <summary>
     ///     Adds 20,000 orders of a rep at 40 locations, a minute apart, with 3 each of 5 of the 300 products. All but the last
     ///     400 were despatched, and every hundredth lost a product at its cut-off. The rep called with all but the last 150.
