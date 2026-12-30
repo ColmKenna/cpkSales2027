@@ -257,21 +257,15 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
         PostAsync(browser, page, html,
             [.. HiddenField().Matches(html).Select(field => (field.Groups[1].Value, field.Groups[2].Value))]);
 
-    private async Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
-
     private Task<int> CountAssignmentsAsync(int townId) =>
-        WithDbAsync(db => db.TerritoryAssignments.CountAsync(assignment => assignment.TownId == townId));
+        site.WithDbAsync(db => db.TerritoryAssignments.CountAsync(assignment => assignment.TownId == townId));
 
     private Task<int> FirstLocationAsync(int townId) =>
-        WithDbAsync(db => db.Locations.Where(l => l.TownId == townId).OrderBy(l => l.Name).Select(l => l.Id).FirstAsync());
+        site.WithDbAsync(db => db.Locations.Where(l => l.TownId == townId).OrderBy(l => l.Name).Select(l => l.Id).FirstAsync());
 
     private async Task<Area> AddAreaAsync(int rathdrum, int arklow)
     {
-        Area area = await WithDbAsync(async db =>
+        Area area = await site.WithDbAsync(async db =>
         {
             var geography = new GeographyStore(db);
             int region = (await geography.AddAsync($"Leinster {Guid.NewGuid():N}", null, null)).Place!.Id;
@@ -288,7 +282,7 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
         return area;
     }
 
-    private Task<bool> AddLocationsAsync(int customerId, int townId, int count, string name) => WithDbAsync(async db =>
+    private Task<bool> AddLocationsAsync(int customerId, int townId, int count, string name) => site.WithDbAsync(async db =>
     {
         for (int i = 0; i < count; i++)
             await new CustomerStore(db).AddLocationAsync(customerId, $"{name} {i:D2}", townId);

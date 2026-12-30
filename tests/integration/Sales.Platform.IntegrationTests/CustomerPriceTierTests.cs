@@ -124,30 +124,22 @@ public sealed class CustomerPriceTierTests(StaffSite site) : IClassFixture<Staff
             other.PutAsJsonAsync(path, new { tierIds = Array.Empty<int>(), replaces = new[] { tier } }));
     }
 
-    private Task<T> UseAsync<T>(Func<IServiceProvider, Task<T>> use) => UseAsync(site.ApiServices, use);
-
-    private static async Task<T> UseAsync<T>(IServiceProvider services, Func<IServiceProvider, Task<T>> use)
-    {
-        await using AsyncServiceScope scope = services.CreateAsyncScope();
-        return await use(scope.ServiceProvider);
-    }
-
-    private Task<int> FindCustomerAsync(int location) => UseAsync(services =>
+    private Task<int> FindCustomerAsync(int location) => site.RunInScopeAsync(services =>
         services.GetRequiredService<OrderingDbContext>().Locations
             .Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync());
 
-    private Task<Guid> AddProductAsync(string name, decimal price) => UseAsync(async services =>
+    private Task<Guid> AddProductAsync(string name, decimal price) => site.RunInScopeAsync(async services =>
         (await services.GetRequiredService<CatalogStore>().TryAddAsync(name.ToUpperInvariant(), name, price)).Item!.Id);
 
-    private Task<int> AddTierAsync(string name, decimal? percentOff) => UseAsync(async services =>
+    private Task<int> AddTierAsync(string name, decimal? percentOff) => site.RunInScopeAsync(async services =>
         (await services.GetRequiredService<PriceTierStore>().AddAsync(name, percentOff))!.Id);
 
     private async Task FixAsync(int tier, Guid product, decimal price) => Assert.Equal(
         ChangePriceTierStatus.Saved,
-        await UseAsync(services => services.GetRequiredService<PriceTierStore>().SetTermsAsync(
+        await site.RunInScopeAsync(services => services.GetRequiredService<PriceTierStore>().SetTermsAsync(
             tier, [new TierTermsChange(product, new TierTerms(price, null), UnitOfMeasure.Each, TierTerms.None)])));
 
     private async Task SetAsync(int customer, int tier) => Assert.Equal(
         SetCustomerPriceTiersStatus.Saved,
-        await UseAsync(services => services.GetRequiredService<CustomerPriceTierStore>().SetAsync(customer, [tier], [])));
+        await site.RunInScopeAsync(services => services.GetRequiredService<CustomerPriceTierStore>().SetAsync(customer, [tier], [])));
 }

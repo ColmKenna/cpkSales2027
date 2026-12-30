@@ -61,7 +61,7 @@ public sealed partial class LinePriceTests(StaffSite site) : IClassFixture<Staff
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         Guid product = await AddProductAsync(location, "Explained gauze", 5m);
-        await UseAsync(services => services.GetRequiredService<ProductStore>()
+        await site.RunInScopeAsync(services => services.GetRequiredService<ProductStore>()
             .SetMeasureAsync(product, new ProductMeasure(UnitOfMeasure.Kilogram, 1m, 0.5m)));
         await AddBreakAsync(product, 2.5m, 4m, UnitOfMeasure.Kilogram);
         using HttpClient browser = site.Browser(rep);
@@ -153,16 +153,10 @@ public sealed partial class LinePriceTests(StaffSite site) : IClassFixture<Staff
             .Select(row => (row.Groups[1].Value, row.Groups[2].Value, row.Groups[3].Value))
     ];
 
-    private async Task<T> UseAsync<T>(Func<IServiceProvider, Task<T>> use)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await use(scope.ServiceProvider);
-    }
-
     /// <summary>Adds a product, and tiers of the location's customer that have a fixed price for it.</summary>
     private Task<Guid> AddProductAsync(
         int location, string name, decimal basePrice, params (string Name, decimal Price)[] tiers) =>
-        UseAsync(async services =>
+        site.RunInScopeAsync(async services =>
         {
             CatalogItemSummary product = (await services.GetRequiredService<CatalogStore>()
                 .TryAddAsync(name.ToUpperInvariant(), name, basePrice)).Item!;
@@ -185,6 +179,6 @@ public sealed partial class LinePriceTests(StaffSite site) : IClassFixture<Staff
     private async Task AddBreakAsync(Guid product, decimal from, decimal price, UnitOfMeasure unit = UnitOfMeasure.Each) =>
         Assert.Equal(
             AddQuantityBreakStatus.Added,
-            (await UseAsync(services => services.GetRequiredService<QuantityBreakStore>()
+            (await site.RunInScopeAsync(services => services.GetRequiredService<QuantityBreakStore>()
                 .AddAsync(product, from, price, unit))).Status);
 }

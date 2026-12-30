@@ -30,7 +30,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         await AllowAsync(rep, new Allowances(50m, 0));
         await SetPriceAsync(products[0], 10m);
         await SetPriceAsync(products[1], 4m);
-        int promotion = await UseAsync(async db =>
+        int promotion = await site.WithDbAsync(async db =>
         {
             int customer = await db.Locations.Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync();
             var spend = new SpendThresholdPromotion
@@ -49,7 +49,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
 
         await SetPriceAsync(products[0], 25m);
         await AllowAsync(rep, new Allowances(0m, 0));
-        await UseAsync(db => db.Promotions.Where(p => p.Id == promotion)
+        await site.WithDbAsync(db => db.Promotions.Where(p => p.Id == promotion)
             .ExecuteUpdateAsync(p => p.SetProperty(x => x.EndsOn, RepTablet.Today.AddDays(-1))));
 
         SentWork sent = await site.SendAcceptedAsync(order, rep);
@@ -58,7 +58,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.True(sent.CutOffAt > DateTimeOffset.UtcNow);
         Assert.Equal(sent.Id, (await site.SendAcceptedAsync(order, rep)).Id);
 
-        LocationOrder saved = Assert.Single(await UseAsync(db =>
+        LocationOrder saved = Assert.Single(await site.WithDbAsync(db =>
             db.LocationOrders.AsNoTracking().Where(o => o.LocationId == location).ToListAsync()));
         Assert.Equal((LocationOrderState.Pending, day.Id), (saved.State, saved.SnapshotId));
         Assert.Equal((true, "Deliver to the back door."), (saved.IsFlagged, saved.FlagNote));
@@ -85,7 +85,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         await MarkAsync(products[0], ProductAvailability.Unavailable);
         await site.RestrictAsync(products[1]);
         await site.AssignAsync(location, site.CreateAccount(["Field Salesperson"]).Subject);
-        await UseAsync(db =>
+        await site.WithDbAsync(db =>
         {
             db.PermanentClosures.Add(new PermanentClosure
             {
@@ -100,7 +100,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.All(sent.Changes, change => Assert.NotNull(SentWork.Describe(change, "Order")));
         Assert.Contains(products[0], sent.OffSaleIds);
         Assert.DoesNotContain(products[2], sent.OffSaleIds);
-        Assert.Equal(3, await UseAsync(db => db.LocationOrderLines.CountAsync(line => line.OrderId == sent.Id)));
+        Assert.Equal(3, await site.WithDbAsync(db => db.LocationOrderLines.CountAsync(line => line.OrderId == sent.Id)));
     }
 
     [Fact]
@@ -120,12 +120,12 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         int callId = (await site.SendAcceptedAsync(call, rep)).Id;
         int orderId = (await site.SendAcceptedAsync(order, rep)).Id;
 
-        Assert.Equal(callId, await UseAsync(db =>
+        Assert.Equal(callId, await site.WithDbAsync(db =>
             db.LocationOrders.Where(o => o.Id == orderId).Select(o => o.CallId).SingleAsync()));
 
         // The answer to the Call was lost, so it comes again after its Order.
         Assert.Equal(callId, (await site.SendAcceptedAsync(call, rep)).Id);
-        Assert.Equal(1, await UseAsync(db => db.Calls.CountAsync(c => c.LocationId == location)));
+        Assert.Equal(1, await site.WithDbAsync(db => db.Calls.CountAsync(c => c.LocationId == location)));
     }
 
     [Fact]
@@ -154,7 +154,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         Guid[] products = await site.AddProductsAsync($"Balm {location}", $"New balm {location}", $"Tea {location}");
-        await UseAsync(db =>
+        await site.WithDbAsync(db =>
         {
             db.ProductReplacements.Add(new ProductReplacement { ProductId = products[0], ReplacementId = products[1] });
             return db.SaveChangesAsync();
@@ -180,7 +180,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         CapturedOrder order = next.TakeOrder(location, [new(products[1], 2m)]);
         order.Replace(products[0], products[1]);
         int id = (await site.SendAcceptedAsync(order, rep)).Id;
-        OrderReplacement replaced = Assert.Single(await UseAsync(db =>
+        OrderReplacement replaced = Assert.Single(await site.WithDbAsync(db =>
             db.OrderReplacements.AsNoTracking().Where(link => link.OrderId == id).ToListAsync()));
         Assert.Equal((products[0], products[1]), (replaced.ProductId, replaced.ReplacementId));
     }
@@ -212,7 +212,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         await RefuseAsync(Take(), other);
         Assert.Equal(
             UploadStatus.NotAllowed, (await site.SendAsync(Take(), site.CreateAccount(["Sales Manager"]))).Status);
-        Assert.Equal(0, await UseAsync(db => db.LocationOrders.CountAsync(o =>
+        Assert.Equal(0, await site.WithDbAsync(db => db.LocationOrders.CountAsync(o =>
             o.LocationId == location || o.LocationId == elsewhere)));
 
         // Being refused does not use up its id, so the rep can correct the same Order and send it again.
@@ -238,9 +238,9 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         backdated.PricedAt = initial.TakenAt.AddMonths(-1);
         SentWork saved = await site.SendAcceptedAsync(backdated, rep);
 
-        DateTimeOffset snapshotTakenAtUtc = await UseAsync(db =>
+        DateTimeOffset snapshotTakenAtUtc = await site.WithDbAsync(db =>
             db.RepSnapshots.Where(s => s.Id == initial.Id).Select(s => s.TakenAtUtc).SingleAsync());
-        DateOnly? givenOn = await UseAsync(db =>
+        DateOnly? givenOn = await site.WithDbAsync(db =>
             db.LocationOrderLines.Where(line => line.OrderId == saved.Id && line.IsFree)
                 .Select(line => line.GivenOn)
                 .SingleAsync());
@@ -254,7 +254,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         bypass.SnapshotId = exhausted.Id;
         bypass.PricedAt = exhausted.TakenAt.AddMonths(-1);
         Assert.Equal(UploadStatus.Refused, (await site.SendAsync(bypass, rep)).Status);
-        Assert.Equal(1, await UseAsync(db => db.LocationOrders.CountAsync(o => o.LocationId == location)));
+        Assert.Equal(1, await site.WithDbAsync(db => db.LocationOrders.CountAsync(o => o.LocationId == location)));
     }
 
     [Fact]
@@ -265,7 +265,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         await SetPriceAsync(product, 10m);
         DateOnly today = RepTablet.Today;
         DateOnly tomorrow = today.AddDays(1);
-        await UseAsync(async db =>
+        await site.WithDbAsync(async db =>
         {
             int customer = await db.Locations.Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync();
             db.Promotions.AddRange(
@@ -302,7 +302,7 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Equal(UploadStatus.Refused, (await site.SendAsync(early, rep)).Status);
 
         // A legitimate post-midnight order taken today from yesterday's snapshot still succeeds with today's promotion.
-        await UseAsync(db => db.RepSnapshots.Where(s => s.Id == day.Id)
+        await site.WithDbAsync(db => db.RepSnapshots.Where(s => s.Id == day.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(
                 x => x.TakenAtUtc, BusinessCalendar.At(today.AddDays(-1), new TimeOnly(22, 0)))));
         CapturedOrder afterMidnight = day.TakeOrder(location, [new(product, 6m)], on: today);
@@ -314,17 +314,11 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Equal((sent.Id, 57m), (recent.Id, recent.Total));
     }
 
-    private async Task<T> UseAsync<T>(Func<OrderingDbContext, Task<T>> use)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await use(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
-
-    private Task<int> SetPriceAsync(Guid product, decimal price) => UseAsync(db =>
+    private Task<int> SetPriceAsync(Guid product, decimal price) => site.WithDbAsync(db =>
         db.CatalogItems.Where(item => item.Id == product)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.UnitPrice, price)));
 
-    private Task<int> MarkAsync(Guid product, ProductAvailability availability) => UseAsync(db =>
+    private Task<int> MarkAsync(Guid product, ProductAvailability availability) => site.WithDbAsync(db =>
         db.CatalogItems.Where(item => item.Id == product)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.MarkedAs, availability)));
 

@@ -152,29 +152,29 @@ public sealed class DirectoryTypeTests(StaffSite site) : IClassFixture<StaffSite
     private static string PageOf(int customer, int location) =>
         $"/head-office/customers/{customer}/locations/{location}";
 
-    private Task<int> AddTypeAsync(DirectoryTypeKind kind, string name) => RunAsync(async services =>
+    private Task<int> AddTypeAsync(DirectoryTypeKind kind, string name) => site.RunInScopeAsync(async services =>
         (await services.GetRequiredService<DirectoryTypeStore>().AddAsync(kind, name))!.Id);
 
-    private Task ArchiveAsync(DirectoryTypeKind kind, int type) => RunAsync(services =>
+    private Task ArchiveAsync(DirectoryTypeKind kind, int type) => site.RunInScopeAsync(services =>
         services.GetRequiredService<DirectoryTypeStore>().SetArchivedAsync(kind, type, true));
 
-    private Task<int> FindContactAsync(int customer, int location) => RunAsync(async services =>
+    private Task<int> FindContactAsync(int customer, int location) => site.RunInScopeAsync(async services =>
         Assert.Single((await services.GetRequiredService<ContactStore>().FindLocationAsync(customer, location))!
             .Contacts).Id);
 
     private async Task UseAsync(DirectoryTypeKind kind, int customer, int location, int type)
     {
         if (kind == DirectoryTypeKind.Contacts)
-            Assert.Equal(AddContactStatus.Added, (await RunAsync(services => services
+            Assert.Equal(AddContactStatus.Added, (await site.RunInScopeAsync(services => services
                 .GetRequiredService<ContactStore>().AddAsync(customer, location, "Mary Walsh", type))).Status);
         else
-            Assert.Equal(SetLocationSetupStatus.Saved, await RunAsync(services => services
+            Assert.Equal(SetLocationSetupStatus.Saved, await site.RunInScopeAsync(services => services
                 .GetRequiredService<LocationSetupStore>().SetAsync(
                     customer, location, new LocationSetup(type, [], null), new LocationSetup(null, [], null))));
     }
 
     /// <summary>Adds a customer with one location, in a town and region of its own.</summary>
-    private Task<(int Customer, int Location)> AddLocationAsync(string customer) => RunAsync(async services =>
+    private Task<(int Customer, int Location)> AddLocationAsync(string customer) => site.RunInScopeAsync(async services =>
     {
         var geography = services.GetRequiredService<GeographyStore>();
         int region = (await geography.AddAsync($"{customer} region", null, null)).Place!.Id;
@@ -184,10 +184,4 @@ public sealed class DirectoryTypeTests(StaffSite site) : IClassFixture<StaffSite
         int id = (await customers.AddAsync(customer))!.Id;
         return (id, (await customers.AddLocationAsync(id, $"{customer} shop", town)).Location!.Id);
     });
-
-    private async Task<T> RunAsync<T>(Func<IServiceProvider, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider);
-    }
 }

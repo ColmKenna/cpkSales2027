@@ -63,7 +63,7 @@ public sealed partial class OneOffTests(StaffSite site) : IClassFixture<StaffSit
             browser, call, summary, [.. fields, ("VisitFor", $"{id}"), ("confirmed", "true")]));
 
         Assert.Equal((VisitDueState.Open, VisitDueState.Done), (await StateAsync(usual), await StateAsync(id)));
-        int saved = await WithDbAsync(db => db.Calls.Where(c => c.LocationId == shop).Select(c => c.Id).SingleAsync());
+        int saved = await site.WithDbAsync(db => db.Calls.Where(c => c.LocationId == shop).Select(c => c.Id).SingleAsync());
         Assert.Contains("What this Call was for", await ReadAsync(browser, $"/rep/locations/{shop}/calls/{saved}"));
 
         // A form that was open meanwhile can't complete it again.
@@ -127,7 +127,7 @@ public sealed partial class OneOffTests(StaffSite site) : IClassFixture<StaffSit
             Assert.Contains($"is now visit {(before == "" ? 2 : 1)} of 2.", await ReadAsync(browser, "/rep/home"));
         }
 
-        Task<List<DateOnly?>> DaysAsync() => WithDbAsync(db => db.VisitDues
+        Task<List<DateOnly?>> DaysAsync() => site.WithDbAsync(db => db.VisitDues
             .Where(due => due.LocationId == shop).OrderBy(due => due.IsOneOff).Select(due => due.ScheduledOn).ToListAsync());
     }
 
@@ -168,7 +168,7 @@ public sealed partial class OneOffTests(StaffSite site) : IClassFixture<StaffSit
         await AssertAskedAsync("Choose a type from the list.", ("ReasonTypeId", "99"));
         await AssertAskedAsync("Use at most", ("Reason", new string('x', 500)));
         await AssertAskedAsync(@"name=""Minutes"" value=""soon""", ("Minutes", "soon"));
-        Assert.Equal(0, await WithDbAsync(db => db.VisitDues.CountAsync(due => due.LocationId == shop)));
+        Assert.Equal(0, await site.WithDbAsync(db => db.VisitDues.CountAsync(due => due.LocationId == shop)));
 
         // Somebody else becomes the Primary Rep while the form is open.
         StaffSite.Account brian = site.CreateAccount([StaffRoles.Rep]);
@@ -221,7 +221,7 @@ public sealed partial class OneOffTests(StaffSite site) : IClassFixture<StaffSit
         await AssertStatusAsync(HttpStatusCode.Conflict, api.PostAsJsonAsync(oneOffs, valid with { seenOwnerId = "nobody" }));
         await AssertStatusAsync(HttpStatusCode.NotFound, api.DeleteAsync($"{oneOffs}/999999"));
         await AssertStatusAsync(HttpStatusCode.NotFound, manager.GetAsync($"{LocationPage(999999)}/one-offs/new"));
-        Assert.Equal(0, await WithDbAsync(db => db.VisitRequests.CountAsync(request => request.Visit.LocationId == shop)));
+        Assert.Equal(0, await site.WithDbAsync(db => db.VisitRequests.CountAsync(request => request.Visit.LocationId == shop)));
     }
 
     private static string LocationPage(int shop) => $"/manager/territories/location/{shop}";
@@ -262,7 +262,7 @@ public sealed partial class OneOffTests(StaffSite site) : IClassFixture<StaffSit
         return await PostAsync(manager, address, form, [.. fields.Select(f => (f.Key, f.Value))]);
     }
 
-    private Task<int> AddUsualVisitAsync(int shop) => WithDbAsync(async db =>
+    private Task<int> AddUsualVisitAsync(int shop) => site.WithDbAsync(async db =>
     {
         var due = new VisitDue
         {
@@ -273,15 +273,9 @@ public sealed partial class OneOffTests(StaffSite site) : IClassFixture<StaffSit
         return due.Id;
     });
 
-    private Task<int> OneOffIdAsync(int shop) => WithDbAsync(db =>
+    private Task<int> OneOffIdAsync(int shop) => site.WithDbAsync(db =>
         db.VisitDues.Where(due => due.LocationId == shop && due.IsOneOff).Select(due => due.Id).SingleAsync());
 
-    private Task<VisitDueState> StateAsync(int id) => WithDbAsync(db =>
+    private Task<VisitDueState> StateAsync(int id) => site.WithDbAsync(db =>
         db.VisitDues.Where(due => due.Id == id).Select(due => due.State).SingleAsync());
-
-    private async Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
 }

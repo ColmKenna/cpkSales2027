@@ -97,7 +97,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         await AssignAsync(new PlaceKey(CoverageLevel.County, area.WicklowId), colm);
         DateOnly today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(
             DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin")).DateTime);
-        await WithDbAsync(async db =>
+        await site.WithDbAsync(async db =>
         {
             db.VisitDues.AddRange(area.Rathdrum.Select(id => new VisitDue
             {
@@ -155,7 +155,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Contains("Nothing was reassigned, because Colm is no longer a rep.", Text(again));
         Assert.Contains("6 open visits go to Aoife, because Colm is no longer a rep.", Text(again));
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, Page, again, Hidden(again)));
-        Assert.Equal(2, await WithDbAsync(db => db.VisitDues.CountAsync(due => due.LeftWithId == colm.Subject)));
+        Assert.Equal(2, await site.WithDbAsync(db => db.VisitDues.CountAsync(due => due.LeftWithId == colm.Subject)));
     }
 
     [Fact]
@@ -208,7 +208,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         aoife.Roles = [];
         using HttpResponseMessage left = await PostAsync(browser, Page, preview, Hidden(preview));
         Assert.Contains("This person is no longer a rep.", await ReadTextAsync(left));
-        Assert.False(await WithDbAsync(db => db.AssignmentBatches.AnyAsync(b => b.FromRepId == colm.Subject)));
+        Assert.False(await site.WithDbAsync(db => db.AssignmentBatches.AnyAsync(b => b.FromRepId == colm.Subject)));
     }
 
     [Fact]
@@ -343,7 +343,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         string left = Text(await browser.GetStringAsync(address));
         Assert.Contains("There is nothing to return.", left);
         Assert.Contains("would go to Colm (via Wicklow), who is no longer a rep. Assign it to someone else", left);
-        Assert.False(await WithDbAsync(db => db.BatchReversals.AnyAsync(r => r.BatchId == batch)));
+        Assert.False(await site.WithDbAsync(db => db.BatchReversals.AnyAsync(r => r.BatchId == batch)));
     }
 
     private HttpClient Manager() => site.Browser(site.CreateAccount(["Sales Manager"]));
@@ -403,12 +403,6 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
             .. locations.Select(id => ("LocationIds", $"{id}"))
         ]);
 
-    private async Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
-
     private async Task AssignAsync(PlaceKey place, StaffSite.Account rep)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
@@ -416,7 +410,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         await store.AssignFromPreviewAsync(place, new StaffMember(rep.Subject, rep.Name!, rep.Email));
     }
 
-    private Task<Area> AddAreaAsync(int inRathdrum, int inArklow) => WithDbAsync(async db =>
+    private Task<Area> AddAreaAsync(int inRathdrum, int inArklow) => site.WithDbAsync(async db =>
     {
         var geography = new GeographyStore(db);
         var customers = new CustomerStore(db);

@@ -172,7 +172,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
 
         await AssertStatusAsync(
             HttpStatusCode.Conflict, api.PostAsJsonAsync(Transfers, valid with { fromRepId = "nobody" }));
-        Assert.Equal(1, await WithDbAsync(db => db.TerritoryAssignments.CountAsync(a =>
+        Assert.Equal(1, await site.WithDbAsync(db => db.TerritoryAssignments.CountAsync(a =>
             a.CountyId == area.WicklowId)));
     }
 
@@ -212,12 +212,6 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
         return await browser.GetStringAsync(confirmed.Headers.Location);
     }
 
-    private async Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
-
     private async Task AssignAsync(PlaceKey place, StaffSite.Account rep)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
@@ -225,7 +219,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
         await store.AssignFromPreviewAsync(place, new StaffMember(rep.Subject, rep.Name!, rep.Email));
     }
 
-    private Task<bool> AddLocationAsync(int townId) => WithDbAsync(async db =>
+    private Task<bool> AddLocationAsync(int townId) => site.WithDbAsync(async db =>
     {
         var customers = new CustomerStore(db);
         int customer = (await customers.AddAsync($"Murphy {Guid.NewGuid():N}"))!.Id;
@@ -236,7 +230,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     /// <summary>Wicklow has Rathdrum with 2 locations and Arklow with 1. Kildare has Naas with 1.</summary>
     private async Task<Area> AddAreaAsync()
     {
-        (Area area, int arklow, int naas) = await WithDbAsync(async db =>
+        (Area area, int arklow, int naas) = await site.WithDbAsync(async db =>
         {
             var geography = new GeographyStore(db);
             int region = (await geography.AddAsync($"Leinster {Guid.NewGuid():N}", null, null)).Place!.Id;
