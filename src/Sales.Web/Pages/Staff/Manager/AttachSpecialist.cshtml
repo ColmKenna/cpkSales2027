@@ -52,6 +52,7 @@
         string? areaProblem = Model.FindProblem(i, "Area");
         string? townProblem = Model.FindProblem(i, "Town");
         string? brandProblem = Model.FindProblem(i, "BrandId");
+        string? profilesProblem = Model.FindProblem(i, "ProfileIds");
         <section class="card" aria-labelledby="@id">
             <h2 id="@id">@(i == 0 ? "2. Choose the scope" : $"Or, scope {i + 1}")</h2>
             <p>@(i == 0
@@ -103,15 +104,15 @@
             </div>
             @if (choices.Profiles.Length > 0)
             {
-                <fieldset class="choices">
+                <fieldset class="choices" aria-describedby="@(profilesProblem is null ? null : $"{id}-profiles-error")">
                     <legend>Location Profiles. A Location must have every one that you tick.</legend>
                     <div class="options">
                         @foreach (FilterChoiceDto profile in choices.Profiles)
                         {
-                            <label><input type="checkbox" name="Groups[@i].ProfileIds" value="@profile.Id" checked="@group.ProfileIds.Contains(profile.Id)" /> <span>@profile.Name</span></label>
+                            <label><input type="checkbox" name="Groups[@i].ProfileIds" value="@profile.Id" checked="@group.ProfileIds.Contains(profile.Id)" aria-invalid="@(profilesProblem is null ? null : "true")" /> <span>@profile.Name</span></label>
                         }
                     </div>
-                    @{ WriteProblem($"{id}-profiles-error", Model.FindProblem(i, "ProfileIds")); }
+                    @{ WriteProblem($"{id}-profiles-error", profilesProblem); }
                 </fieldset>
             }
             @if (Model.Groups.Count > 1)

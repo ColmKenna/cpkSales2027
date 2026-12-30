@@ -7,7 +7,7 @@
 }
 @if (Model.Problem is not null)
 {
-    <div role="alert" class="alert alert-error">@Model.Problem</div>
+    <div role="alert" class="alert alert-error" id="setup-problem">@Model.Problem</div>
 }
 @if (Model.Contacts.Length == 0)
 {
@@ -23,10 +23,12 @@
         }
         else
         {
+            bool hasProblem = Model.ProblemContactId == contact.Id;
             <form method="post">
                 <input type="hidden" name="contactId" value="@contact.Id" />
                 <label for="email-@contact.Id">Email for @contact.Name</label>
-                <input id="email-@contact.Id" type="email" name="email" maxlength="254" required autocomplete="off" />
+                <input id="email-@contact.Id" type="email" name="email" maxlength="254" required autocomplete="off"
+                       aria-describedby="@(hasProblem ? "setup-problem" : null)" aria-invalid="@(hasProblem ? "true" : null)" />
                 <button class="btn btn-primary" type="submit">@(Model.Manager ? "Send invitation" : "Request approval")</button>
             </form>
         }

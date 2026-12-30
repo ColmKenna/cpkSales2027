@@ -121,6 +121,11 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
             ("RepId", brian.Subject), ("Groups[0].Area", $"Region-{region}"), ("Groups[1].ProfileIds", $"{profile}"));
         Assert.Contains("2 Locations match now", Text(preview));
         Assert.Contains("(Region) OR Profile: Large pharmacy", Text(preview));
+
+        string unknown = await PreviewAsync(manager, ("RepId", brian.Subject), ("Groups[0].ProfileIds", $"{int.MaxValue}"));
+        Assert.Contains("Choose Location Profiles from the list.", unknown);
+        Assert.Contains(@"<fieldset class=""choices"" aria-describedby=""group-0-profiles-error"">", unknown);
+        AssertInvalid("Groups[0].ProfileIds", unknown);
     }
 
     [Fact]
