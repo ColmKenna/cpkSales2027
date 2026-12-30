@@ -347,6 +347,45 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
     }
 
     [Fact]
+    public async Task Should_ReadTheProductsOfAnOfferAtOnce_InTheOrderTheyWereChosen()
+    {
+        Guid[] products = await site.WithDbAsync(async db =>
+        {
+            var catalog = new CatalogStore(db, TimeProvider.System);
+            List<Guid> added = [];
+            foreach (string name in new[] { "Zinc", "Aloe", "Mint" })
+                added.Add((await catalog.TryAddAsync($"OFF-{Guid.NewGuid():N}"[..12], $"{name} offer", 5m)).Item!.Id);
+            return added.ToArray();
+        });
+        StaffSite.Account office = site.CreateAccount([StaffRoles.HeadOffice]);
+        using HttpClient browser = site.Browser(office);
+        const string mix = "/head-office/promotions/new-mix-and-match?Products=";
+        const string summaries = "/api/v1/staff/head-office/products/summaries";
+        ConcurrentQueue<string> reads = new();
+        using (Intercept((request, _, next) =>
+        {
+            reads.Enqueue(request.RequestUri!.AbsolutePath);
+            return next();
+        }))
+        {
+            string page = await ReadAsync(browser, $"{mix}{string.Join(',', products)}");
+            Assert.Equal([summaries], reads.Where(path => path.Contains("/products", StringComparison.Ordinal)));
+            int[] places = [.. new[] { "Zinc offer", "Aloe offer", "Mint offer" }
+                .Select(name => page.IndexOf(name, StringComparison.Ordinal))];
+            Assert.DoesNotContain(-1, places);
+            Assert.Equal(places.Order(), places);
+        }
+
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{mix}{products[0]},{Guid.NewGuid()}"));
+        using HttpClient api = site.Api(office);
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync(summaries));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync(
+            $"{summaries}?{string.Join('&', Enumerable.Range(0, 21).Select(_ => $"productId={Guid.NewGuid()}"))}"));
+        using HttpClient rep = site.Api(site.CreateAccount([StaffRoles.Rep]));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, rep.GetAsync($"{summaries}?productId={products[0]}"));
+    }
+
+    [Fact]
     public async Task Should_LoadOrderEntryPadTabInOneParallelWave()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();

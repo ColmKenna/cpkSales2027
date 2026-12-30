@@ -225,21 +225,12 @@ public abstract class ProductListPromotionFormModel(HeadOfficePromotionClient ap
 
     private protected async Task<IActionResult?> LoadProductsAsync(List<Guid> ids, CancellationToken cancellationToken)
     {
-        List<CatalogItemDto> chosen = [];
-        // Bound outstanding requests and keep the submitted order, including for errors.
-        foreach (Guid[] batch in ids.Chunk(6))
-        {
-            var results = await Task.WhenAll(batch.Select(id => Catalog.GetProductAsync(id, cancellationToken)));
-            foreach (var product in results)
-            {
-                RecordAccess(product);
-                if (product.Value is null)
-                    return StaffAccessFilter.Failure(product.StatusCode);
-                chosen.Add(product.Value.Item);
-            }
-        }
+        if (ids.Count == 0)
+            return null;
 
-        Chosen = [.. chosen];
-        return null;
+        (CatalogItemDto[]? chosen, IActionResult? failure) =
+            await ReadOrFailAsync(Catalog.GetProductsAsync(ids, cancellationToken));
+        Chosen = chosen ?? [];
+        return failure;
     }
 }

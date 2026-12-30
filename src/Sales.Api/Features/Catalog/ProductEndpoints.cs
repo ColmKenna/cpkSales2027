@@ -101,6 +101,7 @@ internal static class ProductEndpoints
     public static void MapProductEndpoints(this RouteGroupBuilder headOffice)
     {
         headOffice.MapGet("/products", SearchAsync);
+        headOffice.MapGet("/products/summaries", FindSummariesAsync);
         RouteGroupBuilder product = headOffice.MapGroup("/products/{productId:guid}");
         product.MapGet("/", FindAsync);
         product.MapPut("/base-price", ChangeBasePriceAsync);
@@ -145,6 +146,17 @@ internal static class ProductEndpoints
                         .Select(node => new CategoryMatch(
                             node.Id, [.. tree.PathTo(node).Select(step => step.Name)], node.IsArchived))
                 ])));
+    }
+
+    /// <summary>Reads the products that a page lists, all at once. Answers 404 when one of them does not exist.</summary>
+    private static async Task<IResult> FindSummariesAsync(
+        Guid[] productId, ProductStore products, CancellationToken cancellationToken)
+    {
+        if (productId.Length is < 1 or > PromotionRules.MaxMixProducts)
+            return Results.BadRequest();
+        return await products.FindSummariesAsync(productId, cancellationToken) is { } found
+            ? Results.Ok(found)
+            : Results.NotFound();
     }
 
     private static async Task<IResult> FindAsync(

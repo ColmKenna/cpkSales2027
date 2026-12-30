@@ -101,6 +101,17 @@ internal enum SetRestrictionGroupStatus
 /// </summary>
 internal sealed class ProductStore(OrderingDbContext db, TimeProvider timeProvider)
 {
+    /// <summary>Reads products in the order of their ids. Returns null when one of them does not exist.</summary>
+    public async Task<IReadOnlyList<CatalogItemSummary>?> FindSummariesAsync(
+        IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default)
+    {
+        Dictionary<Guid, CatalogItemSummary> found = await db.CatalogItems.AsNoTracking()
+            .Where(item => productIds.Contains(item.Id))
+            .Select(CatalogProjections.ToSummary)
+            .ToDictionaryAsync(item => item.Id, cancellationToken);
+        return productIds.All(found.ContainsKey) ? [.. productIds.Select(id => found[id])] : null;
+    }
+
     public async Task<ProductRecord?> FindAsync(Guid productId, CancellationToken cancellationToken = default)
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
