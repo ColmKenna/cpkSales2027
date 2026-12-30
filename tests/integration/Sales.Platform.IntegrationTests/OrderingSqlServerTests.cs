@@ -22,6 +22,7 @@ using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.SelfService;
+using Sales.Api.Features.StockAllocation;
 using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Targets;
 using Sales.Api.Features.Visits;
@@ -4060,6 +4061,112 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
             """);
 
         return (locationId, draft.Id);
+    }
+
+    [Fact]
+    public async Task Should_FindShortProductsFromTheWaitingOrdersAlone_When_TheHistoryIsLarge()
+    {
+        await MigrateAsync();
+        await SeedOrderHistoryAsync();
+        var capture = new ListQuerySqlCaptureInterceptor();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString)
+            .AddInterceptors(capture)
+            .Options);
+
+        IReadOnlyList<ShortProductSummary> all = await new StockShortfallQueryService(db).ReadShortProductsAsync();
+
+        // 400 orders wait for 3 each of 5 products. Half of them got 1 of each, and one was released 2 of one product.
+        Assert.Equal(300, all.Count);
+        Assert.Equal(400 * 5 * 3 - 200 * 5 - 2, all.Sum(product => product.TotalOutstanding));
+        (string Sql, IReadOnlyList<(string Name, object? Value)> Parameters)[] reads =
+            [.. capture.Commands.Where(command => command.Sql.Contains("[LocationOrders]", StringComparison.Ordinal))];
+        Assert.Equal(3, reads.Length);
+        foreach ((string sql, IReadOnlyList<(string Name, object? Value)> parameters) in reads)
+        {
+            long pages = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(_connectionString, sql, parameters);
+            Assert.True(pages is >= 1 and <= 5000, $"Read {pages} pages for:\n{sql}");
+            long orderPages = await SqlServerQueryDiagnostics.MeasureLogicalReadsAsync(
+                _connectionString, sql, parameters, "LocationOrders");
+            Assert.True(orderPages <= 10, $"Read {orderPages} pages of LocationOrders for:\n{sql}");
+        }
+
+        // A few products are named in the query instead, and that says the same.
+        foreach (ShortProductSummary[] few in all.Chunk(StockShortfallQueryService.MaxNamedProducts))
+        {
+            Dictionary<Guid, OutstandingSummary> named = await StockShortfallQueryService.ReadAcceptedOutstandingAsync(
+                db, few.ToDictionary(product => product.ProductId, product => product.Unit), CancellationToken.None);
+            Assert.All(few, product => Assert.Equal(
+                (product.TotalOutstanding, product.WaitingOrderCount),
+                (named[product.ProductId].Total, named[product.ProductId].OrderCount)));
+        }
+    }
+
+    /// <summary>
+    ///     Adds 20,000 orders of a rep at one location, a minute apart, with 3 each of 5 of the 300 products. All but the last
+    ///     400 were despatched, and every hundredth lost a product at its cut-off.
+    /// </summary>
+    private async Task SeedOrderHistoryAsync()
+    {
+        await using OrderingDbContext db = CreateContext();
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Murphy's Rathdrum", town)).Location!.Id;
+        await new RepStore(db).SaveAsync(new StaffMember("rep-a", "Colm", null));
+
+        await db.Database.ExecuteSqlAsync($"""
+            CREATE TABLE #Products (Number int PRIMARY KEY, Id uniqueidentifier NOT NULL);
+            INSERT INTO #Products SELECT value, NEWID() FROM GENERATE_SERIES(0, 299);
+            INSERT INTO CatalogItems (Id, Sku, Name, UnitPrice, Unit, MinimumQuantity, QuantityStep, MarkedAs, HasLeftRange, IsWatched)
+            SELECT Id, CONCAT('SKU-', Number), CONCAT('Product ', Number), 5, 0, 1, 1, 0, 0, 0 FROM #Products;
+            INSERT INTO ProductStocks (ProductId, OnHand, Revision, UpdatedAtUtc, UpdatedById)
+            SELECT Id, 0, 1, '2026-01-01', 'head-office' FROM #Products;
+
+            DECLARE @orders TABLE (Id int PRIMARY KEY, Number int NOT NULL);
+            MERGE INTO LocationOrders USING GENERATE_SERIES(1, 20000) AS source ON 1 = 0
+            WHEN NOT MATCHED THEN
+                INSERT (LocationId, RepId, State, Despatched, IsFlagged, Revision, CapturedAtUtc, SubmittedAtUtc, AcceptedAtUtc)
+                VALUES ({location}, 'rep-a', {(int)LocationOrderState.Accepted},
+                    CASE WHEN value <= 19600 THEN {(int)DespatchProgress.All} WHEN value % 2 = 0 THEN {(int)DespatchProgress.Part} ELSE {(int)DespatchProgress.None} END,
+                    0, 1, DATEADD(MINUTE, value, '2026-12-01'), DATEADD(MINUTE, value, '2026-12-01'), DATEADD(MINUTE, value, '2026-12-01'))
+                OUTPUT inserted.Id, source.value INTO @orders;
+
+            INSERT INTO LocationOrderLines (OrderId, ProductId, IsFree, IsReward, IsInOffer, Quantity, QuantityBeforeRunOut, Unit, UnitPrice)
+            SELECT o.Id, p.Id, 0, 0, 0, 3, 0, 0, 5
+            FROM @orders o CROSS JOIN GENERATE_SERIES(0, 4) line JOIN #Products p ON p.Number = (o.Number + line.value * 61) % 300;
+            INSERT INTO LocationOrderLines (OrderId, ProductId, IsFree, IsReward, IsInOffer, Quantity, QuantityBeforeRunOut, Unit, GivenOn)
+            SELECT o.Id, p.Id, 1, 0, 0, 1, 0, 0, IIF(o.Number % 1000 = 0, '2026-12-05', '2026-11-05')
+            FROM @orders o JOIN #Products p ON p.Number = o.Number % 300 WHERE o.Number <= 19600 AND o.Number % 20 = 0;
+
+            INSERT INTO Despatches (OrderId, DespatchedOn, RecordedAtUtc, RecordedById, SubmissionId)
+            SELECT Id, '2026-12-15', '2026-12-15', 'head-office', NEWID() FROM LocationOrders WHERE Despatched <> {(int)DespatchProgress.None};
+            INSERT INTO DespatchLines (DespatchId, ProductId, Quantity)
+            SELECT d.Id, line.ProductId, IIF(o.Despatched = {(int)DespatchProgress.All}, 3, 1)
+            FROM Despatches d JOIN LocationOrders o ON o.Id = d.OrderId JOIN LocationOrderLines line ON line.OrderId = o.Id AND line.IsFree = 0;
+            INSERT INTO AllocationReleases (ProductId, ReleasedAtUtc, ReleasedById, SubmissionId, Unit)
+            SELECT Id, '2026-12-16', 'head-office', NEWID(), 0 FROM #Products WHERE Number = 19999 % 300;
+            INSERT INTO AllocationReleaseLines (ReleaseId, OrderId, ReleasedQuantity)
+            SELECT SCOPE_IDENTITY(), Id, 2 FROM @orders WHERE Number = 19999;
+
+            INSERT INTO NotSuppliedLines (OrderId, ProductId, IsFree, IsReward, Quantity, Reason, RemovedAtUtc, Unit, UnitPrice)
+            SELECT o.Id, p.Id, 0, 0, 2, 1, DATEADD(MINUTE, o.Number, '2026-12-01'), 0, 5
+            FROM @orders o JOIN #Products p ON p.Number = (o.Number + 7) % 300 WHERE o.Number % 100 = 0;
+            INSERT INTO Calls (LocationId, RepId, Channel, CapturedAtUtc, SubmissionId, Revision)
+            SELECT {location}, 'rep-a', {(int)CallChannel.Phone}, DATEADD(MINUTE, value, '2026-12-01'), NEWID(), 1
+            FROM GENERATE_SERIES(1, 19850);
+            """);
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE STATISTICS LocationOrders WITH FULLSCAN;
+            UPDATE STATISTICS LocationOrderLines WITH FULLSCAN;
+            UPDATE STATISTICS Despatches WITH FULLSCAN;
+            UPDATE STATISTICS DespatchLines WITH FULLSCAN;
+            UPDATE STATISTICS NotSuppliedLines WITH FULLSCAN;
+            UPDATE STATISTICS Calls WITH FULLSCAN;
+            """);
     }
 
     [Fact]

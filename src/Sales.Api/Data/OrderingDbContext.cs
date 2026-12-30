@@ -576,6 +576,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
             // Finds the orders that are due at the cut-off, and lists each state for Head Office.
             order.HasIndex(o => new { o.State, o.SubmittedAtUtc });
+
+            // Finds the accepted orders that still wait for goods, among all those that don't. 3 is Accepted, and 2 is All.
+            order.HasIndex(o => o.Id).HasFilter("State = 3 AND Despatched <> 2")
+                .IncludeProperties(o => new { o.AcceptedAtUtc, o.SubmittedAtUtc, o.CapturedAtUtc });
             order.Property(o => o.Revision).IsConcurrencyToken();
             order.Property(o => o.FlagNote).HasMaxLength(CallLimits.MaxOrderFlagNoteLength);
             order.Property(o => o.HeldAtUtc).HasConversion(UtcDateTime);
