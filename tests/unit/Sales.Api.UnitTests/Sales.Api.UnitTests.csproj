@@ -19,6 +19,8 @@
 
     <ItemGroup>
         <Using Include="Xunit" />
+        <Using Include="Tests.Shared" />
+        <Compile Include="..\..\shared\BeforeSaveInterceptor.cs" Link="Shared\BeforeSaveInterceptor.cs" />
     </ItemGroup>
 
     <ItemGroup>
