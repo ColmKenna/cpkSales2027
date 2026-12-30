@@ -114,9 +114,6 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
     public async Task<RepDay> ReadTodayAsync(string repId, CancellationToken cancellationToken = default)
     {
         DateOnly today = calendar.Today;
-        DateTimeOffset start = BusinessCalendar.StartOf(today);
-        DateTimeOffset end = BusinessCalendar.StartOf(today.AddDays(1));
-
         IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
@@ -167,6 +164,42 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 location.FirstOrDefault(visit => visit.Due.State == VisitDueState.Open) ?? location.First());
         int?[] madeOn = [.. shown.Select(visit => visit.CallId).Where(callId => callId is not null)];
 
+        ILookup<bool, RecordedActivity> activities = (await ReadActivitiesAsync(repId, today, madeOn, cancellationToken))
+            .ToLookup(activity => activity.CallId is { } callId && madeOn.Contains(callId));
+        return new RepDay(
+            today,
+            [
+                .. shown.Select(visit => new TodaysVisit(
+                    visit.LocationId,
+                    visit.Location,
+                    visit.Customer,
+                    visit.Town,
+                    visit.Due,
+                    visit.CoverForRepName,
+                    visit.IsLeft,
+                    visit.Made is { } made ? BusinessCalendar.ToLocal(made.CapturedAtUtc) : null,
+                    visit.Made?.RepId == repId ? null : visit.Made?.RepName,
+                    activities[true].FirstOrDefault(activity => activity.CallId == visit.CallId),
+                    [
+                        .. visits.Where(other =>
+                                other.LocationId == visit.LocationId && other.Due.OneOff?.Id == visit.Due.OneOff?.Id &&
+                                other.Due.State == VisitDueState.Open)
+                            .Select(other => other.Due.Campaign).OfType<CampaignSummary>()
+                    ]))
+            ],
+            [.. activities[false].OrderBy(activity => activity.At)]);
+    }
+
+    /// <summary>
+    ///     Reads what the rep captured on a day, and the calls that completed visits, whenever they were. An order that was
+    ///     taken on one of the calls is listed with it, and any other by itself.
+    /// </summary>
+    /// <param name="madeOn">The calls that completed visits.</param>
+    private async Task<IEnumerable<RecordedActivity>> ReadActivitiesAsync(
+        string repId, DateOnly day, int?[] madeOn, CancellationToken cancellationToken)
+    {
+        DateTimeOffset start = BusinessCalendar.StartOf(day);
+        DateTimeOffset end = BusinessCalendar.StartOf(day.AddDays(1));
         var calls = await db.Calls.AsNoTracking()
             .Where(call => call.RepId == repId &&
                 ((call.CapturedAtUtc >= start && call.CapturedAtUtc < end) || madeOn.Contains(call.Id)))
@@ -229,31 +262,7 @@ internal sealed class RepHomeStore(OrderingDbContext db, BusinessCalendar calend
                 null,
                 false,
                 [new RecordedOrder(order.Id, order.State, order.Despatched) { OrderedBy = order.OrderedBy }]));
-
-        ILookup<bool, RecordedActivity> activities =
-            onCalls.Concat(onTheirOwn).ToLookup(activity => activity.CallId is { } callId && madeOn.Contains(callId));
-        return new RepDay(
-            today,
-            [
-                .. shown.Select(visit => new TodaysVisit(
-                    visit.LocationId,
-                    visit.Location,
-                    visit.Customer,
-                    visit.Town,
-                    visit.Due,
-                    visit.CoverForRepName,
-                    visit.IsLeft,
-                    visit.Made is { } made ? BusinessCalendar.ToLocal(made.CapturedAtUtc) : null,
-                    visit.Made?.RepId == repId ? null : visit.Made?.RepName,
-                    activities[true].FirstOrDefault(activity => activity.CallId == visit.CallId),
-                    [
-                        .. visits.Where(other =>
-                                other.LocationId == visit.LocationId && other.Due.OneOff?.Id == visit.Due.OneOff?.Id &&
-                                other.Due.State == VisitDueState.Open)
-                            .Select(other => other.Due.Campaign).OfType<CampaignSummary>()
-                    ]))
-            ],
-            [.. activities[false].OrderBy(activity => activity.At)]);
+        return onCalls.Concat(onTheirOwn);
     }
 
     /// <summary>

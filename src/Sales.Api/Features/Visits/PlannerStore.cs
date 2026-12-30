@@ -102,37 +102,8 @@ internal sealed class PlannerStore(
         shown = shown < today.AddYears(-1) ? today.AddYears(-1) : shown > today.AddYears(1) ? today.AddYears(1) : shown;
         DateOnly monday = shown.AddDays(-(((int)shown.DayOfWeek + 6) % 7)), sunday = monday.AddDays(weeks * 7 - 1);
 
-        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
-        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
-        ILookup<int, (int Id, OneOffSummary? OneOff, PlannedVisit Visit)> visits = (await db.VisitsOf(repId, today)
-                .Where(due =>
-                    (due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today) &&
-                        due.StartsOn <= sunday) ||
-                    (due.State != VisitDueState.Cancelled && due.ScheduledOn >= monday && due.ScheduledOn <= sunday))
-                .OrderBy(due => due.EndsOn)
-                .Select(due => new
-                {
-                    due.Id,
-                    due.LocationId,
-                    OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id),
-                    Visit = new PlannedVisit(
-                        due.Id,
-                        due.StartsOn,
-                        due.EndsOn,
-                        due.State,
-                        due.State == VisitDueState.Open && due.EndsOn < today,
-                        due.ScheduledOn,
-                        due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today),
-                        due.ScheduledAtUtc,
-                        due.SequenceNumber,
-                        due.Minutes,
-                        due.LeftWithId == repId,
-                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null,
-                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId))
-                })
-                .ToListAsync(cancellationToken))
-            .ToLookup(row => row.LocationId, row => (row.Id, row.OneOff, row.Visit));
-
+        ILookup<int, (int Id, OneOffSummary? OneOff, PlannedVisit Visit)> visits =
+            await ReadVisitsAsync(repId, today, monday, sunday, cancellationToken);
         int[] locationIds = [.. visits.Select(location => location.Key)];
         var locations = await db.Locations.AsNoTracking()
             .Where(l => locationIds.Contains(l.Id))
@@ -192,6 +163,42 @@ internal sealed class PlannerStore(
                     [.. stop.Select(row => row.Visit)])
             ],
             await ReadHandedOverAsync(repId, today, cancellationToken));
+    }
+
+    /// <summary>Reads the visits of the weeks that are shown and those that need a day by then, by location.</summary>
+    private async Task<ILookup<int, (int Id, OneOffSummary? OneOff, PlannedVisit Visit)>> ReadVisitsAsync(
+        string repId, DateOnly today, DateOnly monday, DateOnly sunday, CancellationToken cancellationToken)
+    {
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
+        return (await db.VisitsOf(repId, today)
+                .Where(due =>
+                    (due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today) &&
+                        due.StartsOn <= sunday) ||
+                    (due.State != VisitDueState.Cancelled && due.ScheduledOn >= monday && due.ScheduledOn <= sunday))
+                .OrderBy(due => due.EndsOn)
+                .Select(due => new
+                {
+                    due.Id,
+                    due.LocationId,
+                    OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id),
+                    Visit = new PlannedVisit(
+                        due.Id,
+                        due.StartsOn,
+                        due.EndsOn,
+                        due.State,
+                        due.State == VisitDueState.Open && due.EndsOn < today,
+                        due.ScheduledOn,
+                        due.State == VisitDueState.Open && (due.ScheduledOn == null || due.ScheduledOn < today),
+                        due.ScheduledAtUtc,
+                        due.SequenceNumber,
+                        due.Minutes,
+                        due.LeftWithId == repId,
+                        due.State == VisitDueState.Open ? due.InheritedFrom!.Name : null,
+                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId))
+                })
+                .ToListAsync(cancellationToken))
+            .ToLookup(row => row.LocationId, row => (row.Id, row.OneOff, row.Visit));
     }
 
     /// <summary>Puts some of a rep's covers at one location together. Returns null when there are none.</summary>
