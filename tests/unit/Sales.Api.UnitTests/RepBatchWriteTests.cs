@@ -52,22 +52,25 @@ public sealed class RepBatchWriteTests(ITestOutputHelper output)
         RepTargetEntry[] entries = [.. ids.Select(id => new RepTargetEntry(id, 100, null))];
         commands.Reset();
         Assert.Equal(20, (await team.SaveAsync("manager", members, period, entries))!.SavedCount);
-        Report("Team save");
+        Report("Team save", insideTransaction: false);
         Assert.Equal(CarryForwardStatus.Copied,
             (await team.CarryForwardAsync("manager", members, next, ids, true)).Status);
-        Report("Team copy");
+        Report("Team copy", insideTransaction: true);
         Assert.Equal(SaveRepRangeStatus.Saved,
             (await ranges.SaveAsync("manager", members, range.Id, period, entries)).Status);
-        Report("Range save");
+        Report("Range save", insideTransaction: false);
         Assert.Equal(CarryForwardRangeStatus.Copied,
             (await ranges.CarryForwardAsync("manager", members, range.Id, next, ids, true)).Status);
-        Report("Range copy");
+        Report("Range copy", insideTransaction: true);
         Assert.Equal(CreateCampaignStatus.Created, (await campaigns.CreateAsync(campaign, ids.ToHashSet(), "manager")).Status);
-        Report("Campaign");
+        // Campaign eligibility also reads reps when it checks owners and specialists.
+        Report("Campaign", insideTransaction: true, expected: 3);
 
-        void Report(string operation)
+        void Report(string operation, bool insideTransaction, int expected = 1)
         {
             output.WriteLine($"{operation}: {commands.Reps} rep commands, {commands.Total} total, {commands.Elapsed.TotalMilliseconds:F2} ms");
+            Assert.Equal(expected, commands.Reps);
+            Assert.Equal(insideTransaction, commands.InTransaction);
             commands.Reset();
         }
     }

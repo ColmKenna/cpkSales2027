@@ -178,12 +178,12 @@ internal sealed class RepRangeTargetStore(
 
         DateTimeOffset now = timeProvider.GetUtcNow();
         string[] repIds = [.. entries.Select(e => e.RepId)];
+        await repStore.SaveRangeAsync(entries
+            .Where(entry => entry.ValueTarget is not null || entry.UnitsTarget is not null)
+            .Select(entry => membersById[entry.RepId]), cancellationToken);
 
         SavedRepRangeTargets saved = await db.InSerializableTransactionAsync(async cancellation =>
         {
-            foreach (RepTargetEntry entry in entries.Where(e => e.ValueTarget is not null || e.UnitsTarget is not null))
-                await repStore.SaveAsync(membersById[entry.RepId], cancellation);
-
             Dictionary<string, RepRangeTarget> existing = repIds.Length == 0
                 ? []
                 : await db.RepRangeTargets
@@ -251,8 +251,7 @@ internal sealed class RepRangeTargetStore(
             if (priorMap.Count == 0)
                 return new CarryForwardRangeResult(CarryForwardRangeStatus.NoPriorTargets, range.Name);
 
-            foreach (StaffMember member in targets.Where(m => priorMap.ContainsKey(m.Id)))
-                await repStore.SaveAsync(member, cancellation);
+            await repStore.SaveRangeAsync(targets.Where(member => priorMap.ContainsKey(member.Id)), cancellation);
 
             Dictionary<string, RepRangeTarget> existing = await db.RepRangeTargets
                 .Where(t => t.RangeId == rangeId &&

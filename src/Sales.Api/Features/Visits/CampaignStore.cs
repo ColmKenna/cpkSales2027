@@ -162,9 +162,8 @@ internal sealed class CampaignStore(
         string managerId,
         CancellationToken cancellationToken = default)
     {
-        foreach (StaffMember rep in entry.Visits.Where(visit => visit.AssignsLocation).Select(visit => visit.Rep)
-                     .DistinctBy(rep => rep.Id))
-            await reps.SaveAsync(rep, cancellationToken);
+        await reps.SaveRangeAsync(
+            entry.Visits.Where(visit => visit.AssignsLocation).Select(visit => visit.Rep), cancellationToken);
 
         int[] ids = [.. entry.Visits.Select(visit => visit.LocationId)];
         return await db.InSerializableTransactionAsync(async cancellation =>
