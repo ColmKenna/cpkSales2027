@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -14,8 +15,9 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class CapturedOrderTests : IAsyncLifetime
+public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetime
 {
+    private readonly SqlCaptureInterceptor _sql = new();
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
@@ -40,7 +42,7 @@ public sealed class CapturedOrderTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        _db = _database.CreateContext(_sql);
         _calendar = new BusinessCalendar(_clock);
         _geography = new GeographyStore(_db);
         _reps = new RepStore(_db);
@@ -319,6 +321,61 @@ public sealed class CapturedOrderTests : IAsyncLifetime
         };
         Assert.Equal(CapturedOrderStatus.Saved,
             (await _capturedOrders.SaveAsync(_shop, Colm.Id, afterMidnight)).Status);
+    }
+
+    [Fact]
+    public async Task Should_ValidateOrdersAndRangeReviewsFromOneSnapshot()
+    {
+        SnapshotFacts facts = SnapshotFacts.Of(await CreateSnapshotStore().TakeAsync(Colm));
+        ProductFacts sample = facts.Products.Single(product => product.Id == _paid);
+        ProductFacts[] extra = [.. Enumerable.Range(0, 1000).Select(_ => sample with { Id = Guid.NewGuid() })];
+        var id = Guid.NewGuid();
+        _db.RepSnapshots.Add(new RepSnapshot
+        {
+            Id = id, RepId = Colm.Id, TakenAtUtc = Morning, LocationIds = [_shop],
+            Prices = (facts with { Products = [.. facts.Products, .. extra] }).Pack()
+        });
+        await _db.SaveChangesAsync();
+        var calls = new CallStore(_db, _coverage, _repProducts, _clock);
+        var order = NewOrder(Guid.NewGuid(), id, Morning, null, [new CapturedLine(_paid, 2, UnitOfMeasure.Each, 10)]);
+        var proposal = new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, null, [], [])
+        {
+            Captured = order.Captured, RangeChanges = [new RangeChange(999, RangeChangeKind.Assign)]
+        };
+        await MeasureAsync("order", async () =>
+        {
+            CapturedOrderResult result = await _capturedOrders.SaveAsync(_shop, Colm.Id,
+                order with { SubmissionId = Guid.NewGuid() });
+            Assert.Equal(CapturedOrderStatus.Saved, result.Status);
+            CapturedOrderOutcome outcome = await _capturedOrders.ReadOutcomeAsync(result.OrderId!.Value, Colm.Id);
+            Assert.Equal(result.OrderId, outcome.Id);
+            Assert.Empty(outcome.Changes);
+            Assert.Empty(outcome.OffSaleIds);
+            Assert.Empty(outcome.OversoldIds);
+        });
+        await MeasureAsync("disallowed range proposal", async () =>
+        {
+            SaveCallResult result = await calls.SaveAsync(_shop, Colm.Id, proposal with { SubmissionId = Guid.NewGuid() });
+            Assert.Equal(SaveCallStatus.RangesChanged, result.Status);
+        });
+
+        async Task MeasureAsync(string label, Func<Task> upload)
+        {
+            _sql.Commands.Clear();
+            await upload();
+            // SQLite completes synchronously. Report timings and allocations without machine-dependent thresholds.
+            double[] times = new double[20];
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < times.Length; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                await upload();
+                times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / times.Length;
+            int reads = _sql.Commands.Count(sql => sql.Contains("RepSnapshots"));
+            output.WriteLine($"{label}: {reads} snapshot queries including warmup, {bytes} bytes/upload, p95 {times.Order().ElementAt(18):F3} ms");
+        }
     }
 
     private SnapshotStore CreateSnapshotStore()
