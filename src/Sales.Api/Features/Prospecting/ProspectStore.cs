@@ -405,9 +405,7 @@ internal sealed class ProspectStore(
             {
                 // What the customer's location has by now is Head Office's to change.
                 bool isCustomer = prospect.ConvertedAtUtc is not null;
-                if (isCustomer && ((saved.Address ?? details.Address) != details.Address ||
-                        (saved.MainContact ?? details.MainContact) != details.MainContact ||
-                        (saved.LocationTypeId ?? details.LocationTypeId) != details.LocationTypeId))
+                if (isCustomer && ChangesWhatIsKnown(saved, details))
                     return new CompleteProspectResult(CompleteProspectStatus.Closed);
                 if (prospect.Revision != revision)
                     return new CompleteProspectResult(CompleteProspectStatus.DetailsChanged);
@@ -429,6 +427,12 @@ internal sealed class ProspectStore(
                 CompleteProspectStatus.Saved,
                 new ProspectProgress(Prospect.FindMissing(details.Address, details.MainContact, details.LocationTypeId)));
         }, cancellationToken);
+
+    /// <summary>Whether the new details say something else than the saved ones, and don't only add what was missing.</summary>
+    private static bool ChangesWhatIsKnown(ProspectDetails saved, ProspectDetails details) =>
+        (saved.Address ?? details.Address) != details.Address ||
+        (saved.MainContact ?? details.MainContact) != details.MainContact ||
+        (saved.LocationTypeId ?? details.LocationTypeId) != details.LocationTypeId;
 
     /// <summary>
     ///     Records what the rep thinks of a prospect now, and keeps what they thought before. Nothing is added when it
@@ -501,11 +505,7 @@ internal sealed class ProspectStore(
         if (await db.Towns.Where(t => t.Id == entry.TownId && (isCaptured || !t.IsArchived)).Select(t => t.Name)
                 .SingleOrDefaultAsync(cancellationToken) is not { } town)
             return new CreateProspectResult(CreateProspectStatus.TownNotFound);
-        Guid[] productIds = [.. entry.Sells.SelectMany(note => note.ProductIds).Distinct()];
-        if (isCaptured
-                ? !await products.ExistAsync(productIds, entry.Sells, cancellationToken)
-                : await products.VisibleTo(repId).CountAsync(item => productIds.Contains(item.Id), cancellationToken) !=
-                productIds.Length || !await products.CanSeeCategoriesAsync(repId, entry.Sells, cancellationToken))
+        if (!await CanLinkAsync(repId, entry, cancellationToken))
             return new CreateProspectResult(CreateProspectStatus.ProductUnavailable);
 
         await db.InSerializableTransactionAsync(
@@ -524,35 +524,7 @@ internal sealed class ProspectStore(
                     !await leads.ConvertVisitedAsync(repId, visited, createdAt, cancellation))
                     convertedId = null;
 
-                var prospect = new Prospect
-                {
-                    SubmissionId = entry.SubmissionId,
-                    RepId = repId,
-                    LeadId = convertedId,
-                    Name = entry.Name,
-                    TownId = entry.TownId,
-                    Notes = entry.Notes,
-                    SellingNotes =
-                    [
-                        .. entry.Sells.Select((note, index) => new SellingNote
-                        {
-                            Number = index + 1,
-                            Text = note.Text,
-                            Link = note.Link,
-                            Products = [.. note.ProductIds.Select(product => new SellingNoteProduct { ProductId = product })],
-                            CategoryId = note.CategoryId
-                        })
-                    ],
-                    SusceptibilityRatings =
-                    [
-                        new SusceptibilityRating
-                        {
-                            Susceptibility = entry.Susceptibility, Notes = entry.SusceptibilityNotes, RatedAtUtc = createdAt
-                        }
-                    ],
-                    Position = entry.Position,
-                    CreatedAtUtc = createdAt
-                };
+                Prospect prospect = Build(repId, entry, convertedId, createdAt);
                 db.DuplicateMatches.AddRange(await FindDuplicatesAsync(prospect, town, now, cancellation));
                 db.Prospects.Add(prospect);
                 await db.SaveChangesAsync(cancellation);
@@ -583,6 +555,50 @@ internal sealed class ProspectStore(
                     : new CreateProspectResult(CreateProspectStatus.Refused);
         }
     }
+
+    /// <summary>
+    ///     Whether the rep can link what they say is sold to these products and categories. What they saved without a
+    ///     connection only has to exist, because they saw it when they chose it.
+    /// </summary>
+    private async Task<bool> CanLinkAsync(string repId, ProspectEntry entry, CancellationToken cancellationToken)
+    {
+        Guid[] productIds = [.. entry.Sells.SelectMany(note => note.ProductIds).Distinct()];
+        if (entry.Captured is not null)
+            return await products.ExistAsync(productIds, entry.Sells, cancellationToken);
+        return await products.VisibleTo(repId).CountAsync(item => productIds.Contains(item.Id), cancellationToken) ==
+            productIds.Length && await products.CanSeeCategoriesAsync(repId, entry.Sells, cancellationToken);
+    }
+
+    /// <param name="leadId">The lead that it converts, which can be none when that was settled in the meantime.</param>
+    private static Prospect Build(string repId, ProspectEntry entry, int? leadId, DateTimeOffset createdAt) => new()
+    {
+        SubmissionId = entry.SubmissionId,
+        RepId = repId,
+        LeadId = leadId,
+        Name = entry.Name,
+        TownId = entry.TownId,
+        Notes = entry.Notes,
+        SellingNotes =
+        [
+            .. entry.Sells.Select((note, index) => new SellingNote
+            {
+                Number = index + 1,
+                Text = note.Text,
+                Link = note.Link,
+                Products = [.. note.ProductIds.Select(product => new SellingNoteProduct { ProductId = product })],
+                CategoryId = note.CategoryId
+            })
+        ],
+        SusceptibilityRatings =
+        [
+            new SusceptibilityRating
+            {
+                Susceptibility = entry.Susceptibility, Notes = entry.SusceptibilityNotes, RatedAtUtc = createdAt
+            }
+        ],
+        Position = entry.Position,
+        CreatedAtUtc = createdAt
+    };
 
     /// <summary>
     ///     Finds what a new prospect is likely to be already, by its name: the locations in its town, also the closed
