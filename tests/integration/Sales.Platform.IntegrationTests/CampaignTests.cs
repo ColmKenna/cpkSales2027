@@ -24,9 +24,6 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
     /// <summary>A county with one shop that Colm owns and one that nobody does.</summary>
     private sealed record Area(int County, int Owned, int Unassigned, StaffSite.Account Colm);
 
-    [GeneratedRegex(@"<input type=""hidden"" name=""([^""]+)"" value=""([^""]*)""")]
-    private static partial Regex HiddenField();
-
     [Fact]
     public async Task Should_GiveTheRepsTheirVisitsAtOnce_When_TheManagerConfirms()
     {
@@ -431,8 +428,6 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
 
     private static string Address(Area area) => $"{Page}?area=County-{area.County}";
 
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
     private static string Text(string html) => VisibleText(html);
 
     private static (string Name, string Value)[] Fields(Area area) =>
@@ -454,14 +449,6 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
             .. Fields(area).Where(field => field.Name != changed?.Name), ("Key", $"{Guid.NewGuid()}"), .. visits,
             .. changed is { } field ? [field] : Array.Empty<(string, string)>()
         ]);
-
-    /// <summary>The hidden fields of the form that confirms the campaign, which comes last.</summary>
-    private static (string, string)[] Hidden(string html) =>
-    [
-        .. HiddenField().Matches(html[html.IndexOf(@"id=""impact""", StringComparison.Ordinal)..])
-            .Where(field => !field.Groups[1].Value.StartsWith("__", StringComparison.Ordinal))
-            .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
-    ];
 
     private Task<int> OutcomeAsync(int shop, string name) => site.WithDbAsync(db => db.CampaignOutcomes
         .Where(outcome => outcome.Name == name &&

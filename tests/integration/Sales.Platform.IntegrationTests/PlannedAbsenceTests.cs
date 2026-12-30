@@ -337,8 +337,6 @@ public sealed partial class PlannedAbsenceTests(StaffSite site) : IClassFixture<
 
     private static string Name(DateOnly day) => day.ToString("dddd d MMMM", CultureInfo.InvariantCulture);
 
-    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
-
     private async Task<int> ReadCountyAsync(int shop)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

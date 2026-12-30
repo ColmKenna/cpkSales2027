@@ -23,9 +23,6 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
     [GeneratedRegex("<dialog.*</dialog>", RegexOptions.Singleline)]
     private static partial Regex DialogHtmlPattern();
 
-    [GeneratedRegex(@"name=""SubmissionId"" value=""([^""]+)""")]
-    private static partial Regex SubmissionId();
-
     [GeneratedRegex(@"\.call-form:has\(\[value=""Phone""\]:checked\)\s+\.suggested[^{]*:not\(:focus-within\)[^{]*\{[^}]*display\s*:\s*none", RegexOptions.Singleline)]
     private static partial Regex PhoneSuggestedRowFocusGuard();
 
@@ -48,7 +45,7 @@ public sealed partial class RecordCallTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains($@"href=""{page}""", await ReadAsync(browser, $"/rep/locations/{location}"));
         string form = await ReadAsync(browser, page);
         Assert.DoesNotContain("checked", form);
-        string id = SubmissionId().Match(form).Groups[1].Value;
+        string id = SubmissionId(form);
         (string, string)[] call =
             [("SubmissionId", id), ("Channel", "InPerson"), ("PitchNotes", "Showed the spring range\r\nCall back")];
 

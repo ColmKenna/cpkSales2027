@@ -121,8 +121,6 @@ public sealed partial class CycleEndTests(StaffSite site) : IClassFixture<StaffS
             other.PutAsJsonAsync(Endpoint, new { visits = new[] { new { visitId = visit } } }));
     }
 
-    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
-
     /// <param name="daysBefore">How long before the digest its last day was.</param>
     private async Task<int> AddVisitAsync(int shop, int daysBefore)
     {

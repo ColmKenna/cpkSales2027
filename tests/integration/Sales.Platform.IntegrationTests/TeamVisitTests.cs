@@ -83,8 +83,6 @@ public sealed class TeamVisitTests(StaffSite site) : IClassFixture<StaffSite>
         await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync($"{Page}/details"));
     }
 
-    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
-
     private async Task<(int County, int Region)> ReadPlaceAsync(int shop)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

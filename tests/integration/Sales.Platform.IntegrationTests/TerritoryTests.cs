@@ -13,9 +13,6 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
     [GeneratedRegex(@"Aoife \(via Rathdrum\)")]
     private static partial Regex RathdrumOwnerPattern();
 
-    [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]
-    private static partial Regex NextPageLinkPattern();
-
     private const string Territories = "/api/v1/staff/manager/territories";
     private const string Page = "/manager/territories";
 
@@ -208,7 +205,7 @@ public sealed partial class TerritoryTests(StaffSite site) : IClassFixture<Staff
         using HttpClient browser = Manager();
 
         string first = await browser.GetStringAsync($"{Page}?townId={area.RathdrumId}");
-        string next = NextPageLinkPattern().Match(first).Groups[1].Value;
+        string next = NextPageLink(first);
         string last = await browser.GetStringAsync(WebUtility.HtmlDecode(next));
 
         Assert.DoesNotContain("Shop 50", first);

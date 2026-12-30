@@ -116,8 +116,6 @@ public sealed class TemporarilyUnavailableProductTests(StaffSite site) : IClassF
         await AssertStatusAsync(HttpStatusCode.OK, MarkAsync(api, product, Iso(Today.AddYears(1).AddDays(-1))));
     }
 
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
     private static string Back(DateOnly day) =>
         $"Back in stock around {day.ToString("d MMMM", CultureInfo.InvariantCulture)}";
 
@@ -134,12 +132,5 @@ public sealed class TemporarilyUnavailableProductTests(StaffSite site) : IClassF
         Assert.Equal(productPage, await RedirectAsync(PostAsync(headOffice, $"{productPage}?handler=Availability", form,
             ("MarkedAs", markedAs), ("ExpectedBack", expectedBack is { } day ? Iso(day) : ""))));
         return await ReadAsync(headOffice, productPage);
-    }
-
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
     }
 }

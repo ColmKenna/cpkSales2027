@@ -142,8 +142,6 @@ public sealed class DueReasonTypeTests(StaffSite site) : IClassFixture<StaffSite
         await AssertStatusAsync(HttpStatusCode.MethodNotAllowed, api.DeleteAsync($"{Endpoint}/1"));
     }
 
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
     private static Task<HttpResponseMessage> SaveAsync(
         HttpClient browser, string html, string name, string icon, string colour, int? id = null) =>
         PostAsync(browser, $"{Page}?handler=Save", html,

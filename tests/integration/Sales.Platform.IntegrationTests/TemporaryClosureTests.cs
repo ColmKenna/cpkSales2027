@@ -120,8 +120,6 @@ public sealed class TemporaryClosureTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains("by Rep", await ReadAsync(current, $"/rep/locations/{location}"));
     }
 
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
     private static string Show(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 
     private async Task<string> FindPageAsync(int location)

@@ -19,9 +19,6 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
     private const string NewProspect = "/rep/prospects/new";
     private const string Endpoint = "/api/v1/staff/rep/prospects";
 
-    [GeneratedRegex(@"name=""SubmissionId"" value=""([^""]+)""")]
-    private static partial Regex SubmissionId();
-
     [Fact]
     public async Task Should_ConvertTheLead_When_TheRepVisitsItAndSavesTheProspect()
     {
@@ -325,7 +322,7 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
         await AssertStatusAsync(HttpStatusCode.Forbidden, manager.PutAsJsonAsync(susceptibility, new { susceptibility = "Low" }));
     }
 
-    private static string Id(string page) => SubmissionId().Match(page).Groups[1].Value;
+    private static string Id(string page) => SubmissionId(page);
 
     private static (string, string)[] Fields(string form, int townId, string name = "Main Street Pharmacy") =>
         [

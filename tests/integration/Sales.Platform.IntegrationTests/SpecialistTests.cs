@@ -16,9 +16,6 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
     private const string ListPage = "/manager/territories/specialists";
     private const string Page = $"{ListPage}/new";
 
-    [GeneratedRegex(@"<input type=""hidden"" name=""([\w\[\].]+)"" value=""([^""]*)""")]
-    private static partial Regex HiddenField();
-
     [Fact]
     public async Task Should_AddTheBrandToTheSpecialistsOrderPad_When_Attached()
     {
@@ -223,14 +220,6 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
 
     private static async Task<string> PreviewAsync(HttpClient manager, params (string, string)[] fields) =>
         await PostPageAsync(manager, $"{Page}?handler=Preview", await manager.GetStringAsync(Page), fields);
-
-    /// <summary>The hidden fields of the form that confirms, which comes last.</summary>
-    private static (string, string)[] Hidden(string html) =>
-    [
-        .. HiddenField().Matches(html[html.IndexOf(@"id=""impact""", StringComparison.Ordinal)..])
-            .Where(field => !field.Groups[1].Value.StartsWith("__", StringComparison.Ordinal))
-            .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
-    ];
 
     /// <summary>Confirms the preview and returns the text of the page that follows.</summary>
     private static async Task<string> ConfirmAsync(HttpClient manager, string preview)

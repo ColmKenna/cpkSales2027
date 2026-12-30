@@ -20,9 +20,6 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
 
     private sealed record Area(int WicklowId, int RathdrumId, int ArklowId, int[] Rathdrum, int[] Arklow);
 
-    [GeneratedRegex(@"<input type=""hidden"" name=""(\w+)"" value=""([^""]*)""")]
-    private static partial Regex HiddenField();
-
     [GeneratedRegex(@"name=""LocationIds"" value=""(\d+)""( checked=""checked"")?")]
     private static partial Regex LocationBox();
 
@@ -380,14 +377,6 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         return (await scope.ServiceProvider.GetRequiredService<BatchStore>().ReassignAsync(
             "Paternity cover", from.Subject, new StaffMember(to.Subject, to.Name!, to.Email), locations, "manager"))!.Value;
     }
-
-    /// <summary>The hidden fields of the form that confirms the batch, which comes last.</summary>
-    private static (string, string)[] Hidden(string html) =>
-    [
-        .. HiddenField().Matches(html[html.IndexOf(@"id=""impact""", StringComparison.Ordinal)..])
-            .Where(field => !field.Groups[1].Value.StartsWith("__", StringComparison.Ordinal))
-            .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
-    ];
 
     private static Task<string> PreviewAsync(
         HttpClient browser,

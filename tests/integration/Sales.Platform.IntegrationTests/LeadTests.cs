@@ -20,9 +20,6 @@ public sealed partial class LeadTests(StaffSite site) : IClassFixture<StaffSite>
 
     private static readonly DateOnly Today = new BusinessCalendar(TimeProvider.System).Today;
 
-    [GeneratedRegex(@"name=""SubmissionId"" value=""([^""]+)""")]
-    private static partial Regex SubmissionId();
-
     [GeneratedRegex(@"id=""lead-(\d+)""")]
     private static partial Regex LeadItem();
 
@@ -44,7 +41,7 @@ public sealed partial class LeadTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains($"<strong>{Chemist}</strong>", page);
         Assert.Contains($"<div>{Source}</div>", page);
         Assert.Contains("Scheduled (0)", page);
-        Assert.NotEqual(SubmissionId().Match(form).Value, SubmissionId().Match(page).Value);
+        Assert.NotEqual(SubmissionId(form), SubmissionId(page));
         Assert.Contains("You have no Active Leads.", await ReadAsync(other, Page));
     }
 
@@ -223,7 +220,7 @@ public sealed partial class LeadTests(StaffSite site) : IClassFixture<StaffSite>
     {
         var fields = new Dictionary<string, string>
         {
-            ["SubmissionId"] = SubmissionId().Match(form).Groups[1].Value,
+            ["SubmissionId"] = SubmissionId(form),
             ["Description"] = Chemist,
             ["Source"] = Source,
             ["ActionableFrom"] = ""

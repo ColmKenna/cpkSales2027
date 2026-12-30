@@ -131,13 +131,6 @@ public sealed class WatchedProductTests(StaffSite site) : IClassFixture<StaffSit
         return await ReadAsync(headOffice, productPage);
     }
 
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
-
     private async Task<int> SubmitOrderAsync(
         StaffSite.Account rep, int location, params (Guid ProductId, bool IsFree, decimal Quantity)[] lines)
     {

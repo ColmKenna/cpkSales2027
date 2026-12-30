@@ -170,13 +170,6 @@ public sealed class HeldOrderTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.DoesNotContain("<form", main);
     }
 
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
-
     private async Task<int> SubmitOrderAsync(StaffSite.Account rep, int location, Guid product, decimal quantity)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();

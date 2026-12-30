@@ -228,8 +228,6 @@ public sealed partial class OneOffTests(StaffSite site) : IClassFixture<StaffSit
 
     private static string CoveragePage(int shop) => $"{LocationPage(shop)}/coverage";
 
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
     private static string Text(string html) => VisibleText(html);
 
     private HttpClient Manager() => site.Browser(site.CreateAccount([StaffRoles.Manager]));
