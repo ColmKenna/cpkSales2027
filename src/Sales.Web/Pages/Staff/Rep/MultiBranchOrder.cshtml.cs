@@ -3,6 +3,7 @@ using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
+using static Sales.Web.Services.BranchQuantityProblems;
 
 namespace Sales.Web.Pages.Staff.Rep;
 
@@ -264,15 +265,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     /// <summary>The route values for a specific page cursor on the current search.</summary>
     internal Dictionary<string, string> HereAt(string? cursor, Guid? productId = null)
     {
-        Dictionary<string, string> values = AtStep(Step ?? ProductsStep);
-        if (!string.IsNullOrWhiteSpace(Search))
-            values["search"] = Search;
-        if (CategoryId is { } categoryId)
-            values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
-        if (RangeId is { } rangeId)
-            values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
-        if (!string.IsNullOrEmpty(cursor))
-            values["cursor"] = cursor;
+        Dictionary<string, string> values = AtStep(Step ?? ProductsStep).WithSearch(Search, CategoryId, RangeId, cursor);
         if (productId is { } id)
             values["productId"] = id.ToString();
         return values;
@@ -302,9 +295,6 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             ? $"An Order can have up to {CallLimits.MaxOrderLines} products."
             : "Nothing was saved, because how the product is sold changed after this page opened. Check it now, then try again.";
 
-    private static JsonResult RowProblem(HttpStatusCode? status, string problem, bool canRetry = false) =>
-        new(new { problem, canRetry }) { StatusCode = (int?)status };
-
     /// <summary>Says what is wrong with the quantities of a row, and in which column.</summary>
     private async Task<JsonResult> RefuseRowAsync(CancellationToken cancellationToken)
     {
@@ -314,7 +304,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         if (page is null)
             return RowProblem(HttpStatusCode.BadRequest, Product is null ? NotOrderable : DescribeRefusedLine());
 
-        return RowProblem(HttpStatusCode.BadRequest, BranchQuantityProblems.DescribeProblems(ModelState, Order.ChosenBranches));
+        return RowProblem(HttpStatusCode.BadRequest, DescribeProblems(ModelState, Order.ChosenBranches));
     }
 
     /// <summary>
