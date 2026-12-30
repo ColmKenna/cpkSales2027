@@ -6,7 +6,7 @@ namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 /// <summary>Records the commands EF Core sends to one database, and the rows its queries return.</summary>
 public sealed class DbCommandCounter : DbCommandInterceptor
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly List<string> _commands = new();
     private readonly List<RowCounter> _selectRowCounters = new();
     private int _readCount;
