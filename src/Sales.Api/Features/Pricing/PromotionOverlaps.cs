@@ -134,32 +134,8 @@ internal sealed class PromotionOverlaps(OrderingDbContext db)
                     products[offer.RewardProductId].Measure.Unit != offer.RewardUnit))
                 continue;
 
-            OfferCandidate candidate = Describe(other);
-            List<(OfferLine[] Lines, decimal Saving, decimal AddedSaving)> beaten = [];
-            foreach ((OfferLine[] lines, OrderOffer alone) in trials)
-            {
-                OrderOffer[] applied =
-                    [.. OrderOffers.Find(lines, [candidate, addedCandidate]).Where(found => found.Applies)];
-                if (applied is [{ } winner] && winner.Promotion == other)
-                    beaten.Add((lines, winner.Worth, alone.Worth));
-            }
-
-            if (beaten.Count == 0)
-                continue;
-
-            // The clearest example is the one with the largest difference.
-            (OfferLine[] example, decimal saving, decimal addedSaving) = beaten
-                .OrderByDescending(trial => trial.Saving - trial.AddedSaving)
-                .ThenBy(trial => products[trial.Lines[0].ProductId].Name, StringComparer.OrdinalIgnoreCase)
-                .First();
-            overlaps.Add(new PromotionOverlap(
-                PromotionSummary.Of(other),
-                [.. example.Select(line => new OrderedProduct(products[line.ProductId].Name, line.Quantity, line.Unit))],
-                null,
-                saving,
-                addedSaving,
-                trials.Count - 1,
-                beaten.Count - 1));
+            if (FindBeaten(other, Describe(other), addedCandidate, trials, products) is { } overlap)
+                overlaps.Add(overlap);
         }
 
         return overlaps;
@@ -188,6 +164,41 @@ internal sealed class PromotionOverlaps(OrderingDbContext db)
 
         static RepProduct Reward(PricedProduct product) =>
             new(product.Id, string.Empty, product.Name, product.Price, product.Measure);
+    }
+
+    /// <summary>Lets the two compete for each of the orders. Returns null when the other one never wins.</summary>
+    /// <param name="trials">The orders, with what each gets of the new promotion alone.</param>
+    private static PromotionOverlap? FindBeaten(
+        Promotion other,
+        OfferCandidate candidate,
+        OfferCandidate added,
+        List<(OfferLine[] Lines, OrderOffer Offer)> trials,
+        Dictionary<Guid, PricedProduct> products)
+    {
+        List<(OfferLine[] Lines, decimal Saving, decimal AddedSaving)> beaten = [];
+        foreach ((OfferLine[] lines, OrderOffer alone) in trials)
+        {
+            OrderOffer[] applied = [.. OrderOffers.Find(lines, [candidate, added]).Where(found => found.Applies)];
+            if (applied is [{ } winner] && winner.Promotion == other)
+                beaten.Add((lines, winner.Worth, alone.Worth));
+        }
+
+        if (beaten.Count == 0)
+            return null;
+
+        // The clearest example is the one with the largest difference.
+        (OfferLine[] example, decimal saving, decimal addedSaving) = beaten
+            .OrderByDescending(trial => trial.Saving - trial.AddedSaving)
+            .ThenBy(trial => products[trial.Lines[0].ProductId].Name, StringComparer.OrdinalIgnoreCase)
+            .First();
+        return new PromotionOverlap(
+            PromotionSummary.Of(other),
+            [.. example.Select(line => new OrderedProduct(products[line.ProductId].Name, line.Quantity, line.Unit))],
+            null,
+            saving,
+            addedSaving,
+            trials.Count - 1,
+            beaten.Count - 1);
     }
 
     private static int? RangeOf(Promotion promotion) => promotion switch
