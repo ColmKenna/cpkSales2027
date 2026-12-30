@@ -95,14 +95,14 @@ internal sealed class TeamVisitStore(
 
     private sealed record Place(int LocationId, int RegionId, string? OwnerId, bool IsOpen);
 
-    private sealed record Scope(IQueryable<Location>? Area, bool UnassignedOnly);
+    private sealed record Scope(IQueryable<Location>? Area, string? RepId, bool UnassignedOnly);
 
-    private Scope ScopeFor(string? managerId, int? regionId = null, bool unassignedOnly = false)
+    private Scope ScopeFor(string? managerId, string? repId = null, int? regionId = null, bool unassignedOnly = false)
     {
         IQueryable<Location>? area = managerId is null ? null : areas.In(managerId, db.Locations.AsNoTracking());
         if (regionId is { } id)
             area = (area ?? db.Locations.AsNoTracking()).Where(location => location.Town.County.RegionId == id);
-        return new Scope(area, unassignedOnly);
+        return new Scope(area, repId, unassignedOnly);
     }
 
     private sealed record Findings(
@@ -223,33 +223,31 @@ internal sealed class TeamVisitStore(
         string? name = regionId is not null
             ? await db.Regions.Where(region => region.Id == regionId).Select(region => region.Name)
                 .SingleOrDefaultAsync(cancellationToken)
+            : repId is null ? null
             : await db.Reps.Where(rep => rep.Id == repId).Select(rep => rep.Name).SingleOrDefaultAsync(cancellationToken);
         if (name is null && (repId is not null || regionId is not null))
             return null;
 
         bool isLimited = !everywhere &&
             await db.ManagedAreas.AnyAsync(area => area.ManagerId == managerId, cancellationToken);
-        Scope scope = ScopeFor(isLimited ? managerId : null, regionId, repId is null && regionId is null);
+        Scope scope = ScopeFor(isLimited ? managerId : null, repId, regionId, repId is null && regionId is null);
         Findings found = await FindAsync(scope, cancellationToken);
         return new TeamVisitDetails(
             name,
-            Pick(found.Overdue, repId, regionId),
-            Pick(found.Missed, repId, regionId),
-            Pick(found.ToDecide, repId, regionId),
-            Pick(found.DueSoon, repId, regionId),
-            Pick(found.OverDays, repId, regionId),
-            Pick(found.Handovers, repId, regionId));
+            Items(found.Overdue),
+            Items(found.Missed),
+            Items(found.ToDecide),
+            Items(found.DueSoon),
+            Items(found.OverDays),
+            Items(found.Handovers));
     }
 
-    private static List<T> Pick<T>(IReadOnlyList<Found<T>> found, string? repId, int? regionId) =>
-    [
-        .. found.Where(row => regionId is { } id ? row.RegionIds.Contains(id) : row.RepId == repId)
-            .Select(row => row.Item)
-    ];
+    private static List<T> Items<T>(IReadOnlyList<Found<T>> found) => [.. found.Select(row => row.Item)];
 
     private sealed record VisitContext(
         DateOnly Today,
         DateOnly Last,
+        Scope Scope,
         IReadOnlyDictionary<int, Place> PlaceOf,
         IReadOnlyDictionary<string, string> RepNames,
         IReadOnlyDictionary<int, string> CoveredBy)
@@ -257,6 +255,9 @@ internal sealed class TeamVisitStore(
         public string? FindMaker(Due due) =>
             CoveredBy.GetValueOrDefault(due.Id) ?? due.RoutedToId ?? due.LeftWithId ??
             PlaceOf[due.Visit.LocationId].OwnerId;
+
+        // A handover, a missed visit and the work of making the visit can belong to different reps.
+        public bool Includes(string? repId) => Scope.UnassignedOnly ? repId is null : Scope.RepId is null || Scope.RepId == repId;
 
         public string? NameOf(string? repId) => repId is null ? null : RepNames.GetValueOrDefault(repId);
 
@@ -274,24 +275,45 @@ internal sealed class TeamVisitStore(
     {
         DateOnly today = calendar.Today, last = today.AddDays(VisitPlanRules.DueSoonDays);
         DateTimeOffset missedSince = BusinessCalendar.StartOf(today.AddDays(-VisitPlanRules.MissedDays));
-        var (places, dues, coveredBy) = await ReadVisitsAsync(scope, today, last, missedSince, cancellationToken);
+        IReadOnlyList<UndecidedVisit> undecided = scope.UnassignedOnly ? [] :
+            await absences.ListUndecidedAsync(cancellationToken);
+        var (places, dues, coveredBy) = await ReadVisitsAsync(scope, undecided, today, last, missedSince, cancellationToken);
         Dictionary<int, Place> placeOf = places.ToDictionary(place => place.LocationId);
-        // A newly added location may not have been present in the ownership snapshot.
+        // A location can move between the visit and ownership reads.
         dues.RemoveAll(due => !placeOf.ContainsKey(due.Visit.LocationId));
-        Dictionary<string, string> repNames = scope.UnassignedOnly ? [] : await db.Reps.AsNoTracking()
-            .Select(rep => new { rep.Id, rep.Name })
-            .ToDictionaryAsync(rep => rep.Id, rep => rep.Name, StringComparer.Ordinal, cancellationToken);
+        UndecidedVisit[] decisions = [.. undecided.Where(row => placeOf.ContainsKey(row.Visit.Location.Id) &&
+            (scope.RepId is null || scope.RepId == row.RepId))];
+        Dictionary<string, string> repNames = scope.UnassignedOnly ? [] :
+            await ReadNamesAsync(places, dues, coveredBy, decisions, cancellationToken);
 
-        VisitContext context = new(today, last, placeOf, repNames, coveredBy);
+        VisitContext context = new(today, last, scope, placeOf, repNames, coveredBy);
         var (overdue, dueSoon) = ClassifyOpenVisits(dues, context);
         IReadOnlyList<Found<MissedVisit>> missed = FindMissedVisits(dues, missedSince, context);
         if (scope.UnassignedOnly)
             return new Findings(repNames, places, overdue, missed, [], dueSoon, [], []);
 
         IReadOnlyList<Found<PendingHandover>> handovers = FindPendingHandovers(dues, context);
-        IReadOnlyList<Found<VisitToDecide>> toDecide = await FindVisitsToDecideAsync(context, cancellationToken);
-        IReadOnlyList<Found<OverDay>> overDays = await FindOverDaysAsync(dues, scope, context, cancellationToken);
+        IReadOnlyList<Found<VisitToDecide>> toDecide = FindVisitsToDecide(decisions, context);
+        IReadOnlyList<Found<OverDay>> overDays = await FindOverDaysAsync(dues, context, cancellationToken);
         return new Findings(repNames, places, overdue, missed, toDecide, dueSoon, overDays, handovers);
+    }
+
+    private Task<Dictionary<string, string>> ReadNamesAsync(
+        List<Place> places, List<Due> dues, Dictionary<int, string> coveredBy, UndecidedVisit[] decisions,
+        CancellationToken cancellationToken)
+    {
+        HashSet<string> ids =
+        [
+            .. places.Select(place => place.OwnerId).OfType<string>(),
+            .. dues.Select(due => due.RoutedToId).OfType<string>(),
+            .. dues.Select(due => due.LeftWithId).OfType<string>(),
+            .. dues.Select(due => due.SettledById).OfType<string>(),
+            .. coveredBy.Values,
+            .. decisions.Select(row => row.RepId)
+        ];
+        return db.Reps.AsNoTracking().Where(rep => ids.Contains(rep.Id))
+            .Select(rep => new { rep.Id, rep.Name })
+            .ToDictionaryAsync(rep => rep.Id, rep => rep.Name, StringComparer.Ordinal, cancellationToken);
     }
 
     private static (List<Found<OverdueVisit>> Overdue, List<Found<TeamVisit>> DueSoon) ClassifyOpenVisits(
@@ -304,7 +326,7 @@ internal sealed class TeamVisitStore(
         // campaign's has a deadline and an outcome of its own, and a single one-off needs a Call of its own.
         foreach (var visit in inScope
                      .Where(due => due.State == VisitDueState.Open && due.StartsOn <= context.Today &&
-                         due.Visit.EndsOn <= context.Last)
+                         due.Visit.EndsOn <= context.Last && context.Includes(context.FindMaker(due)))
                      .GroupBy(due => (
                          due.Visit.LocationId,
                          RepId: context.FindMaker(due),
@@ -331,7 +353,8 @@ internal sealed class TeamVisitStore(
     private static Found<MissedVisit>[] FindMissedVisits(
         List<Due> inScope, DateTimeOffset missedSince, VisitContext context) =>
     [
-        .. inScope.Where(due => due.State == VisitDueState.Missed && due.SettledAtUtc >= missedSince)
+        .. inScope.Where(due => due.State == VisitDueState.Missed && due.SettledAtUtc >= missedSince &&
+                context.Includes(due.SettledById))
             .Select(due => new Found<MissedVisit>(
                 due.SettledById,
                 context.RegionsOf(due.Visit.LocationId),
@@ -343,7 +366,8 @@ internal sealed class TeamVisitStore(
 
     private static Found<PendingHandover>[] FindPendingHandovers(List<Due> inScope, VisitContext context) =>
     [
-        .. inScope.Where(due => due is { State: VisitDueState.Open, LeftWithId: not null })
+        .. inScope.Where(due => due is { State: VisitDueState.Open, LeftWithId: not null } &&
+                context.Includes(due.LeftWithId))
             .GroupBy(due => (
                 due.Visit.LocationId,
                 due.LeftWithId,
@@ -361,12 +385,9 @@ internal sealed class TeamVisitStore(
                     context.NameOf(context.PlaceOf[visit.Key.LocationId].OwnerId))))
     ];
 
-    private async Task<Found<VisitToDecide>[]> FindVisitsToDecideAsync(
-        VisitContext context, CancellationToken cancellationToken) =>
+    private static Found<VisitToDecide>[] FindVisitsToDecide(UndecidedVisit[] decisions, VisitContext context) =>
     [
-        .. (await absences.ListUndecidedAsync(cancellationToken))
-            .Where(row => context.PlaceOf.ContainsKey(row.Visit.Location.Id))
-            .OrderBy(row => row.Visit.EndsOn)
+        .. decisions.OrderBy(row => row.Visit.EndsOn)
             .Select(row => new Found<VisitToDecide>(
                 row.RepId,
                 context.RegionsOf(row.Visit.Location.Id),
@@ -385,7 +406,8 @@ internal sealed class TeamVisitStore(
     ];
 
     private async Task<(List<Place> Places, List<Due> Dues, Dictionary<int, string> CoveredBy)> ReadVisitsAsync(
-        Scope scope, DateOnly today, DateOnly last, DateTimeOffset missedSince, CancellationToken cancellationToken)
+        Scope scope, IReadOnlyList<UndecidedVisit> undecided, DateOnly today, DateOnly last,
+        DateTimeOffset missedSince, CancellationToken cancellationToken)
     {
         IQueryable<LocationOwner> owners = db.OwnersNow();
         IQueryable<VisitDue> candidates = db.VisitDues.AsNoTracking();
@@ -403,12 +425,31 @@ internal sealed class TeamVisitStore(
                 (due.State == VisitDueState.Open && due.RoutedToId == null && due.LeftWithId == null &&
                     unassigned.Any(location => location.Id == due.LocationId)) ||
                 (due.State == VisitDueState.Missed && due.SettledById == null));
-            owners = owners.Where(owner => relevant.Any(due => due.LocationId == owner.Location.Id));
+        }
+        else if (scope.RepId is { } repId)
+        {
+            IQueryable<VisitDue> made = db.VisitsOf(repId, today);
+            relevant = relevant.Where(due =>
+                (due.State == VisitDueState.Open && due.LeftWithId == repId) ||
+                (due.State == VisitDueState.Missed && due.SettledById == repId) ||
+                ((due.State == VisitDueState.Open || (due.ScheduledOn >= today && due.ScheduledOn <= last)) &&
+                    made.Any(visit => visit.Id == due.Id)));
         }
 
-        List<Place> places = await ReadPlacesAsync(owners, cancellationToken);
         List<Due> dues = await ReadDuesAsync(relevant, today, cancellationToken);
-        Dictionary<int, string> coveredBy = scope.UnassignedOnly ? [] : await ReadCoversAsync(relevant, today, cancellationToken);
+        if (scope.RepId is not null || scope.UnassignedOnly)
+        {
+            // An absence can affect a visit beyond the due-soon window, even while another rep covers it.
+            HashSet<int> locations =
+            [
+                .. dues.Select(due => due.Visit.LocationId),
+                .. undecided.Where(row => row.RepId == scope.RepId).Select(row => row.Visit.Location.Id)
+            ];
+            owners = owners.Where(owner => locations.Contains(owner.Location.Id));
+        }
+        List<Place> places = await ReadPlacesAsync(owners, cancellationToken);
+        Dictionary<int, string> coveredBy = scope.UnassignedOnly ? [] :
+            await ReadCoversAsync(relevant, today, cancellationToken);
         return (places, dues, coveredBy);
     }
 
@@ -477,19 +518,19 @@ internal sealed class TeamVisitStore(
     private sealed record Stop(string RepId, DateOnly Day, int LocationId, int? OneOffId, int? Minutes, int? RegionId);
 
     private async Task<IReadOnlyList<Found<OverDay>>> FindOverDaysAsync(
-        List<Due> dues, Scope scope, VisitContext context, CancellationToken cancellationToken)
+        List<Due> dues, VisitContext context, CancellationToken cancellationToken)
     {
         List<Stop> planned = [];
         foreach (Due due in dues)
             if (due.PlannedOn is { } day && day >= context.Today && day <= context.Last &&
-                context.FindMaker(due) is { } repId)
+                context.FindMaker(due) is { } repId && context.Includes(repId))
                 planned.Add(new Stop(repId, day, due.Visit.LocationId, due.Visit.OneOff?.Id,
                     due.Minutes ?? due.Visit.OneOff?.Minutes, context.PlaceOf[due.Visit.LocationId].RegionId));
         if (planned.Count == 0)
             return [];
 
         string[] active = [.. planned.Select(stop => stop.RepId).Distinct()];
-        if (scope.Area is { } area)
+        if (context.Scope.Area is { } area)
             planned.AddRange(await OutsideStopsAsync(area, active, context, cancellationToken));
 
         CapacityData capacity = await ReadCapacityAsync(planned, active, context.Today, context.Last, cancellationToken);

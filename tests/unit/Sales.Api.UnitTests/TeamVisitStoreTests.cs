@@ -282,6 +282,32 @@ public sealed class TeamVisitStoreTests(ITestOutputHelper output) : IAsyncLifeti
     }
 
     [Fact]
+    public async Task Should_ReadOnlyTheSelectedRepsStops_EvenAtTheSameLocation()
+    {
+        await AddAsync(_rathdrum, Oct(5), Oct(18), Oct(12), 240);
+        int[] before = await ReadAoifeAsync();
+
+        int other = await AddAsync(_rathdrum, Sep(21), Oct(4), Oct(12), 600);
+        await _db.VisitDues.Where(due => due.Id == other)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(due => due.LeftWithId, Colm.Id));
+        await AddAsync(_cobh, Oct(5), Oct(18), Oct(12), 300);
+        Assert.Equal(before, await ReadAoifeAsync());
+        TeamVisitDetails colm = await ReadAsync(Colm.Id);
+        Assert.Equal(_rathdrum, Assert.Single(colm.Handovers).Visit.LocationId);
+        Assert.Equal([new OverDay("Colm", Oct(12), 930, 480, 0)], colm.OverDays);
+
+        async Task<int[]> ReadAoifeAsync()
+        {
+            _reads.Commands.Clear();
+            TeamVisitDetails details = await ReadAsync(Aoife.Id);
+            Assert.Empty(details.Handovers);
+            Assert.Empty(details.OverDays);
+            Assert.Equal(_rathdrum, Assert.Single(details.DueSoon).LocationId);
+            return [.. _reads.Commands.Select(command => command.Reads)];
+        }
+    }
+
+    [Fact]
     public async Task Should_SkipAbsencesAndCapacity_When_ReadingUnassignedVisits()
     {
         await AddAsync(_rathdrum, Oct(5), Oct(18), Oct(12), 600);
