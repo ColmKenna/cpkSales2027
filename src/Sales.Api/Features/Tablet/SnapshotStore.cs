@@ -80,17 +80,21 @@ internal sealed class SnapshotStore(
     private async Task<IReadOnlyList<ReplacedProduct>> ReadReplacementsAsync(
         IReadOnlyList<CountableProduct> countable, CancellationToken cancellationToken)
     {
-        HashSet<Guid> visible = [.. countable.Select(product => product.Id)];
         HashSet<Guid> leaving =
         [
             .. countable.Where(product => product.Availability != ProductAvailability.Active).Select(product => product.Id)
         ];
+        if (leaving.Count == 0)
+            return [];
+
+        HashSet<Guid> visible = [.. countable.Select(product => product.Id)];
         return
         [
             .. (await db.ProductReplacements.AsNoTracking()
+                    .Where(link => leaving.Contains(link.ProductId))
                     .Select(link => new { link.ProductId, link.ReplacementId })
                     .ToListAsync(cancellationToken))
-                .Where(link => leaving.Contains(link.ProductId) && visible.Contains(link.ReplacementId))
+                .Where(link => visible.Contains(link.ReplacementId))
                 .Select(link => new ReplacedProduct(link.ProductId, link.ReplacementId))
         ];
     }

@@ -136,6 +136,9 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
 
         int oneChain = _sql.Commands.Count;
         Assert.Single(_sql.Commands, sql => sql.Contains("LocationProfileThresholds"));
+        string replacements = Assert.Single(_sql.Commands, sql => sql.Contains("ProductReplacements"));
+        Assert.Contains("ProductId", replacements.Split("WHERE").Last());
+        Assert.Contains("WHERE", replacements);
         RepSnapshot persisted = await _db.RepSnapshots.AsNoTracking().SingleAsync(s => s.Id == content.Id);
         Assert.Equal(Colm.Id, persisted.RepId);
         Assert.NotNull(persisted.Prices);
@@ -175,6 +178,17 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         Assert.False(second.IsOrderStarted);
         Assert.Equal([replacement], Assert.Single(second.AgreedRanges).ProductIds);
         Assert.Equal(2, expanded.Locations.Single(l => l.Match.Id == master).Chain!.Branches.Count);
+    }
+
+    [Fact]
+    public async Task Should_SkipReplacementRead_When_NoProductsAreLeaving()
+    {
+        await _db.CatalogItems.ExecuteUpdateAsync(items =>
+            items.SetProperty(item => item.MarkedAs, ProductAvailability.Active));
+        _sql.Commands.Clear();
+        SnapshotContent snapshot = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.Empty(snapshot.Replacements);
+        Assert.DoesNotContain(_sql.Commands, sql => sql.Contains("ProductReplacements"));
     }
 
     private SnapshotStore CreateSnapshotStore()
