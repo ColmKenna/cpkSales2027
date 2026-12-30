@@ -21,9 +21,9 @@
     <div class="actions">
         @if (Device.HasConnection && unsent.Any(work => work.State == WorkState.Ready))
         {
-            <button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="SyncAsync">Sync first</button>
+            <button type="button" class="btn btn-primary" aria-disabled="@IsBusy" @onclick="SyncAsync">Sync first</button>
         }
-        <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="SignOut">Sign out anyway</button>
+        <button type="button" class="btn btn-secondary" aria-disabled="@IsBusy" @onclick="SignOut">Sign out anyway</button>
         <button type="button" class="btn btn-secondary" @onclick="Stay">Stay signed in</button>
     </div>
 </div>
@@ -50,6 +50,9 @@
 
     private async Task SyncAsync()
     {
+        if (Day.Progress is not null)
+            return;
+
         await Stay.InvokeAsync();
         await Day.SyncAsync();
     }

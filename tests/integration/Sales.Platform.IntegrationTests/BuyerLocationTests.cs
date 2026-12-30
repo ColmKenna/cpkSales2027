@@ -49,6 +49,7 @@ public sealed class BuyerLocationTests(StaffSite site) : IClassFixture<StaffSite
         Assert.DoesNotContain("Unlinked shop", picker);
         string chosen = await ReadAsync(browser, $"/customer?locationId={branches[0].Id}");
         Assert.Contains("Usual products", chosen);
+        Assert.Contains("<legend>Products to search</legend>", chosen);
         Assert.Contains("Shop 1", chosen);
         string chain = await ReadAsync(browser, $"/customer/branches?chainId={master}");
         Assert.Contains("Temporarily closed until", chain);

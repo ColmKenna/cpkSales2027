@@ -205,7 +205,11 @@ public sealed class OfflineVisitTests : IAsyncLifetime
         Assert.Equal("Wednesday 30 December: The Location is temporarily closed on this day.", closed[1]);
         Assert.Equal("Tuesday 5 January: Your cover for this visit ends before this day.", closed[3]);
         await MoveAsync(Murphys, "2026-12-29");
-        Assert.Contains("You are off on this day.", _screen.Find("[role=alert]").TextContent);
+        Names.AssertStartWithTheirText(_screen);
+        IElement problem = _screen.Find("[role=alert]");
+        Assert.Contains("You are off on this day.", problem.TextContent);
+        IElement choice = Form(Murphys).QuerySelector("select")!;
+        Assert.Equal((problem.Id, "true"), (choice.GetAttribute("aria-describedby"), choice.GetAttribute("aria-invalid")));
         Assert.Empty(Moves.All);
     }
 

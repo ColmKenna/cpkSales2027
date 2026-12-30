@@ -9,25 +9,34 @@
 <form method="get">
     <input type="hidden" name="locationId" value="@location" />
     <input type="hidden" name="browse" value="true" />
-    <label asp-for="Search">Product name or code</label>
-    <input asp-for="Search" type="search" maxlength="120" />
-    <label asp-for="CategoryId">Category</label>
-    <select asp-for="CategoryId">
-        <option value="">All categories</option>
-        @foreach (var category in catalogue.Categories)
-        {
-            <option value="@category.Id">@string.Join(" › ", category.Path)</option>
-        }
-    </select>
-    <p>
+    <div class="form-row">
+        <div class="field">
+            <label asp-for="Search">Product name or code</label>
+            <input asp-for="Search" type="search" maxlength="120" />
+        </div>
+        <div class="field">
+            <label asp-for="CategoryId">Category</label>
+            <select asp-for="CategoryId">
+                <option value="">All categories</option>
+                @foreach (var category in catalogue.Categories)
+                {
+                    <option value="@category.Id">@string.Join(" › ", category.Path)</option>
+                }
+            </select>
+        </div>
+    </div>
+    <fieldset class="choices">
+        <legend>Products to search</legend>
         <label><input type="radio" name="all" value="false" checked="@(!Model.All)" /> Your catalogue</label>
         <label><input type="radio" name="all" value="true" checked="@Model.All" /> All products</label>
-    </p>
-    <button class="btn btn-primary" type="submit">Search or browse</button>
-    @if (!catalogue.Landing)
-    {
-        <a asp-page="./Index" asp-route-locationId="@location">Usual products</a>
-    }
+    </fieldset>
+    <div class="actions">
+        <button class="btn btn-primary" type="submit">Search or browse</button>
+        @if (!catalogue.Landing)
+        {
+            <a class="btn btn-secondary" asp-page="./Index" asp-route-locationId="@location">Usual products</a>
+        }
+    </div>
 </form>
 @if (catalogue.Items.Length == 0)
 {

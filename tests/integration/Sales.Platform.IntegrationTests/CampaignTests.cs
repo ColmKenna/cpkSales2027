@@ -120,6 +120,7 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         string form = await ReadAsync(browser, Address(area));
         (string, string) ticked = ("LocationIds", $"{area.Owned}");
 
+        Assert.Contains(@"<label for=""outcome-0"">Outcome 1</label>", form);
         Assert.Contains("Tick at least one Location.", await PreviewAsync(browser, form, area, []));
         await AssertAskedAsync("Enter a name for the campaign", ("CampaignName", " "));
         await AssertAskedAsync("The first day can't be in the past.", ("StartsOn", Iso(Today.AddDays(-1))));

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.WebView.Maui;
 using Sales.Tablet.Core.Day;
 
@@ -10,6 +11,9 @@ public sealed class TabletApplication(TabletDay day) : Application
     {
         var screens = new BlazorWebView { HostPage = "wwwroot/index.html" };
         screens.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = typeof(Core.App) });
+
+        // Puts the title of each screen in the page's head.
+        screens.RootComponents.Add(new RootComponent { Selector = "head::after", ComponentType = typeof(HeadOutlet) });
 
         // The screens keep clear of the clock and the navigation buttons.
         var window = new Window(new ContentPage

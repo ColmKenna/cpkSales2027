@@ -179,6 +179,7 @@ public sealed class RangeReviewTests(StaffSite site) : IClassFixture<StaffSite>
         string incomplete = await PostPageAsync(office, page, form, ranges);
         Assert.Contains("Nothing is decided yet.", incomplete);
         Assert.Contains("Choose Confirm or Reject", incomplete);
+        AssertInvalid("Choices[1].Decision", incomplete);
         Assert.Contains("Enter a reason, which the rep will see", incomplete);
 
         // A Range that is archived before the decision can't be added any more.

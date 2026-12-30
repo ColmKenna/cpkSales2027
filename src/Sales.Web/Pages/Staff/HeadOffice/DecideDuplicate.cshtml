@@ -39,17 +39,18 @@
     <h2 id="compare-heading">Compare</h2>
     <div class="table-scroll" role="region" aria-labelledby="compare-heading" tabindex="0">
         <table class="table compare">
+            <caption class="sr-only">This Prospect beside what it may be a duplicate of</caption>
             <thead>
                 <tr>
                     <td></td>
                     <th scope="col">This Prospect</th>
-                    @foreach (LocationMatchDto _ in review.Locations)
+                    @foreach (LocationMatchDto match in review.Locations)
                     {
-                        <th scope="col">Customer</th>
+                        <th scope="col" class="cell-action">Customer<span class="sr-only">: @match.Customer.Name, @match.Location.Name</span></th>
                     }
-                    @foreach (ProspectMatchDto _ in review.Prospects)
+                    @foreach (ProspectMatchDto match in review.Prospects)
                     {
-                        <th scope="col">Another Prospect</th>
+                        <th scope="col" class="cell-action">Another Prospect<span class="sr-only">: @match.Prospect.Name</span></th>
                     }
                 </tr>
             </thead>
@@ -232,7 +233,7 @@
 
     private Func<(string Value, string Label, string Effect), Microsoft.AspNetCore.Html.IHtmlContent> Choose =>
         @<div class="choice">
-            <label><input type="radio" name="Decision" value="@item.Value" checked="@(Model.Decision == item.Value)" aria-describedby="effect-@item.Value" /> @item.Label</label>
+            <label><input type="radio" name="Decision" asp-error-key="Decision" value="@item.Value" checked="@(Model.Decision == item.Value)" aria-describedby="effect-@item.Value" /> @item.Label</label>
             <p id="effect-@item.Value">@item.Effect</p>
         </div>;
 }

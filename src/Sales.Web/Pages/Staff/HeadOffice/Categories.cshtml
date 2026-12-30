@@ -77,7 +77,7 @@
                 <div class="options">
                     @foreach (CatalogItemDto item in Model.Category.Products)
                     {
-                        <label><input type="checkbox" name="ProductIds" value="@item.Id" checked="@Model.ProductIds.Contains(item.Id)" /> @item.Sku @item.Name</label>
+                        <label><input type="checkbox" name="ProductIds" asp-error-key="ProductIds" value="@item.Id" checked="@Model.ProductIds.Contains(item.Id)" /> @item.Sku @item.Name</label>
                     }
                 </div>
                 <span id="products-error" asp-validation-for="ProductIds"></span>

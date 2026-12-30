@@ -289,7 +289,8 @@ else if (!ViewData.ModelState.IsValid)
                     {
                         NewCampaignModel.OutcomeInput? outcome = Model.Outcomes.ElementAtOrDefault(i);
                         <li>
-                            <input name="Outcomes[@i].Name" asp-error-key="Outcomes" aria-describedby="outcomes-error" value="@outcome?.Name" autocomplete="off" maxlength="@CampaignRules.MaxOutcomeLength" aria-label="Outcome @(i + 1)" />
+                            <label for="outcome-@i">Outcome @(i + 1)</label>
+                            <input id="outcome-@i" name="Outcomes[@i].Name" asp-error-key="Outcomes" aria-describedby="outcomes-error" value="@outcome?.Name" autocomplete="off" maxlength="@CampaignRules.MaxOutcomeLength" />
                             <label><input type="checkbox" name="Outcomes[@i].Completes" value="true" checked="@(outcome?.Completes == true)" /> Completes the visit<span class="sr-only">: outcome @(i + 1)</span></label>
                         </li>
                     }

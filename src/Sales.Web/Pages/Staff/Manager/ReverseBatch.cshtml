@@ -41,7 +41,7 @@
                     <div class="options review">
                         @foreach (BatchReturnDto item in unchanged)
                         {
-                            <label><input type="checkbox" name="Keys" value="@item.Key" checked="@Model.Keys.Contains(item.Key!)" /> <span>@item.Item.Location.FullName (@item.Item.Customer.Name)<br /><small>Returns to @item.ReturnsToText</small></span></label>
+                            <label><input type="checkbox" name="Keys" asp-error-key="Keys" value="@item.Key" checked="@Model.Keys.Contains(item.Key!)" /> <span>@item.Item.Location.FullName (@item.Item.Customer.Name)<br /><small>Returns to @item.ReturnsToText</small></span></label>
                         }
                     </div>
                 </fieldset>
@@ -54,7 +54,7 @@
                     <div class="options review">
                         @foreach (BatchReturnDto item in changed)
                         {
-                            <label><input type="checkbox" name="Keys" value="@item.Key" checked="@Model.Keys.Contains(item.Key!)" /> <span>@item.Item.Location.FullName (@item.Item.Customer.Name)<br />
+                            <label><input type="checkbox" name="Keys" asp-error-key="Keys" value="@item.Key" checked="@Model.Keys.Contains(item.Key!)" /> <span>@item.Item.Location.FullName (@item.Item.Customer.Name)<br />
                                 <small>
                                     @if (item.State == "ChangedSince")
                                     {

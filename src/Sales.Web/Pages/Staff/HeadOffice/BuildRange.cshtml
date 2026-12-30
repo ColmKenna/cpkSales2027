@@ -65,7 +65,7 @@
                     <div class="options review">
                         @foreach (ProductMatchDto match in found.Items)
                         {
-                            <label><input type="checkbox" name="ProductIds" value="@match.Item.Id" checked="@Model.ProductIds.Contains(match.Item.Id)" /> @match.Item.Sku @match.Item.Name</label>
+                            <label><input type="checkbox" name="ProductIds" asp-error-key="ProductIds" value="@match.Item.Id" checked="@Model.ProductIds.Contains(match.Item.Id)" /> @match.Item.Sku @match.Item.Name</label>
                         }
                     </div>
                     <span id="products-error" asp-validation-for="ProductIds" tabindex="@(noneTicked ? "-1" : null)" autofocus="@(noneTicked && !hasNameError)"></span>

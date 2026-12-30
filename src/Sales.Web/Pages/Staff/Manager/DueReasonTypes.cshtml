@@ -60,7 +60,7 @@
             <legend>Icon</legend>
             @foreach (string icon in DueReasonTypeDto.Icons)
             {
-                <label><input type="radio" name="Icon" value="@icon" required checked="@(icon == Model.Icon)" /> <partial name="_ReasonIcon" model="@(new DueReasonTypeDto(0, icon, icon, "Grey"))" /> @icon</label>
+                <label><input type="radio" name="Icon" asp-error-key="Icon" value="@icon" required checked="@(icon == Model.Icon)" /> <partial name="_ReasonIcon" model="@(new DueReasonTypeDto(0, icon, icon, "Grey"))" /> @icon</label>
             }
             <span id="icon-error" asp-validation-for="Icon"></span>
         </fieldset>
@@ -68,7 +68,7 @@
             <legend>Colour</legend>
             @foreach (string colour in DueReasonTypeDto.Colours)
             {
-                <label><input type="radio" name="Colour" value="@colour" required checked="@(colour == Model.Colour)" /> <partial name="_ReasonIcon" model="@(new DueReasonTypeDto(0, colour, Model.Icon ?? "Flag", colour))" /> @colour</label>
+                <label><input type="radio" name="Colour" asp-error-key="Colour" value="@colour" required checked="@(colour == Model.Colour)" /> <partial name="_ReasonIcon" model="@(new DueReasonTypeDto(0, colour, Model.Icon ?? "Flag", colour))" /> @colour</label>
             }
             <span id="colour-error" asp-validation-for="Colour"></span>
         </fieldset>

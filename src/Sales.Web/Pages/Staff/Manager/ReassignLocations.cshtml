@@ -140,7 +140,7 @@
                     <div class="options review">
                         @foreach (BatchLocationDto item in found.Locations)
                         {
-                            <label><input type="checkbox" name="LocationIds" value="@item.Location.Id" checked="@Model.LocationIds.Contains(item.Location.Id)" /> <span>@item.Location.FullName (@item.Customer.Name)</span></label>
+                            <label><input type="checkbox" name="LocationIds" asp-error-key="LocationIds" value="@item.Location.Id" checked="@Model.LocationIds.Contains(item.Location.Id)" /> <span>@item.Location.FullName (@item.Customer.Name)</span></label>
                         }
                     </div>
                     <span id="locations-error" asp-validation-for="LocationIds" tabindex="@(noneTicked ? "-1" : null)" autofocus="@noneTicked"></span>

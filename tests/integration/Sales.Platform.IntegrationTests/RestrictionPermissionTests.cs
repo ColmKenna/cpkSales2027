@@ -152,7 +152,7 @@ public sealed partial class RestrictionPermissionTests(StaffSite site) : IClassF
         {
             Match breadcrumb = BreadcrumbNav().Match(html);
             Assert.True(breadcrumb.Success);
-            Assert.Contains(@"<a href=""/manager/visits"">Visit planning</a>", breadcrumb.Groups[1].Value);
+            Assert.Contains(@"<a href=""/manager/visits"">Overview</a>", breadcrumb.Groups[1].Value);
         }
     }
 

@@ -110,7 +110,9 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Contains("Order cut-off: 28 Dec 2026, 17:00", Text("main"));
         Assert.Empty(_screen.FindAll("main input"));
         await _screen.InvokeAsync(() => _tablet.IsOnline = false);
-        Assert.True(Button("Open on website").HasAttribute("disabled"));
+        Assert.Equal("true", Button("Open on website").GetAttribute("aria-disabled"));
+        await ClickAsync("Open on website");
+        Assert.Empty(_tablet.Opened);
         Assert.Contains("Needs a connection", Text("main"));
         await _screen.InvokeAsync(() => _tablet.IsOnline = true);
         await ClickAsync("Open on website");
@@ -468,7 +470,8 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         await ClickAsync("Remove", "Remove Plasters");
         await ClickAsync("Remove", "Remove Hand Cream");
         await _screen.Find("#product-search").InputAsync("cream");
-        await ClickAsync("Order Gauze Roll instead (€2.00 per metre)", "Order Gauze Roll instead of Hand Cream");
+        Names.AssertStartWithTheirText(_screen);
+        await ClickAsync("Order Gauze Roll instead (€2.00 per metre)", "Order Gauze Roll instead (€2.00 per metre), for Hand Cream");
         await FinishAsync();
         Assert.Equal([new SnapshotReplacement(Days.Cream.Id, Days.Gauze.Id)], open.Replaced);
 
