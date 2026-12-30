@@ -1280,8 +1280,18 @@ a[href^="tel:"] {
         gap: .25rem;
     }
 
-    .places li > div {
+    .places li > div,
+    .places li > a {
         flex-wrap: wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .places li > a {
+        gap: .25rem 1rem;
+    }
+
+    .places a span {
+        white-space: normal;
     }
 
     .places div > span + *,
