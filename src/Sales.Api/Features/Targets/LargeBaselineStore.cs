@@ -56,8 +56,9 @@ internal sealed class LargeBaselineStore(OrderingDbContext db)
             return result;
 
         await ApplyRangeTargetsAsync(missing, result, token);
-        foreach (var group in missing.Where(o => !result.ContainsKey(o.Id)).GroupBy(o => o.Month))
-            await ApplyPriorYearFallbackAsync(group.Key, [.. group], result, token);
+        OrderBatchItem[] fallback = [.. missing.Where(o => !result.ContainsKey(o.Id))];
+        if (fallback.Length > 0)
+            await ApplyPriorYearFallbackAsync(fallback, result, token);
         return result;
     }
 
@@ -120,13 +121,14 @@ internal sealed class LargeBaselineStore(OrderingDbContext db)
             select new RangeTargetRow(t.RepId, t.RangeId, new TargetPeriod(t.PeriodKind, t.Year, t.PeriodNumber),
                 t.ValueTarget!.Value, link.ProductId))
             .ToListAsync(token);
-        var byPeriod = ranges.ToLookup(t => (t.RepId, t.Period));
+        var byRepAndYear = ranges.ToLookup(t => (t.RepId, t.Period.Year));
         foreach (OrderBatchItem order in missing)
         {
             if (ResolveOwner(order, owners) is not { } repId)
                 continue;
             TargetPeriod month = TargetPeriod.CurrentMonth(order.Month);
-            var matching = byPeriod[(repId, month)].Concat(byPeriod[(repId, month.ToQuarter())]);
+            TargetPeriod quarter = month.ToQuarter();
+            var matching = byRepAndYear[(repId, month.Year)].Where(t => t.Period == month || t.Period == quarter);
             if (SelectBestRangeBaseline(order.Month, order, matching) is { } best)
                 result[order.Id] = best;
         }
@@ -139,7 +141,7 @@ internal sealed class LargeBaselineStore(OrderingDbContext db)
         LargeBaseline? best = null;
         foreach (IGrouping<int, RangeTargetRow> range in ownerRanges.GroupBy(t => t.RangeId))
         {
-            RangeTargetRow target = range.First();
+            RangeTargetRow target = range.OrderByDescending(t => t.Period.Kind == TargetPeriodKind.Month).First();
             HashSet<Guid> rangeProducts = [.. range.Select(t => t.ProductId)];
             decimal gross = order.Lines.Where(l => rangeProducts.Contains(l.ProductId)).Sum(l => l.Amount);
             if (gross <= 0)
@@ -154,22 +156,37 @@ internal sealed class LargeBaselineStore(OrderingDbContext db)
     }
 
     private async Task ApplyPriorYearFallbackAsync(
-        DateOnly month, OrderBatchItem[] missing, Dictionary<int, LargeBaseline> result, CancellationToken token)
+        OrderBatchItem[] missing, Dictionary<int, LargeBaseline> result, CancellationToken token)
     {
-        int[] locationIds = [.. missing.Select(o => o.LocationId).Distinct()];
-        DateOnly prior = month.AddYears(-1);
-        DateTimeOffset start = BusinessCalendar.StartOf(prior);
-        DateTimeOffset end = BusinessCalendar.StartOf(prior.AddMonths(1));
-        var lines = await db.LocationOrders.AsNoTracking()
-            .Where(o => locationIds.Contains(o.LocationId) && o.State == LocationOrderState.Accepted &&
-                o.CapturedAtUtc >= start && o.CapturedAtUtc < end)
-            .SelectMany(o => o.Lines, (o, l) => new { o.LocationId, l.Quantity, l.UnitPrice })
-            .ToListAsync(token);
-        Dictionary<int, decimal> totals = lines.GroupBy(l => l.LocationId).ToDictionary(
-            g => g.Key, g => g.Sum(l => Quantities.Cost(l.Quantity, l.UnitPrice ?? 0m)));
+        // Compose disjoint UTC windows into one UNION ALL. Each branch can seek by location and captured time.
+        var lines = missing.GroupBy(order => order.Month).Select(group =>
+        {
+            DateOnly month = group.Key;
+            DateOnly prior = month.AddYears(-1);
+            DateTimeOffset start = BusinessCalendar.StartOf(prior);
+            DateTimeOffset end = BusinessCalendar.StartOf(prior.AddMonths(1));
+            int[] locations = [.. group.Select(order => order.LocationId).Distinct()];
+            return db.LocationOrders.AsNoTracking()
+                .Where(o => locations.Contains(o.LocationId) && o.State == LocationOrderState.Accepted &&
+                    o.CapturedAtUtc >= start && o.CapturedAtUtc < end)
+                .SelectMany(o => o.Lines, (o, line) => new
+                {
+                    Month = month, o.LocationId, Amount = line.Quantity * (line.UnitPrice ?? 0m)
+                });
+        }).Aggregate((left, right) => left.Concat(right));
+
+        // SQL Server ROUND uses commercial rounding. SQLite's native ROUND uses floating point,
+        // so shift by half a cent and truncate with EF's exact decimal remainder instead.
+        var rounded = db.Database.IsSqlServer()
+            ? lines.Select(l => new { l.Month, l.LocationId, Cost = Math.Round(l.Amount, 2) })
+            : lines.Select(l => new { l.Month, l.LocationId, Shifted = l.Amount + (l.Amount < 0 ? -0.005m : 0.005m) })
+                .Select(l => new { l.Month, l.LocationId, Cost = l.Shifted - l.Shifted % 0.01m });
+        var totals = await rounded.GroupBy(l => new { l.Month, l.LocationId })
+            .Select(g => new { g.Key.Month, g.Key.LocationId, Total = g.Sum(l => l.Cost) })
+            .ToDictionaryAsync(row => (row.Month, row.LocationId), row => row.Total, token);
         foreach (OrderBatchItem order in missing)
-            if (totals.TryGetValue(order.LocationId, out decimal amount) && amount > 0)
-                result[order.Id] = new(month, amount, order.Lines.Sum(l => l.Amount), BaselineSource.PriorYear);
+            if (totals.TryGetValue((order.Month, order.LocationId), out decimal amount) && amount > 0)
+                result[order.Id] = new(order.Month, amount, order.Lines.Sum(l => l.Amount), BaselineSource.PriorYear);
     }
 
     private static string? ResolveOwner(OrderBatchItem order, Dictionary<int, string?> owners) =>

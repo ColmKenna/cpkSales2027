@@ -23,6 +23,7 @@ using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Tablet;
+using LargeBaselineStore = Sales.Api.Features.Targets.LargeBaselineStore;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
 
@@ -76,6 +77,52 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
     {
         await using OrderingDbContext db = CreateContext();
         await db.Database.EnsureDeletedAsync();
+    }
+
+    [Fact]
+    public async Task Should_SumRoundedBaselinesAcrossDublinMonths()
+    {
+        await MigrateAsync();
+        var sql = new SqlCommandRecorder();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString).AddInterceptors(sql).Options);
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Main Shop", town)).Location!.Id;
+        await new RepStore(db).SaveAsync(new StaffMember("rep", "Aoife", null));
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("TEST", "Item", 1m)).Item!.Id;
+        var october = new DateOnly(2026, 10, 1);
+        DateTimeOffset boundary = BusinessCalendar.StartOf(october.AddYears(-1));
+        Add(boundary.AddSeconds(-1), 2.005m);
+        Add(boundary, 1.005m);
+        Add(boundary.AddMinutes(1), 1.005m);
+        LocationOrder sep = Add(BusinessCalendar.StartOf(october.AddMonths(-1)), 10);
+        LocationOrder oct = Add(BusinessCalendar.StartOf(october), 10);
+        await db.SaveChangesAsync();
+
+        var store = new LargeBaselineStore(db);
+        sql.Commands.Clear();
+        var results = await store.ReadAsync([sep.Id, oct.Id]);
+        Assert.Equal(2.01m, results[sep.Id].Expected);
+        Assert.Equal(2.02m, results[oct.Id].Expected);
+        Assert.Contains("SUM(ROUND(", Assert.Single(sql.Commands, command => command.Contains("GROUP BY")));
+        Assert.Equal(results[oct.Id], (await store.ReadAsync([oct.Id]))[oct.Id]);
+
+        LocationOrder Add(DateTimeOffset at, decimal quantity)
+        {
+            var order = new LocationOrder
+            {
+                LocationId = shop, RepId = "rep", State = LocationOrderState.Accepted,
+                CapturedAtUtc = at, SubmittedAtUtc = at, AcceptedAtUtc = at, Revision = 1,
+                Lines = [new LocationOrderLine { ProductId = product, Quantity = quantity, UnitPrice = 1m }]
+            };
+            db.LocationOrders.Add(order);
+            return order;
+        }
     }
 
     [Fact]

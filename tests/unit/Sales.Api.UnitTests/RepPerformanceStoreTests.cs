@@ -305,12 +305,34 @@ public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : IAsyncL
         Dictionary<int, LargeBaseline> results = await store.ReadAsync(page);
         watch.Stop();
         output.WriteLine($"50 orders, 10 months, 110 historical lines: {counter.Count - before} commands in {watch.Elapsed.TotalMilliseconds:F2} ms");
+        Assert.InRange(counter.Count - before, 1, 5);
+        string history = Assert.Single(sql.Commands, command => command.Contains("LocationOrderLines") &&
+            command.Contains("GROUP BY", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("sum(", history, StringComparison.OrdinalIgnoreCase);
         for (int i = 0; i < ids.Count; i++)
         {
             int offset = i % 10;
             Assert.Equal(new LargeBaseline(first.AddMonths(offset), 10 * (1.01m + offset), 30, BaselineSource.PriorYear),
                 results[ids[i]]);
         }
+    }
+
+    [Fact]
+    public async Task Should_KeepOneHistoryQuery_When_EveryOrderHasADifferentMonth()
+    {
+        List<int> ids = [];
+        var first = new DateOnly(2022, 1, 1);
+        for (int i = 0; i < 50; i++)
+            ids.Add(await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Pending,
+                BusinessCalendar.StartOf(first.AddMonths(i)), (_generalProduct, 1, 10, false)));
+        await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Accepted,
+            BusinessCalendar.StartOf(first.AddMonths(49).AddYears(-1)), (_generalProduct, 1.005m, 1, false));
+        var counter = new CommandCounter();
+        await using OrderingDbContext db = _database.CreateContext(counter);
+        var result = await new LargeBaselineStore(db).ReadAsync([.. ids]);
+        Assert.Equal(ids[^1], Assert.Single(result).Key);
+        Assert.Equal(1.01m, result[ids[^1]].Expected);
+        Assert.InRange(counter.Count, 1, 5);
     }
 
     [Fact]
