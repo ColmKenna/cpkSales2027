@@ -695,6 +695,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             conflict.Property(c => c.RaisedAtUtc).HasConversion(UtcDateTime);
             conflict.Property(c => c.EndedAtUtc).HasConversion(UtcDateTime);
             conflict.HasIndex(c => c.EndedAtUtc);
+            conflict.HasIndex(c => c.MoveId);
+            conflict.HasIndex(c => new { c.MoveId, c.VisitDueId })
+                .HasDatabaseName("IX_ScheduleConflicts_Open")
+                .HasFilter("EndedAtUtc IS NULL")
+                .IncludeProperties(c => new
+                {
+                    c.EndedAtUtc, c.Reason, c.State, c.StartsOn, c.EndsOn, c.ScheduledOn, c.MakerId, c.RaisedAtUtc
+                });
         });
 
         modelBuilder.Entity<MultiBranchOrder>(order =>
