@@ -1,4 +1,5 @@
 using System.Globalization;
+using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
 
@@ -27,17 +28,10 @@ internal static class OrderEntryRoutes
     public static Dictionary<string, string> HereAt(
         OrderEntryRouteState state, string? cursor, Guid? productId = null, Guid? replaces = null)
     {
-        Dictionary<string, string> values = AtTab(state.LocationId, state.OrderId, state.Tab);
-        if (!string.IsNullOrWhiteSpace(state.Search))
-            values["search"] = state.Search;
-        if (state.CategoryId is { } categoryId)
-            values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
-        if (state.RangeId is { } rangeId)
-            values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
+        Dictionary<string, string> values = AtTab(state.LocationId, state.OrderId, state.Tab)
+            .WithSearch(state.Search, state.CategoryId, state.RangeId, cursor);
         if (state.BrandId is { } brandId)
             values["brandId"] = brandId.ToString(CultureInfo.InvariantCulture);
-        if (!string.IsNullOrEmpty(cursor))
-            values["cursor"] = cursor;
         if (productId is { } id)
             values["productId"] = id.ToString();
         if (replaces is { } originalId)
