@@ -277,18 +277,19 @@ internal sealed class SnapshotLocationStore(
             .Select(link => new { link.LocationId, link.ProfileId })
             .ToListAsync(cancellationToken);
         Dictionary<int, int> levelsOf = [];
-        List<IReadOnlyList<LowStockLevel>> levels = [];
+        List<int[]> groups = [];
         foreach (var alike in profiles.GroupBy(link => link.LocationId)
-                     .GroupBy(links => string.Join(',', links.Select(link => link.ProfileId)), links => links.Key))
+                     .GroupBy(links => string.Join(',', links.Select(link => link.ProfileId))))
         {
-            foreach (int id in alike)
-                levelsOf[id] = levels.Count;
-            levels.Add(
-            [
-                .. (await setups.ReadThresholdsAsync(alike.First(), productIds, cancellationToken))
-                    .Select(applied => new LowStockLevel(applied.ProductId, applied.Threshold.Value, applied.Unit))
-            ]);
+            foreach (var location in alike)
+                levelsOf[location.Key] = groups.Count;
+            groups.Add([.. alike.First().Select(link => link.ProfileId)]);
         }
+
+        var thresholds = await setups.ReadThresholdsByGroupAsync(groups, productIds, cancellationToken);
+        List<IReadOnlyList<LowStockLevel>> levels = [];
+        foreach (var group in thresholds)
+            levels.Add([.. group.Select(applied => new LowStockLevel(applied.ProductId, applied.Threshold.Value, applied.Unit))]);
 
         return (levelsOf, levels);
     }

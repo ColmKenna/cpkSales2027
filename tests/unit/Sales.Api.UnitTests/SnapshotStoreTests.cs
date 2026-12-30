@@ -97,7 +97,15 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         _db.LocationProfileLinks.AddRange(
             new LocationProfileLink { LocationId = shopA, ProfileId = sharedProfile },
             new LocationProfileLink { LocationId = shopB, ProfileId = sharedProfile },
+            new LocationProfileLink { LocationId = shopC, ProfileId = sharedProfile },
             new LocationProfileLink { LocationId = shopC, ProfileId = otherProfile });
+        _db.LocationProfileThresholds.AddRange(
+            new LocationProfileThreshold { ProfileId = sharedProfile, ProductId = replacement, Threshold = 3 },
+            new LocationProfileThreshold { ProfileId = otherProfile, ProductId = replacement, Threshold = 7 },
+            new LocationProfileThreshold
+            {
+                ProfileId = otherProfile, ProductId = leaving, Threshold = 9, Unit = UnitOfMeasure.Litre
+            });
 
         DateOnly today = _calendar.Today;
         _db.VisitDues.Add(new VisitDue
@@ -127,6 +135,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
 
         int oneChain = _sql.Commands.Count;
+        Assert.Single(_sql.Commands, sql => sql.Contains("LocationProfileThresholds"));
         RepSnapshot persisted = await _db.RepSnapshots.AsNoTracking().SingleAsync(s => s.Id == content.Id);
         Assert.Equal(Colm.Id, persisted.RepId);
         Assert.NotNull(persisted.Prices);
@@ -141,6 +150,9 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         Assert.NotNull(locA.LowStock);
         Assert.Equal(locA.LowStock, byId[shopB].LowStock);
         Assert.NotEqual(locA.LowStock, byId[shopC].LowStock);
+
+        Assert.Equal(3m, Assert.Single(content.LowStockLevels[locA.LowStock.Value]).Level);
+        Assert.Equal(7m, Assert.Single(content.LowStockLevels[byId[shopC].LowStock!.Value]).Level);
 
         SnapshotChain chain = byId[master].Chain!;
         Assert.Equal(2, chain.Branches.Count);
