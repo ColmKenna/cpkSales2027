@@ -354,6 +354,10 @@ public sealed class CapturedMoveTests(ITestOutputHelper output) : IAsyncLifetime
         await ReadAsync();
         watch.Stop();
         output.WriteLine($"Rep only {repOnly}, 100 open and 100 resolved: {counter.Count - before} commands, {watch.Elapsed.TotalMilliseconds:F2} ms");
+        // One scoped read, one maker lookup and one update, plus the rep's resulting list.
+        Assert.Equal(repOnly ? 4 : 3, counter.Count - before);
+        Assert.Equal(repOnly ? 80 : 0, await db.ScheduleConflicts.CountAsync(c =>
+            c.Move.RepId == Aoife.Id && c.EndedAtUtc == null));
         Assert.Equal(20, await db.ScheduleConflicts.CountAsync(c =>
             c.Move.RepId == Colm.Id && c.End == ScheduleConflictEnd.DayChosen && c.EndedDay == Oct(9) &&
             c.EndedMakerId == Colm.Id));
@@ -366,6 +370,41 @@ public sealed class CapturedMoveTests(ITestOutputHelper output) : IAsyncLifetime
             else
                 await store.SettleAsync();
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_LeaveOutsideConflictsForThePollOrAnEverywhereRead(bool poll)
+    {
+        var geography = new GeographyStore(_db);
+        int region = (await geography.AddAsync("Munster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Cork", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Cobh", region, county)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Other Group"))!.Id;
+        int outside = (await customers.AddLocationAsync(customer, "Outside", town)).Location!.Id;
+        await _areas.SetAsync(Fiona, [new PlaceKey(CoverageLevel.Region, _region)]);
+        AddConflict(Colm.Id, _shop);
+        AddConflict(Colm.Id, outside);
+        await _db.SaveChangesAsync();
+
+        ScheduleConflicts own = await ListAsync();
+        Assert.Equal(_shop, Assert.Single(own.Resolved).LocationId);
+        Assert.Equal(outside, await _db.ScheduleConflicts.Where(c => c.EndedAtUtc == null)
+            .Select(c => c.Move.LocationId).SingleAsync());
+        if (poll)
+        {
+            var counter = new CommandCounter();
+            await using var db = _database.CreateContext(counter);
+            await new ScheduleConflictStore(db, new ManagedAreaStore(db), _clock).SettleAsync();
+            Assert.Equal(2, counter.Count); // Deleted visit needs no maker lookup.
+        }
+        else
+            Assert.Equal(2, (await Conflicts().ListAsync(Fiona, true, 1)).Resolved.Count);
+
+        Assert.Equal(ScheduleConflictEnd.WindowMoved, await _db.ScheduleConflicts
+            .Where(c => c.Move.LocationId == outside).Select(c => c.End).SingleAsync());
     }
 
     private void AddConflict(string repId, int shop, bool resolved = false)

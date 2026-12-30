@@ -54,7 +54,6 @@ internal sealed class ScheduleConflictStore(OrderingDbContext db, ManagedAreaSto
     public async Task<ScheduleConflicts> ListAsync(
         string managerId, bool everywhere, int page, CancellationToken cancellationToken = default)
     {
-        await SettleAsync(cancellationToken);
         bool hasArea = await db.ManagedAreas.AnyAsync(area => area.ManagerId == managerId, cancellationToken);
         IQueryable<ScheduleConflict> conflicts = db.ScheduleConflicts.AsNoTracking();
         if (hasArea && !everywhere)
@@ -63,6 +62,7 @@ internal sealed class ScheduleConflictStore(OrderingDbContext db, ManagedAreaSto
             conflicts = conflicts.Where(conflict => own.Any(l => l.Id == conflict.Move.LocationId));
         }
 
+        await SettleInScopeAsync(conflicts, cancellationToken);
         IReadOnlyList<ScheduleConflictSummary> resolved = await DescribeAsync(
             conflicts.Where(conflict => conflict.EndedAtUtc != null)
                 .OrderByDescending(conflict => conflict.EndedAtUtc)
@@ -81,21 +81,22 @@ internal sealed class ScheduleConflictStore(OrderingDbContext db, ManagedAreaSto
     public async Task<IReadOnlyList<ScheduleConflictSummary>> ListOpenAsync(
         string repId, CancellationToken cancellationToken = default)
     {
-        await SettleAsync(cancellationToken);
-        return await DescribeAsync(
-            InOrder(db.ScheduleConflicts.AsNoTracking().Where(conflict => conflict.Move.RepId == repId)),
-            cancellationToken);
+        IQueryable<ScheduleConflict> conflicts = db.ScheduleConflicts.AsNoTracking()
+            .Where(conflict => conflict.Move.RepId == repId);
+        await SettleInScopeAsync(conflicts, cancellationToken);
+        return await DescribeAsync(InOrder(conflicts), cancellationToken);
     }
 
     /// <summary>
-    ///     Settles every open conflict whose visit has changed since it was raised, whoever changed it and wherever. Visits
-    ///     change in many places, so this compares them instead of being told. It runs before each list, and every minute.
-    ///     Several servers can run it at once.
+    ///     The background poll checks every open conflict, including those nobody has listed.
     /// </summary>
-    public async Task SettleAsync(CancellationToken cancellationToken = default)
+    public Task SettleAsync(CancellationToken cancellationToken = default) =>
+        SettleInScopeAsync(db.ScheduleConflicts.AsNoTracking(), cancellationToken);
+
+    private async Task SettleInScopeAsync(IQueryable<ScheduleConflict> conflicts, CancellationToken cancellationToken)
     {
         DateOnly today = BusinessCalendar.DayOf(timeProvider.GetUtcNow());
-        var open = await db.ScheduleConflicts.AsNoTracking()
+        var open = await conflicts
             .Where(conflict => conflict.EndedAtUtc == null)
             .Select(conflict => new
             {
@@ -117,27 +118,34 @@ internal sealed class ScheduleConflictStore(OrderingDbContext db, ManagedAreaSto
                         conflict.Visit.EndsOn,
                         conflict.Visit.ScheduledOn
                     },
-                IsOff = db.PlannedAbsences.Any(absence => absence.RepId == conflict.Move.RepId &&
-                    absence.MinutesOff == null && absence.StartsOn <= conflict.Move.Day &&
-                    absence.EndsOn >= conflict.Move.Day),
-                IsClosed = db.TemporaryClosures.Any(closure => closure.LocationId == conflict.Move.LocationId &&
-                    closure.StartsOn <= conflict.Move.Day && closure.EndsOn >= conflict.Move.Day),
+                IsOff = conflict.Reason == ScheduleConflictReason.DayOff &&
+                    db.PlannedAbsences.Any(absence => absence.RepId == conflict.Move.RepId &&
+                        absence.MinutesOff == null && absence.StartsOn <= conflict.Move.Day &&
+                        absence.EndsOn >= conflict.Move.Day),
+                IsClosed = conflict.Reason == ScheduleConflictReason.Closed &&
+                    db.TemporaryClosures.Any(closure => closure.LocationId == conflict.Move.LocationId &&
+                        closure.StartsOn <= conflict.Move.Day && closure.EndsOn >= conflict.Move.Day),
 
                 // Of a visit that is gone, nothing changes any more, so what is planned there instead counts.
-                IsPlanned =
-                    db.VisitDues.Any(due => due.LocationId == conflict.Move.LocationId &&
+                IsPlanned = conflict.State != VisitDueState.Open &&
+                    (db.VisitDues.Any(due => due.LocationId == conflict.Move.LocationId &&
                         due.ScheduledOn != null && due.ScheduledAtUtc > conflict.RaisedAtUtc) ||
                     db.VisitRequests.Any(request => request.Visit.LocationId == conflict.Move.LocationId &&
                         request.CreatedAtUtc > conflict.RaisedAtUtc) ||
                     db.Calls.Any(call => call.LocationId == conflict.Move.LocationId &&
-                        call.Channel == CallChannel.InPerson && call.CapturedAtUtc > conflict.RaisedAtUtc)
+                        call.Channel == CallChannel.InPerson && call.CapturedAtUtc > conflict.RaisedAtUtc))
             })
             .ToListAsync(cancellationToken);
         if (open.Count == 0)
             return;
 
-        IReadOnlyDictionary<int, string?> makers = await db.ReadMakersAsync(
-            [.. open.Select(conflict => conflict.Now?.Id).OfType<int>().Distinct()], today, cancellationToken);
+        int[] visitIds = [.. open.Where(conflict =>
+                conflict.State == VisitDueState.Open && conflict.Now is { State: VisitDueState.Open })
+            .Select(conflict => conflict.Now!.Id).Distinct()];
+        IReadOnlyDictionary<int, string?> makers = visitIds.Length == 0
+            ? new Dictionary<int, string?>()
+            : await db.ReadMakersAsync(visitIds, today, cancellationToken);
+        Dictionary<(ScheduleConflictEnd How, DateOnly? Day, string? MakerId), List<int>> endings = [];
         foreach (var conflict in open)
         {
             string? maker = conflict.Now is { } visit ? makers.GetValueOrDefault(visit.Id) : null;
@@ -163,9 +171,15 @@ internal sealed class ScheduleConflictStore(OrderingDbContext db, ManagedAreaSto
                 (conflict.Reason == ScheduleConflictReason.Closed && !conflict.IsClosed)
                     ? (ScheduleConflictEnd.DayFree, null, null)
                 : null;
-            if (end is var (how, endedDay, makerId))
-                await EndAsync([conflict.Id], how, endedDay, makerId, cancellationToken);
+            if (end is not { } outcome)
+                continue;
+            if (!endings.TryGetValue(outcome, out List<int>? ids))
+                endings[outcome] = ids = [];
+            ids.Add(conflict.Id);
         }
+
+        foreach (var (outcome, ids) in endings)
+            await EndAsync([.. ids], outcome.How, outcome.Day, outcome.MakerId, cancellationToken);
     }
 
     /// <summary>Settles the open conflicts about visits because the rep has just moved those again.</summary>
