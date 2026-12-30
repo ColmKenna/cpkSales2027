@@ -279,6 +279,11 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(position.Property(p => p.EnteredById).HasMaxLength(Order.MaxSubjectIdLength));
             position.Property(p => p.CapturedAtUtc).HasConversion(UtcDateTime);
             position.Property(p => p.RevertedAtUtc).HasConversion(UtcDateTime);
+            position.HasIndex(p => p.LocationId);
+            position.HasIndex(p => new { p.LocationId, p.CapturedAtUtc, p.Id })
+                .IsDescending(false, true, true)
+                .HasFilter("RevertedAtUtc IS NULL")
+                .IncludeProperties(p => new { p.RevertedAtUtc, p.RepId, p.Latitude, p.Longitude, p.AccuracyMetres });
             position.HasIndex(p => new { p.RepId, p.SubmissionId }).IsUnique().HasFilter("SubmissionId IS NOT NULL");
         });
 

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230134814_IndexOpenScheduleConflicts";
+    public override string LastMigrationId => "20261230141036_IndexStandingLocationPositions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2968,6 +2968,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("RepId", "SubmissionId")
                     .IsUnique()
                     .HasFilter("SubmissionId IS NOT NULL");
+
+                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id")
+                    .IsDescending(false, true, true)
+                    .HasFilter("RevertedAtUtc IS NULL");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RevertedAtUtc", "RepId", "Latitude", "Longitude", "AccuracyMetres" });
 
                 b.ToTable("LocationPositions");
             });
