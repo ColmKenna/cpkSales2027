@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -32,13 +31,17 @@ public sealed class DuplicateReviewTests(StaffSite site) : IClassFixture<StaffSi
 
         string form = await ReadAsync(office, page);
         Assert.Contains("This Prospect</th>", form);
+        Assert.Matches(@"Customer<span class=""sr-only"">: [^<]+, Murphy[^<]+Pharmacy</span></th>", form);
+        Assert.Contains("<caption", form);
         Assert.Contains("Notes: Ask for Mary", form);
         Assert.Contains("Keep it with Rep", form);
         Assert.Contains("Hand it over to Niamh Walsh", form);
         Assert.DoesNotContain("checked", form);
         int match = await ReadMatchAsync(id);
         (string, string)[] seen = [("Matches", $"{match}"), ("Owners", $"{match}:{owner.Subject}")];
-        Assert.Contains("Choose what this Prospect is.", await PostPageAsync(office, page, form, seen));
+        string undecided = await PostPageAsync(office, page, form, seen);
+        Assert.Contains("Choose what this Prospect is.", undecided);
+        AssertInvalid("Decision", undecided);
         foreach (string unusable in new[] { "handover", "handover-x", $"merge-{match}", "other-1" })
             await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(office, page, form, [.. seen, ("Decision", unusable)]));
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(office, page, form, ("Decision", "new")));
@@ -113,7 +116,7 @@ public sealed class DuplicateReviewTests(StaffSite site) : IClassFixture<StaffSi
         int match = await ReadMatchAsync(later);
         string page = $"/head-office/duplicates/{later}";
         string form = await ReadAsync(office, page);
-        Assert.Contains("Another Prospect</th>", form);
+        Assert.Matches(@"Another Prospect<span class=""sr-only"">: [^<]+</span></th>", form);
         Assert.Contains("Merge them, and Aoife Byrne goes on with the other one", form);
         Assert.Contains("Merge them, and Colm Kelly goes on with this one", form);
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(

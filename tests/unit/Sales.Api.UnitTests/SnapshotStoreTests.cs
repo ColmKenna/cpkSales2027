@@ -18,6 +18,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
+    private readonly SqlCaptureInterceptor _sql = new();
     private readonly FakeTimeProvider _clock = new(Morning);
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
@@ -31,7 +32,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        _db = _database.CreateContext(_sql);
         _calendar = new BusinessCalendar(_clock);
         _geography = new GeographyStore(_db);
         _reps = new RepStore(_db);
@@ -49,9 +50,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     [Fact]
     public async Task Should_PersistSnapshotWithLocationsHistoryLowStockProfilesChainsAndReplacements_When_TakingSnapshot()
     {
-        int region = (await _geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await _geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await _geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int town = await _geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         int master = (await customers.AddLocationAsync(customer, "Master HQ", town)).Location!.Id;
@@ -96,7 +95,15 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         _db.LocationProfileLinks.AddRange(
             new LocationProfileLink { LocationId = shopA, ProfileId = sharedProfile },
             new LocationProfileLink { LocationId = shopB, ProfileId = sharedProfile },
+            new LocationProfileLink { LocationId = shopC, ProfileId = sharedProfile },
             new LocationProfileLink { LocationId = shopC, ProfileId = otherProfile });
+        _db.LocationProfileThresholds.AddRange(
+            new LocationProfileThreshold { ProfileId = sharedProfile, ProductId = replacement, Threshold = 3 },
+            new LocationProfileThreshold { ProfileId = otherProfile, ProductId = replacement, Threshold = 7 },
+            new LocationProfileThreshold
+            {
+                ProfileId = otherProfile, ProductId = leaving, Threshold = 9, Unit = UnitOfMeasure.Litre
+            });
 
         DateOnly today = _calendar.Today;
         _db.VisitDues.Add(new VisitDue
@@ -122,8 +129,14 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
 
         await _db.SaveChangesAsync();
 
+        _sql.Commands.Clear();
         SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
 
+        int oneChain = _sql.Commands.Count;
+        Assert.Single(_sql.Commands, sql => sql.Contains("LocationProfileThresholds"));
+        string replacements = Assert.Single(_sql.Commands, sql => sql.Contains("ProductReplacements"));
+        Assert.Contains("ProductId", replacements.Split("WHERE").Last());
+        Assert.Contains("WHERE", replacements);
         RepSnapshot persisted = await _db.RepSnapshots.AsNoTracking().SingleAsync(s => s.Id == content.Id);
         Assert.Equal(Colm.Id, persisted.RepId);
         Assert.NotNull(persisted.Prices);
@@ -139,6 +152,9 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         Assert.Equal(locA.LowStock, byId[shopB].LowStock);
         Assert.NotEqual(locA.LowStock, byId[shopC].LowStock);
 
+        Assert.Equal(3m, Assert.Single(content.LowStockLevels[locA.LowStock.Value]).Level);
+        Assert.Equal(7m, Assert.Single(content.LowStockLevels[byId[shopC].LowStock!.Value]).Level);
+
         SnapshotChain chain = byId[master].Chain!;
         Assert.Equal(2, chain.Branches.Count);
         Assert.True(chain.IsOrderStarted);
@@ -147,6 +163,30 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
 
         ReplacedProduct keptReplacement = Assert.Single(content.Replacements);
         Assert.Equal((leaving, replacement), (keptReplacement.ProductId, keptReplacement.ReplacementId));
+
+        await _db.Locations.Where(l => l.Id == shopB)
+            .ExecuteUpdateAsync(l => l.SetProperty(row => row.MasterLocationId, shopA));
+        _db.AgreedRanges.Add(new AgreedRange { MasterLocationId = shopA, RangeId = rangeId, AgreedAtUtc = Morning });
+        await _db.SaveChangesAsync();
+        _sql.Commands.Clear();
+        SnapshotContent expanded = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.Equal(oneChain, _sql.Commands.Count);
+        SnapshotChain second = expanded.Locations.Single(l => l.Match.Id == shopA).Chain!;
+        Assert.Equal(shopB, Assert.Single(second.Branches).Id);
+        Assert.False(second.IsOrderStarted);
+        Assert.Equal([replacement], Assert.Single(second.AgreedRanges).ProductIds);
+        Assert.Equal(2, expanded.Locations.Single(l => l.Match.Id == master).Chain!.Branches.Count);
+    }
+
+    [Fact]
+    public async Task Should_SkipReplacementRead_When_NoProductsAreLeaving()
+    {
+        await _db.CatalogItems.ExecuteUpdateAsync(items =>
+            items.SetProperty(item => item.MarkedAs, ProductAvailability.Active));
+        _sql.Commands.Clear();
+        SnapshotContent snapshot = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.Empty(snapshot.Replacements);
+        Assert.DoesNotContain(_sql.Commands, sql => sql.Contains("ProductReplacements"));
     }
 
     private SnapshotStore CreateSnapshotStore()

@@ -50,10 +50,9 @@ internal sealed class BuyerBranchOrderStore(
         if (split is null)
             return (status, null);
 
-        // Read one by one, because a chain has a few dozen branches at most.
         List<BranchOrderReview> branches = [];
         var seen = new StringBuilder();
-        var prices = await drafts.ReadBranchesAsync(split, cancellationToken);
+        var prices = await drafts.ReadBranchesAsync(split, forReview: true, cancellationToken);
         foreach (LocationOrder order in split)
         {
             BuyerOrder priced = BuyerOrder.From(await drafts.PreviewAsync(order, buyer, prices[order.LocationId], cancellationToken));
@@ -88,10 +87,10 @@ internal sealed class BuyerBranchOrderStore(
             async split =>
             {
                 var now = new StringBuilder();
-                var prices = await drafts.ReadBranchesAsync(split, cancellationToken);
+                var prices = await drafts.ReadBranchesAsync(split, forReview: false, cancellationToken);
                 foreach (LocationOrder order in split)
                 {
-                    DraftOrderStatus result = await drafts.FixPricedAsync(order, taker, prices[order.LocationId].Products, (lines, offers) =>
+                    DraftOrderStatus result = await drafts.FixPricedAsync(order, taker, prices[order.LocationId], (lines, offers) =>
                     {
                         Append(now, order.LocationId, lines, offers);
                         return true;

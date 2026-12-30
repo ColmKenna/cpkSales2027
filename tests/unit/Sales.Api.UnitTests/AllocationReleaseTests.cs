@@ -1,21 +1,17 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.StockAllocation;
 using Sales.Api.Features.Visits;
-using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class AllocationReleaseTests : IAsyncLifetime
+public sealed class AllocationReleaseTests : OrderingTestBase
 {
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
     private readonly FakeTimeProvider _clock = new(Morning);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private ProductStockStore _stock = null!;
     private AllocationViewService _views = null!;
     private AllocationReleaseStore _releases = null!;
@@ -25,10 +21,9 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
     private Guid _spf30;
     private Guid _kgProduct;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _calendar = new BusinessCalendar(_clock);
         _stock = new ProductStockStore(_db, _clock);
         _views = new AllocationViewService(_db, new StockShortfallQueryService(_db));
@@ -36,9 +31,7 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         _despatches = new DespatchStore(_db, _calendar, _clock);
 
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Harbour Group"))!.Id;
         _location = (await customers.AddLocationAsync(customer, "Harbour Vet", town)).Location!.Id;
@@ -49,12 +42,6 @@ public sealed class AllocationReleaseTests : IAsyncLifetime
         _spf30 = (await catalog.TryAddAsync("SPF-30", "SPF30", 10m)).Item!.Id;
         _kgProduct = (await catalog.TryAddAsync(
             "PWD-1", "Powder", 12m, measure: new ProductMeasure(UnitOfMeasure.Kilogram, 0.5m, 0.5m))).Item!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

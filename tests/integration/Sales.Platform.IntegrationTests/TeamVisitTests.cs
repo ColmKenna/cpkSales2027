@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -82,8 +81,6 @@ public sealed class TeamVisitTests(StaffSite site) : IClassFixture<StaffSite>
         await AssertStatusAsync(HttpStatusCode.Forbidden, own.GetAsync($"{Endpoint}/details"));
         await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync($"{Page}/details"));
     }
-
-    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
     private async Task<(int County, int Region)> ReadPlaceAsync(int shop)
     {

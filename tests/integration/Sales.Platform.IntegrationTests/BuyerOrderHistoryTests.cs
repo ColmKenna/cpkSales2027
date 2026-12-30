@@ -29,12 +29,6 @@ public sealed partial class BuyerOrderHistoryTests(StaffSite site) : IClassFixtu
     private AsyncServiceScope _scope;
     private OrderingDbContext _db = null!;
 
-    [GeneratedRegex("<[^>]+>")]
-    private static partial Regex Tag();
-
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex Space();
-
     public ValueTask InitializeAsync()
     {
         _scope = site.ApiServices.CreateAsyncScope();
@@ -260,5 +254,5 @@ public sealed partial class BuyerOrderHistoryTests(StaffSite site) : IClassFixtu
     private static int[] NumbersIn(string html) =>
         [.. OrderNumberPattern().Matches(html).Select(match => int.Parse(match.Groups[1].Value))];
 
-    private static string Text(string html) => Space().Replace(WebUtility.HtmlDecode(Tag().Replace(html, " ")), " ");
+    private static string Text(string html) => VisibleText(html, decode: true);
 }

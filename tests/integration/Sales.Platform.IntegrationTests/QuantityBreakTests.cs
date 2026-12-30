@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Features.Catalog;
@@ -35,7 +34,7 @@ public sealed partial class QuantityBreakTests(StaffSite site) : IClassFixture<S
         Assert.Contains($@"<div class=""notice"">{warning}</div>", forty);
         Assert.Contains($"because the Base Price of {2.4m:C} is not more expensive.", await AddAsync("5", "3"));
 
-        await UseAsync(services => services.GetRequiredService<PriceTierStore>().AddAsync("Break tier", 20m));
+        await site.RunInScopeAsync(services => services.GetRequiredService<PriceTierStore>().AddAsync("Break tier", 20m));
         Assert.Contains(
             $"It may never apply to Customers with Break tier. In Break tier, the price is {1.92m:C} for any quantity.",
             await ReadAsync(office, page));
@@ -214,7 +213,7 @@ public sealed partial class QuantityBreakTests(StaffSite site) : IClassFixture<S
     public async Task Should_RefuseWrongRequests_When_CallingTheApiDirectly()
     {
         Guid product = await AddProductAsync("Direct break", 5m);
-        await UseAsync(services => services.GetRequiredService<ProductStore>()
+        await site.RunInScopeAsync(services => services.GetRequiredService<ProductStore>()
             .SetMeasureAsync(product, new ProductMeasure(UnitOfMeasure.Kilogram, 1m, 0.5m)));
         using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
         using HttpClient rep = site.Api(site.CreateAccount([StaffRoles.Rep]));
@@ -242,20 +241,14 @@ public sealed partial class QuantityBreakTests(StaffSite site) : IClassFixture<S
         Assert.Empty(await ListAsync(product));
     }
 
-    private async Task<T> UseAsync<T>(Func<IServiceProvider, Task<T>> use)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await use(scope.ServiceProvider);
-    }
-
     private Task<IReadOnlyList<QuantityBreakEntry>> ListAsync(Guid product) =>
-        UseAsync(services => services.GetRequiredService<QuantityBreakStore>().ListAsync(product));
+        site.RunInScopeAsync(services => services.GetRequiredService<QuantityBreakStore>().ListAsync(product));
 
-    private Task<Guid> AddProductAsync(string name, decimal price) => UseAsync(async services =>
+    private Task<Guid> AddProductAsync(string name, decimal price) => site.RunInScopeAsync(async services =>
         (await services.GetRequiredService<CatalogStore>().TryAddAsync(name.ToUpperInvariant(), name, price)).Item!.Id);
 
     private async Task AddBreakAsync(Guid product, decimal from, decimal price) => Assert.Equal(
         AddQuantityBreakStatus.Added,
-        (await UseAsync(services => services.GetRequiredService<QuantityBreakStore>()
+        (await site.RunInScopeAsync(services => services.GetRequiredService<QuantityBreakStore>()
             .AddAsync(product, from, price, UnitOfMeasure.Each))).Status);
 }

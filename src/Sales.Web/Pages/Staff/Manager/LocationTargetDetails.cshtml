@@ -1,6 +1,5 @@
 @page "/manager/targets/locations/{locationId:int}"
 @using System.Globalization
-@using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.Manager.LocationTargetDetailsModel
 @{
     LocationTargetDetailsDto details = Model.Details;
@@ -11,9 +10,6 @@
     Dictionary<int, int> rowIndexes = [];
     for (int i = 0; i < Model.Rows.Count; i++)
         rowIndexes[Model.Rows[i].LocationId] = i;
-
-    string? InvalidField(string key) =>
-        ViewData.ModelState.GetFieldValidationState(key) == ModelValidationState.Invalid ? "true" : null;
 
     ViewData["Title"] = $"{details.Name} targets — {period.Title}";
 }
@@ -46,40 +42,10 @@
     <div class="alert alert-error" role="alert">@Model.ProblemMessage</div>
 }
 
-<section class="card" id="target-period">
-    <h2>@period.Title</h2>
-    <p>@period.RangeText</p>
-    <nav class="tabs" aria-label="Period length">
-        <a asp-page="./LocationTargetDetails"
-           asp-route-locationId="@details.LocationId"
-           asp-route-period="@(period.IsQuarter ? period.Code : period.AlternateModeCode)"
-           asp-route-everywhere="@everywhere"
-           aria-current="@(period.IsQuarter ? "page" : null)">Quarters</a>
-        <a asp-page="./LocationTargetDetails"
-           asp-route-locationId="@details.LocationId"
-           asp-route-period="@(period.IsQuarter ? period.AlternateModeCode : period.Code)"
-           asp-route-everywhere="@everywhere"
-           aria-current="@(period.IsQuarter ? null : "page")">Months</a>
-    </nav>
-    <div class="actions">
-        @if (period.PreviousCode is { } prevCode)
-        {
-            <a class="btn btn-secondary"
-               asp-page="./LocationTargetDetails"
-               asp-route-locationId="@details.LocationId"
-               asp-route-period="@prevCode"
-               asp-route-everywhere="@everywhere">Previous: @period.PreviousTitle</a>
-        }
-        @if (period.NextCode is { } nextCode)
-        {
-            <a class="btn btn-secondary"
-               asp-page="./LocationTargetDetails"
-               asp-route-locationId="@details.LocationId"
-               asp-route-period="@nextCode"
-               asp-route-everywhere="@everywhere">Next: @period.NextTitle</a>
-        }
-    </div>
-</section>
+<partial name="_TargetPeriod" model="@(new TargetPeriodView("./LocationTargetDetails", period, Model.Everywhere)
+         {
+             Keeps = new() { ["locationId"] = details.LocationId.ToString(CultureInfo.InvariantCulture) }
+         })" />
 
 @if (chain is not null)
 {
@@ -184,13 +150,13 @@ else
                     <div class="field">
                         <label for="value-own">Value target (@currencySymbol)</label>
                         <input id="value-own" name="Rows[@ownIndex].Value" value="@ownValueText" type="text" inputmode="decimal" autocomplete="off"
-                               data-value-input aria-describedby="value-own-error" aria-invalid="@InvalidField(ownValueKey)" />
+                               data-value-input aria-describedby="value-own-error" asp-error-key="@ownValueKey" />
                         <span id="value-own-error">@Html.ValidationMessage(ownValueKey)</span>
                     </div>
                     <div class="field">
                         <label for="units-own">Units target</label>
                         <input id="units-own" name="Rows[@ownIndex].Units" value="@ownUnitsText" type="text" inputmode="decimal" autocomplete="off"
-                               data-units-input aria-describedby="units-own-error" aria-invalid="@InvalidField(ownUnitsKey)" />
+                               data-units-input aria-describedby="units-own-error" asp-error-key="@ownUnitsKey" />
                         <span id="units-own-error">@Html.ValidationMessage(ownUnitsKey)</span>
                     </div>
                 </div>
@@ -241,13 +207,13 @@ else
                                     <div class="field">
                                         <label for="value-@formIdx">Value target (@currencySymbol)<span class="sr-only"> for @branch.Name</span></label>
                                         <input id="value-@formIdx" name="Rows[@formIdx].Value" value="@bvText" type="text" inputmode="decimal" autocomplete="off"
-                                               data-value-input data-branch-input aria-describedby="value-error-@formIdx" aria-invalid="@InvalidField(bvKey)" />
+                                               data-value-input data-branch-input aria-describedby="value-error-@formIdx" asp-error-key="@bvKey" />
                                         <span id="value-error-@formIdx">@Html.ValidationMessage(bvKey)</span>
                                     </div>
                                     <div class="field">
                                         <label for="units-@formIdx">Units target<span class="sr-only"> for @branch.Name</span></label>
                                         <input id="units-@formIdx" name="Rows[@formIdx].Units" value="@buText" type="text" inputmode="decimal" autocomplete="off"
-                                               data-units-input data-branch-input aria-describedby="units-error-@formIdx" aria-invalid="@InvalidField(buKey)" />
+                                               data-units-input data-branch-input aria-describedby="units-error-@formIdx" asp-error-key="@buKey" />
                                         <span id="units-error-@formIdx">@Html.ValidationMessage(buKey)</span>
                                     </div>
                                 </div>
@@ -256,9 +222,9 @@ else
                     </ul>
                 }
 
-                <details open="@(hasOwnTarget || InvalidField(ownValueKey) is not null || InvalidField(ownUnitsKey) is not null)">
+                <details open="@(hasOwnTarget || Model.InvalidField(ownValueKey) is not null || Model.InvalidField(ownUnitsKey) is not null)">
                     <summary>Own shop target (only when this Master Location also trades as a shop)</summary>
-                    @if (InvalidField(ownValueKey) is not null || InvalidField(ownUnitsKey) is not null)
+                    @if (Model.InvalidField(ownValueKey) is not null || Model.InvalidField(ownUnitsKey) is not null)
                     {
                         <p role="alert">Check the highlighted own shop targets.</p>
                     }
@@ -268,13 +234,13 @@ else
                         <div class="field">
                             <label for="value-own">Value target (@currencySymbol)</label>
                             <input id="value-own" name="Rows[@ownIndex].Value" value="@ownValueText" type="text" inputmode="decimal" autocomplete="off"
-                                   data-value-input aria-describedby="value-own-error" aria-invalid="@InvalidField(ownValueKey)" />
+                                   data-value-input aria-describedby="value-own-error" asp-error-key="@ownValueKey" />
                             <span id="value-own-error">@Html.ValidationMessage(ownValueKey)</span>
                         </div>
                         <div class="field">
                             <label for="units-own">Units target</label>
                             <input id="units-own" name="Rows[@ownIndex].Units" value="@ownUnitsText" type="text" inputmode="decimal" autocomplete="off"
-                                   data-units-input aria-describedby="units-own-error" aria-invalid="@InvalidField(ownUnitsKey)" />
+                                   data-units-input aria-describedby="units-own-error" asp-error-key="@ownUnitsKey" />
                             <span id="units-own-error">@Html.ValidationMessage(ownUnitsKey)</span>
                         </div>
                     </div>

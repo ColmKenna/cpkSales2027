@@ -120,7 +120,7 @@
                     <div class="options review">
                         @foreach (CatalogItemDto item in found.Products)
                         {
-                            <label><input type="checkbox" name="ProductIds" value="@item.Id" checked="@Model.ProductIds.Contains(item.Id)" /> @item.Sku @item.Name</label>
+                            <label><input type="checkbox" name="ProductIds" asp-error-key="ProductIds" value="@item.Id" checked="@Model.ProductIds.Contains(item.Id)" /> @item.Sku @item.Name</label>
                         }
                     </div>
                     <span id="products-error" asp-validation-for="ProductIds" tabindex="@(noneTicked ? "-1" : null)" autofocus="@noneTicked"></span>

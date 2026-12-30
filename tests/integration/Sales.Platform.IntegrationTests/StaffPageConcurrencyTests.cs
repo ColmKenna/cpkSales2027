@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
@@ -9,13 +12,230 @@ using static Sales.Platform.IntegrationTests.StaffForms;
 namespace Sales.Platform.IntegrationTests;
 
 /// <summary>
-///     Verifies that multi-call staff pages dispatch independent Sales.Api reads concurrently via
+///     Verifies that staff and buyer pages dispatch independent Sales.Api reads concurrently via
 ///     Task.WhenAll (using a rendezvous barrier that times out if calls are awaited sequentially) and preserve
 ///     exact error precedence, redirects, and gating rules.
 /// </summary>
-public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper output) : IClassFixture<StaffSite>
 {
     private static readonly TimeSpan BarrierTimeout = TimeSpan.FromSeconds(3);
+
+    [Fact]
+    public async Task Should_ReadEachResourceOnce_When_TheOrderingApiIsSlow()
+    {
+        using HttpClient buyer = site.Browser();
+        var (rep, master, branch, _) = await AddChainAsync(buyer);
+        using HttpClient staff = site.Browser(rep);
+        string branches = $"/customer/branches?chainId={master}";
+        string multi = $"/rep/locations/{master}/multi-branch-order";
+        await ChooseBranchAsync(buyer, branches, branch);
+        await ChooseBranchAsync(staff, multi, branch);
+
+        await MeasureAsync(buyer, $"/customer/order?locationId={master}", 2);
+        await MeasureAsync(buyer, $"/customer/orders?locationId={master}", 2);
+        await MeasureAsync(buyer, $"{branches}&step=products", 2);
+        await MeasureAsync(staff, $"{multi}?step=products", 4);
+
+        async Task MeasureAsync(HttpClient browser, string page, int expected)
+        {
+            // Warm up the handler and the underlying queries. The barriers check concurrency independently of timing.
+            await ReadAsync(browser, page);
+            int calls = 0;
+            using var delay = Intercept(async (_, token, next) =>
+            {
+                Interlocked.Increment(ref calls);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), token);
+                return await next();
+            });
+            var watch = Stopwatch.StartNew();
+            await ReadAsync(browser, page);
+            output.WriteLine($"{page} took {watch.ElapsedMilliseconds} ms for {calls} reads with 100 ms delay per read");
+            Assert.Equal(expected, calls);
+        }
+    }
+
+    [Fact]
+    public async Task Should_LoadBuyerAccountWithOrderOrHistory()
+    {
+        using HttpClient buyer = site.Browser();
+        var (_, master, _, _) = await AddChainAsync(buyer);
+        const string account = "/api/v1/customer/account";
+        Assert.Contains("Your order is empty", await ReadTogetherAsync(buyer, $"/customer/order?locationId={master}",
+            account, $"/api/v1/customer/locations/{master}/order"));
+        Assert.Contains("There are no orders yet.", await ReadTogetherAsync(buyer, $"/customer/orders?locationId={master}",
+            account, $"/api/v1/customer/orders?locationId={master}"));
+    }
+
+    [Fact]
+    public async Task Should_LoadBuyerBranchOrderWithOnlyTheRequestedStep()
+    {
+        using HttpClient buyer = site.Browser();
+        var (_, master, branch, product) = await AddChainAsync(buyer);
+        string page = $"/customer/branches?chainId={master}";
+        string chain = $"/api/v1/customer/chains/{master}";
+        string order = $"{chain}/order";
+        await ChooseBranchAsync(buyer, page, branch);
+
+        string list = await ReadTogetherAsync(buyer, $"{page}&step=products&search=Chain&rangeId=0",
+            order, $"{chain}/products?search=Chain&rangeId=0");
+        Assert.Contains($"data-product=\"{product}\"", list);
+        string detail = await ReadTogetherAsync(buyer, $"{page}&step=products&productId={product}",
+            order, $"{chain}/products/{product}");
+        Assert.Contains("Quantity for every branch", detail);
+        await AssertStatusAsync(HttpStatusCode.OK, PostAsync(buyer, $"{page}&handler=Row", detail,
+            ("ProductId", $"{product}"), ("AllQuantity", "2"), ("OrderUnit", "Each")));
+
+        string review = await ReadTogetherAsync(buyer, $"{page}&step=review&productId={product}", order, $"{order}/review");
+        var fields = Regex.Matches(review, @"name=""(orderId|seen)"" value=""([^""]+)""")
+            .ToDictionary(match => match.Groups[1].Value, match => match.Groups[2].Value);
+        string confirmation = await RedirectAsync(PostAsync(buyer, $"{page}&step=review&handler=Place", review,
+            ("orderId", fields["orderId"]), ("seen", fields["seen"])));
+        Assert.Contains("your order is placed", await ReadTogetherAsync(buyer, confirmation,
+            order, $"{order}/{fields["orderId"]}/placement"));
+    }
+
+    [Fact]
+    public async Task Should_KeepBuyerValidationAndSignInAheadOfSpeculativeReads()
+    {
+        using HttpClient buyer = site.Browser();
+        using (Intercept((_, _, _) => throw new InvalidOperationException("Invalid input should stop before Sales.Api.")))
+        {
+            await AssertStatusAsync(HttpStatusCode.BadRequest, buyer.GetAsync("/customer/orders?after=invalid"));
+            await AssertStatusAsync(HttpStatusCode.BadRequest, buyer.GetAsync($"/customer/branches?search={new string('x', 121)}"));
+        }
+
+        // The signed-out account or chain takes priority even when the unused response cannot be deserialized.
+        using (Intercept((request, _, next) => request.RequestUri!.AbsolutePath is
+            "/api/v1/customer/account" or "/api/v1/customer/chains/1/order" ? next() : UnreadableReply()))
+        {
+            Assert.Equal("/customer/sign-in", await RedirectAsync(buyer.GetAsync("/customer/order?locationId=1")));
+            Assert.Equal("/customer/sign-in", await RedirectAsync(buyer.GetAsync("/customer/orders")));
+            Assert.Equal("/customer/sign-in", await RedirectAsync(buyer.GetAsync("/customer/branches?chainId=1&step=review")));
+        }
+
+        var (_, master, _, _) = await AddChainAsync(buyer);
+        using (Intercept((request, _, next) => request.RequestUri!.AbsolutePath.EndsWith("/account", StringComparison.Ordinal)
+            ? next() : Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized))))
+        {
+            Assert.Equal("/customer/sign-in", await RedirectAsync(buyer.GetAsync("/customer/orders")));
+            await AssertStatusAsync(HttpStatusCode.NotFound, buyer.GetAsync($"/customer/order?locationId={master}"));
+        }
+        await AssertStatusAsync(HttpStatusCode.NotFound, buyer.GetAsync("/customer/orders?locationId=-1"));
+    }
+
+    [Fact]
+    public async Task Should_DiscardUnusedBuyerReadsAndFallBackOnlyForAMissingProduct()
+    {
+        using HttpClient buyer = site.Browser();
+        var (_, master, branch, _) = await AddChainAsync(buyer);
+        string page = $"/customer/branches?chainId={master}";
+        using (Intercept((request, _, next) => request.Method == HttpMethod.Post ||
+            request.RequestUri!.AbsolutePath.EndsWith("/order", StringComparison.Ordinal) ? next() : UnreadableReply()))
+        {
+            Assert.Contains("name=\"BranchIds\"", await ReadAsync(buyer, $"{page}&step=products"));
+            await ChooseBranchAsync(buyer, page, branch);
+            Assert.Contains("There are no products on this order yet.", await ReadAsync(buyer, $"{page}&step=review"));
+        }
+
+        Guid missing = Guid.NewGuid();
+        string chain = $"/api/v1/customer/chains/{master}";
+        ConcurrentQueue<string> paths = new();
+        using BarrierScope barrier = ArmBarrier(2,
+            predicate: request => request.RequestUri!.AbsolutePath != $"{chain}/products",
+            onRequest: request => paths.Enqueue(request.RequestUri!.AbsolutePath));
+        string html = await ReadAsync(buyer, $"{page}&productId={missing}");
+        Assert.True(barrier.AllArrived, barrier.FailureMessage);
+        Assert.Contains("Products for 1 branch", html);
+        Assert.Equal(3, paths.Count);
+        Assert.Equal($"{chain}/products", paths.Last());
+    }
+
+    private static Task<HttpResponseMessage> UnreadableReply() =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("invalid JSON") });
+
+    private async Task<string> ReadTogetherAsync(HttpClient browser, string page, params string[] expected)
+    {
+        ConcurrentQueue<string> paths = new();
+        using BarrierScope barrier = ArmBarrier(expected.Length, onRequest: request => paths.Enqueue(request.RequestUri!.PathAndQuery));
+        string html = await ReadAsync(browser, page);
+        Assert.True(barrier.AllArrived, barrier.FailureMessage);
+        Assert.Equal(expected.Order(), paths.Order());
+        return html;
+    }
+
+    [Fact]
+    public async Task Should_LoadRepMultiBranchOrderWithCatalogueOrProductDetail()
+    {
+        var (rep, master, branch, product) = await AddChainAsync();
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{master}/multi-branch-order";
+        string order = $"/api/v1/staff{page}";
+        const string products = "/api/v1/staff/rep/products";
+        await ChooseBranchAsync(browser, page, branch);
+
+        string html = await ReadTogetherAsync(browser, $"{page}?step=products&search=Chain",
+            order, $"{products}/categories", $"{products}/ranges",
+            $"{products}?locationId={master}&search=Chain&excludeUnavailable=false&separateAgreed=true");
+        Assert.Contains($"data-product=\"{product}\"", html);
+        string detail = await ReadTogetherAsync(browser, $"{page}?productId={product}",
+            order, $"{products}/named?id={product}&locationId={master}");
+        Assert.Contains("Quantity for every branch", detail);
+
+        // Neither the branch picker nor the review needs to resolve a product left in the URL.
+        await ReadTogetherAsync(browser, $"{page}?step=branches&productId={product}", order);
+        await ReadTogetherAsync(browser, $"{page}?step=review&productId={product}", order);
+    }
+
+    [Fact]
+    public async Task Should_LoadRepMultiBranchCatalogueTogether_When_TheProductIsMissing()
+    {
+        var (rep, master, branch, _) = await AddChainAsync();
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{master}/multi-branch-order";
+        await ChooseBranchAsync(browser, page, branch);
+        const string products = "/api/v1/staff/rep/products";
+        ConcurrentQueue<string> paths = new();
+        using BarrierScope barrier = ArmBarrier(3,
+            predicate: request => request.RequestUri!.AbsolutePath is products or products + "/ranges" or products + "/categories",
+            onRequest: request => paths.Enqueue(request.RequestUri!.AbsolutePath));
+        string html = await ReadAsync(browser, $"{page}?step=products&productId={Guid.NewGuid()}");
+        Assert.True(barrier.AllArrived, barrier.FailureMessage);
+        Assert.Contains("Products for 1 branch", html);
+        Assert.Equal(5, paths.Count);
+        Assert.Contains($"{products}/named", paths.Take(2));
+        Assert.Contains($"/api/v1/staff{page}", paths.Take(2));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.OK)]
+    public async Task Should_CheckRepMultiBranchOrderBeforeCatalogueFailures(HttpStatusCode status)
+    {
+        var (rep, master, branch, _) = await AddChainAsync();
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{master}/multi-branch-order";
+        using BarrierScope barrier = ArmBarrier(4, reply: request =>
+        {
+            if (request.RequestUri!.AbsolutePath != $"/api/v1/staff{page}")
+                return new HttpResponseMessage(HttpStatusCode.UnprocessableEntity);
+            // The real order has no chosen branches. It alone confirms staff access.
+            return status == HttpStatusCode.OK ? null : new HttpResponseMessage(status);
+        });
+        using HttpResponseMessage response = await browser.GetAsync($"{page}?step=products");
+        Assert.True(barrier.AllArrived, barrier.FailureMessage);
+        if (status == HttpStatusCode.Conflict)
+        {
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal($"/rep/locations/{master}", response.Headers.Location?.OriginalString);
+        }
+        else
+        {
+            Assert.Equal(status, response.StatusCode);
+            if (status == HttpStatusCode.OK)
+                Assert.Contains($"name=\"BranchIds\" value=\"{branch}\" checked", await response.Content.ReadAsStringAsync());
+        }
+    }
 
     [Fact]
     public async Task Should_LoadRepHomeAndRequestsTogether()
@@ -347,6 +567,32 @@ public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<St
         Assert.DoesNotContain(paths, p => p.EndsWith("/follow-up", StringComparison.Ordinal));
     }
 
+    private async Task<(StaffSite.Account Rep, int Master, int Branch, Guid Product)> AddChainAsync(HttpClient? buyer = null)
+    {
+        var (rep, master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        Location head = await db.Locations.AsNoTracking().SingleAsync(l => l.Id == master);
+        Location branch = db.Locations.Add(new Location
+        {
+            CustomerId = head.CustomerId, TownId = head.TownId, MasterLocationId = master,
+            Name = "Bray shop", NormalizedName = "BRAY SHOP"
+        }).Entity;
+        await db.SaveChangesAsync();
+        if (buyer is not null)
+            await buyer.InviteBuyerAsync(db, master);
+        Guid product = Assert.Single(await site.AddProductsAsync($"Chain-{Guid.NewGuid():N}"));
+        return (rep, master, branch.Id, product);
+    }
+
+    private static async Task ChooseBranchAsync(HttpClient browser, string page, int branch)
+    {
+        string separator = page.Contains('?') ? "&" : "?";
+        string form = await ReadAsync(browser, $"{page}{separator}step=branches");
+        await AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(browser, $"{page}{separator}handler=Branches", form, ("BranchIds", $"{branch}")));
+    }
+
     private async Task<int> AddCategoryAsync(string name)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
@@ -398,11 +644,9 @@ public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<St
     private BarrierScope ArmBarrier(
         int expectedCount,
         Func<HttpRequestMessage, bool>? predicate = null,
-        Action<HttpRequestMessage>? onRequest = null)
-    {
-        var scope = new BarrierScope(site, expectedCount, predicate, onRequest);
-        return scope;
-    }
+        Action<HttpRequestMessage>? onRequest = null,
+        Func<HttpRequestMessage, HttpResponseMessage?>? reply = null) =>
+        new(site, expectedCount, predicate, onRequest, reply);
 
     private sealed class ActionDisposable(Action dispose) : IDisposable
     {
@@ -416,12 +660,14 @@ public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<St
         private readonly TaskCompletionSource _allArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ConcurrentQueue<string> _arrivedPaths = new();
         private int _arrived;
+        private volatile bool _timedOut;
 
         public BarrierScope(
             StaffSite site,
             int expectedCount,
             Func<HttpRequestMessage, bool>? predicate,
-            Action<HttpRequestMessage>? onRequest)
+            Action<HttpRequestMessage>? onRequest,
+            Func<HttpRequestMessage, HttpResponseMessage?>? reply)
         {
             _site = site;
             _expectedCount = expectedCount;
@@ -440,19 +686,21 @@ public sealed class StaffPageConcurrencyTests(StaffSite site) : IClassFixture<St
                     }
                     catch (TimeoutException)
                     {
-                        // Let the request complete so the test can report a clear assertion failure.
+                        // Release the waiters, but a later sequential call cannot make the barrier pass.
+                        _timedOut = true;
+                        _allArrived.TrySetResult();
                     }
                 }
 
-                return await next();
+                return reply?.Invoke(request) ?? await next();
             };
         }
 
-        public bool AllArrived => _allArrived.Task.IsCompletedSuccessfully;
+        public bool AllArrived => _allArrived.Task.IsCompletedSuccessfully && !_timedOut;
 
         public string FailureMessage =>
-            $"Expected {_expectedCount} concurrent Sales.Api requests, but only {Volatile.Read(ref _arrived)} arrived " +
-            $"within {BarrierTimeout.TotalSeconds:0.#}s. Arrived: [{string.Join(", ", _arrivedPaths)}]";
+            $"Expected {_expectedCount} concurrent Sales.Api requests within {BarrierTimeout.TotalSeconds:0.#}s. " +
+            $"Requests including late arrivals: [{string.Join(", ", _arrivedPaths)}]";
 
         public void Dispose() => _site.ApiInterceptor = null;
     }

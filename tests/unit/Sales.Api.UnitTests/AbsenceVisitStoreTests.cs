@@ -1,14 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class AbsenceVisitStoreTests : IAsyncLifetime
+public sealed class AbsenceVisitStoreTests : OrderingTestBase
 {
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
@@ -18,8 +17,6 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
 
     // Thursday.
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private AbsenceVisitStore _store = null!;
     private PlannedAbsenceStore _absences = null!;
     private VisitScheduleStore _schedule = null!;
@@ -27,14 +24,11 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
     private int _second;
     private int _aoifes;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         var reps = new RepStore(_db);
@@ -53,12 +47,6 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
                 new PlaceKey(CoverageLevel.Location, shop), rep, "manager", [new ExpectedMove(null, 1)]));
             return shop;
         }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -159,6 +147,7 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
         Assert.Equal((2, 0), await CountAsync());
         await RecordAsync(12, 16, extend: true);
         Assert.Equal([extended], (await ReadAsync(absence)).Where(v => v.NeedsDecision).Select(v => v.Id));
+        Assert.Equal(extended, Assert.Single(await _absences.ListUndecidedAsync()).Visit.Id);
 
         // The deadline doesn't move until somebody decides.
         Assert.Equal([Oct(16), Oct(14)], await DeadlinesAsync());
@@ -175,6 +164,8 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
         // The extended deadline falls in the next absence.
         int next = await RecordAsync(20, 22);
         Assert.Equal([Oct(21), Oct(21)], (await ReadAsync(next)).Select(v => v.EndsOn));
+        Assert.Equal((await ReadAsync(next)).Select(row => new UndecidedVisit(next, Colm.Id, row)),
+            await _absences.ListUndecidedAsync());
         _clock.Advance(TimeSpan.FromMinutes(1));
         await DecideAsync(next, Extend, false, visit, other);
         Assert.Equal([Oct(24), Oct(24)], await DeadlinesAsync());
@@ -226,6 +217,7 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
         Assert.Equal((1, 1), await CountAsync());
         _clock.Advance(TimeSpan.FromDays(1));
         Assert.Empty(await _absences.ListAsync());
+        Assert.Empty(await _absences.ListUndecidedAsync());
     }
 
     [Theory]
@@ -274,6 +266,7 @@ public sealed class AbsenceVisitStoreTests : IAsyncLifetime
     private async Task<(int, int)> CountAsync()
     {
         RepAbsence absence = Assert.Single(await _absences.ListAsync());
+        Assert.Equal(absence.UndecidedVisits, (await _absences.ListUndecidedAsync()).Count);
         return (absence.AffectedVisits, absence.UndecidedVisits);
     }
 

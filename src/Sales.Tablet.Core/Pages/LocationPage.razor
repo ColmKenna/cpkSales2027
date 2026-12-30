@@ -4,7 +4,7 @@
 
 @if (Day.Snapshot!.FindLocation(Id) is not { } location)
 {
-    <h1 tabindex="-1">Location not on this tablet</h1>
+    <ScreenHeading Text="Location not on this tablet" />
     <p>It may be someone else's since your last Sync. <a href="locations">Find a Location</a></p>
     <WorkList Title="Your work here" Items="[.. WorkHere]" />
 }
@@ -21,7 +21,7 @@ else
         <a href="locations">Find a Location</a>
         <span aria-current="page">@match.Name</span>
     </nav>
-    <h1 tabindex="-1">@match.Name</h1>
+    <ScreenHeading Text="@match.Name" />
     <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
     @if (match.IsClosed)
     {

@@ -31,15 +31,7 @@ public sealed class SetTargetsModel(ManagerClient api) : StaffDataPageModel
         if (!string.IsNullOrWhiteSpace(Period) && !TargetPeriod.TryParse(Period, out _))
             return NotFound();
 
-        ApiCallResult<RepTargetSheetDto> result = await ReadAccessAsync(
-            api.GetRepTargetsAsync(Period, Everywhere, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        Sheet = result.Value;
-        Rows = TargetFormRows.FromReps(Sheet.Reps);
-        Totals = TargetFormRows.ComputeTotals(Rows);
-        return Page();
+        return await ShowAsync(Period, keepPostedRows: false, cancellationToken);
     }
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
@@ -52,16 +44,7 @@ public sealed class SetTargetsModel(ManagerClient api) : StaffDataPageModel
         ProblemMessage = problem;
 
         if (!ModelState.IsValid)
-        {
-            ApiCallResult<RepTargetSheetDto> reload = await ReadAccessAsync(
-                api.GetRepTargetsAsync(period.Code, Everywhere, cancellationToken));
-            if (reload.Value is null)
-                return StaffAccessFilter.Failure(reload.StatusCode);
-
-            Sheet = reload.Value;
-            Totals = TargetFormRows.ComputeTotals(Rows);
-            return Page();
-        }
+            return await ShowAsync(period.Code, keepPostedRows: true, cancellationToken);
 
         ApiCallResult<SavedRepTargetsDto> saved = await ReadAccessAsync(
             api.SaveRepTargetsAsync(period.Code, payload, cancellationToken));
@@ -88,19 +71,26 @@ public sealed class SetTargetsModel(ManagerClient api) : StaffDataPageModel
 
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
-            ApiCallResult<RepTargetSheetDto> reload = await ReadAccessAsync(
-                api.GetRepTargetsAsync(period.Code, Everywhere, cancellationToken));
-            if (reload.Value is null)
-                return StaffAccessFilter.Failure(reload.StatusCode);
-
-            Sheet = reload.Value;
-            Rows = TargetFormRows.FromReps(Sheet.Reps);
-            Totals = TargetFormRows.ComputeTotals(Rows);
             ConfirmCarryForward = true;
             ProblemMessage = "No targets were found in the previous period to carry forward.";
-            return Page();
+            return await ShowAsync(period.Code, keepPostedRows: false, cancellationToken);
         }
 
         return StaffAccessFilter.Failure(result.StatusCode);
+    }
+
+    private async Task<IActionResult> ShowAsync(
+        string? periodCode, bool keepPostedRows, CancellationToken cancellationToken)
+    {
+        ApiCallResult<RepTargetSheetDto> result = await ReadAccessAsync(
+            api.GetRepTargetsAsync(periodCode, Everywhere, cancellationToken));
+        if (result.Value is null)
+            return StaffAccessFilter.Failure(result.StatusCode);
+
+        Sheet = result.Value;
+        if (!keepPostedRows)
+            Rows = TargetFormRows.FromReps(Sheet.Reps);
+        Totals = TargetFormRows.ComputeTotals(Rows);
+        return Page();
     }
 }

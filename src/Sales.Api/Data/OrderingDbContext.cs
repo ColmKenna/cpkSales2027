@@ -7,10 +7,10 @@ using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
 using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.SelfService;
 using Sales.Api.Features.StockAllocation;
 using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Targets;
-using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Data;
@@ -261,6 +261,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<Rep>(rep =>
         {
             UseCaseSensitiveCollation(rep.Property(r => r.Id).HasMaxLength(Order.MaxSubjectIdLength));
+            // SQL Server's default tracking comparer ignores case even for this case-sensitive subject key.
+            rep.Property(r => r.Id).Metadata.SetValueComparer(
+                new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<string>(
+                    (left, right) => left == right, id => StringComparer.Ordinal.GetHashCode(id)));
             rep.Property(r => r.Name).HasMaxLength(Rep.MaxNameLength);
             rep.Property(r => r.DiscountPercent).HasPrecision(4, 2);
             rep.Property(r => r.FreeRevision).IsConcurrencyToken();
@@ -275,6 +279,11 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             UseCaseSensitiveCollation(position.Property(p => p.EnteredById).HasMaxLength(Order.MaxSubjectIdLength));
             position.Property(p => p.CapturedAtUtc).HasConversion(UtcDateTime);
             position.Property(p => p.RevertedAtUtc).HasConversion(UtcDateTime);
+            position.HasIndex(p => p.LocationId);
+            position.HasIndex(p => new { p.LocationId, p.CapturedAtUtc, p.Id })
+                .IsDescending(false, true, true)
+                .HasFilter("RevertedAtUtc IS NULL")
+                .IncludeProperties(p => new { p.RevertedAtUtc, p.RepId, p.Latitude, p.Longitude, p.AccuracyMetres });
             position.HasIndex(p => new { p.RepId, p.SubmissionId }).IsUnique().HasFilter("SubmissionId IS NOT NULL");
         });
 
@@ -691,6 +700,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             conflict.Property(c => c.RaisedAtUtc).HasConversion(UtcDateTime);
             conflict.Property(c => c.EndedAtUtc).HasConversion(UtcDateTime);
             conflict.HasIndex(c => c.EndedAtUtc);
+            conflict.HasIndex(c => c.MoveId);
+            conflict.HasIndex(c => new { c.MoveId, c.VisitDueId })
+                .HasDatabaseName("IX_ScheduleConflicts_Open")
+                .HasFilter("EndedAtUtc IS NULL")
+                .IncludeProperties(c => new
+                {
+                    c.EndedAtUtc, c.Reason, c.State, c.StartsOn, c.EndsOn, c.ScheduledOn, c.MakerId, c.RaisedAtUtc
+                });
         });
 
         modelBuilder.Entity<MultiBranchOrder>(order =>

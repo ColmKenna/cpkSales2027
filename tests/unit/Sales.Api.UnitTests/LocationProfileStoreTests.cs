@@ -1,35 +1,25 @@
 using Microsoft.EntityFrameworkCore;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class LocationProfileStoreTests : IAsyncLifetime
+public sealed class LocationProfileStoreTests : OrderingTestBase
 {
     private static readonly LocationProfileImpact Nobody = new(0, 0);
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private LocationProfileStore _store = null!;
     private int _large;
     private int _rural;
     private Guid _product;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new LocationProfileStore(_db);
         _large = (await _store.AddAsync("Large pharmacy"))!.Id;
         _rural = (await _store.AddAsync("Rural"))!.Id;
         _product = await _db.CatalogItems.OrderBy(item => item.Sku).Select(item => item.Id).FirstAsync();
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Theory]
@@ -165,9 +155,7 @@ public sealed class LocationProfileStoreTests : IAsyncLifetime
     private async Task AddLocationsAsync(params int[][] profiles)
     {
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         for (int i = 0; i < profiles.Length; i++)

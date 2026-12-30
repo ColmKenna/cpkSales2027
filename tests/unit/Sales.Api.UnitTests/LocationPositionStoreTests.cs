@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -9,7 +11,7 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class LocationPositionStoreTests : IAsyncLifetime
+public sealed class LocationPositionStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
@@ -21,32 +23,65 @@ public sealed class LocationPositionStoreTests : IAsyncLifetime
     private static readonly GeoPosition Arklow = new(52.7941, -6.1649);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 7, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private GeographyStore _geography = null!;
     private CoverageStore _coverage = null!;
     private LocationPositionStore _store = null!;
     private int _town;
     private int _shop;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, _geography, new RepStore(_db), _clock);
         _store = new LocationPositionStore(_db, _coverage, _clock);
-        int region = (await _geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await _geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        _town = (await _geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        _town = await _geography.AddTownAsync("Rathdrum");
         _shop = await AddLocationAsync("Murphy's Rathdrum");
         await AssignAsync(_shop, Colm);
     }
 
-    public async ValueTask DisposeAsync()
+    [Fact]
+    public async Task Should_ReadOnlyTheWinningRowPerLocation_When_PositionHistoryGrows()
     {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
+        int other = await AddLocationAsync("Other");
+        DateTimeOffset now = _clock.GetUtcNow();
+        var reads = new PositionReads();
+        await using OrderingDbContext db = _database.CreateContext(reads);
+        var store = new LocationPositionStore(db, _coverage, _clock);
+        _db.LocationPositions.AddRange(Position(_shop, Colm, now), Position(other, null, now));
+        await _db.SaveChangesAsync();
+        var first = await store.ReadLatestAsync([_shop, other], Colm);
+        Assert.Equal(2, first.Count);
+        int initialReads = Assert.Single(reads.Counts);
+
+        LocationPosition tied = Position(_shop, Colm, now);
+        _db.LocationPositions.AddRange(tied, Position(_shop, null, now.AddHours(1)),
+            Position(_shop, Colm, now.AddHours(2), reverted: true), Position(other, null, now.AddHours(-1)));
+        await _db.SaveChangesAsync();
+        reads.Counts.Clear();
+        var latest = await store.ReadLatestAsync([_shop, other], Colm);
+        Assert.Equal(initialReads, Assert.Single(reads.Counts));
+        Assert.Equal(tied.Id, latest[_shop].Id);
+        Assert.Null(latest[_shop].RepName);
+        Assert.Equal(first[other], latest[other]);
+
+        LocationPosition Position(int location, string? rep, DateTimeOffset captured, bool reverted = false) => new()
+        {
+            LocationId = location, Latitude = Shop.Latitude, Longitude = Shop.Longitude, RepId = rep,
+            CapturedAtUtc = captured, RevertedAtUtc = reverted ? now.AddHours(3) : null
+        };
+    }
+
+    private sealed class PositionReads : DbCommandInterceptor
+    {
+        public List<int> Counts { get; } = [];
+
+        public override InterceptionResult DataReaderDisposing(
+            DbCommand command, DataReaderDisposingEventData eventData, InterceptionResult result)
+        {
+            Counts.Add(eventData.ReadCount);
+            return result;
+        }
     }
 
     [Fact]

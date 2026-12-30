@@ -11,6 +11,12 @@ public abstract class DayView : ComponentBase, IDisposable
 {
     [Inject] protected TabletDay Day { get; set; } = null!;
 
+    /// <summary>
+    ///     The aria-disabled of a button that has to wait for a Sync. Such a button keeps the focus, which one that is disabled
+    ///     loses.
+    /// </summary>
+    protected string? IsBusy => Day.Progress is null ? null : "true";
+
     protected override void OnInitialized()
     {
         Day.Changed += Refresh;

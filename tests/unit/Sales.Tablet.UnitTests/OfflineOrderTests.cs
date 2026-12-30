@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Orders;
+using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Work;
 using App = Sales.Tablet.Core.App;
 
@@ -109,7 +110,9 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Contains("Order cut-off: 28 Dec 2026, 17:00", Text("main"));
         Assert.Empty(_screen.FindAll("main input"));
         await _screen.InvokeAsync(() => _tablet.IsOnline = false);
-        Assert.True(Button("Open on website").HasAttribute("disabled"));
+        Assert.Equal("true", Button("Open on website").GetAttribute("aria-disabled"));
+        await ClickAsync("Open on website");
+        Assert.Empty(_tablet.Opened);
         Assert.Contains("Needs a connection", Text("main"));
         await _screen.InvokeAsync(() => _tablet.IsOnline = true);
         await ClickAsync("Open on website");
@@ -193,7 +196,7 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         _tablet.CanRenew = true;
         await ClickAsync("Sign in again");
 
-        Assert.Equal(["Sending 1 of 3…", "Sending 2 of 3…", "Sending 3 of 3…"], progress.Where(text => text?.StartsWith("Sending") == true));
+        Assert.Equal(["Sending 1 of 3…", "Sending 2–3 of 3…"], progress.Where(text => text?.StartsWith("Sending") == true));
         Assert.Contains("1 Call and 2 Orders sent.", Text("main"));
     }
 
@@ -279,17 +282,73 @@ public sealed class OfflineOrderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_ReusePricesUntilOrderTotalsOrSnapshotChange()
+    {
+        await SignInAsync(day => day.With(
+            Days.Cream, cream => cream with { Availability = "RunOut", RunOutRemaining = 10m }));
+        RepSnapshot snapshot = Day.Snapshot!;
+        CapturedOrder order = Orders.Start(snapshot, snapshot.FindLocation(1)!);
+        var original = Day.PricesAt(2)!;
+        long version = Orders.Version;
+        order.Lines.Add(QuotedLine.Of(original.Find(Days.Cream.Id)!, true, 1));
+        Assert.True(await Orders.KeepAsync(order));
+        Assert.True(Orders.Version > version);
+        var reduced = Day.PricesAt(2)!;
+        Assert.Equal(2m, reduced.FreeRemaining);
+        Assert.Equal(3m, Day.PricesAt(2, order)!.FreeRemaining);
+        Assert.Equal(2m, Day.PricesAt(2)!.FreeRemaining);
+
+        order.Lines[0].Quantity = "2";
+        await Orders.KeepAsync(order);
+        var edited = Day.PricesAt(2)!;
+        Assert.Equal(1m, edited.FreeRemaining);
+        order.IsFlagged = true;
+        await Orders.KeepAsync(order);
+        Assert.Same(edited, Day.PricesAt(2));
+
+        // Repeated renders must not allocate the order sorts or the run-out totals again.
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+            Day.PricesAt(2);
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 1024);
+
+        version = Orders.Version;
+        Orders.Close();
+        Assert.True(Orders.Version > version);
+        Assert.Equal(3m, Day.PricesAt(2)!.FreeRemaining);
+        version = Orders.Version;
+        await Orders.OpenAsync(snapshot.RepId);
+        Assert.True(Orders.Version > version);
+        Assert.Equal(1m, Day.PricesAt(2)!.FreeRemaining);
+
+        version = Orders.Version;
+        await Orders.DiscardAsync(Assert.Single(Orders.All));
+        Assert.True(Orders.Version > version);
+        Assert.Equal(3m, Day.PricesAt(2)!.FreeRemaining);
+        var empty = Day.PricesAt(2);
+        await SyncAsync();
+        Assert.NotSame(snapshot, Day.Snapshot);
+        Assert.NotSame(empty, Day.PricesAt(2));
+    }
+
+    [Fact]
     public async Task Should_TakeMoreThanThereIsLeft_When_AProductIsInRunOut()
     {
         await SignInAsync(day => day.With(
             Days.Cream, cream => cream with { Availability = "RunOut", RunOutRemaining = 10m }));
         _tablet.IsOnline = false;
-        await StartOrderAsync();
+        CapturedOrder first = await StartOrderAsync();
         await AddAsync(Days.Cream);
         await SetAsync(Days.Cream, "8");
         Assert.Contains("About 10 left", Text("#quote"));
         Assert.DoesNotContain("more than was left", Text("#quote"));
         await FinishAsync();
+
+        Assert.Equal(2m, Day.PricesAt(2)!.Find(Days.Cream.Id)!.RunOutRemaining);
+        await Orders.EditAsync(first);
+        Assert.Equal(10m, Day.PricesAt(2)!.Find(Days.Cream.Id)!.RunOutRemaining);
+        await Orders.FinishAsync(first);
+        Assert.Equal(2m, Day.PricesAt(2)!.Find(Days.Cream.Id)!.RunOutRemaining);
 
         // The Order that is saved already counts, on a second one that goes over what is left.
         await StartOrderAsync();
@@ -411,7 +470,8 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         await ClickAsync("Remove", "Remove Plasters");
         await ClickAsync("Remove", "Remove Hand Cream");
         await _screen.Find("#product-search").InputAsync("cream");
-        await ClickAsync("Order Gauze Roll instead (€2.00 per metre)", "Order Gauze Roll instead of Hand Cream");
+        Names.AssertStartWithTheirText(_screen);
+        await ClickAsync("Order Gauze Roll instead (€2.00 per metre)", "Order Gauze Roll instead (€2.00 per metre), for Hand Cream");
         await FinishAsync();
         Assert.Equal([new SnapshotReplacement(Days.Cream.Id, Days.Gauze.Id)], open.Replaced);
 
@@ -444,7 +504,9 @@ public sealed class OfflineOrderTests : IAsyncLifetime
 
         // The day that is downloaded after sending counts what was sent. When that fails, the tablet still does.
         _tablet.ApiStatus = HttpStatusCode.ServiceUnavailable;
+        long beforeSend = Orders.Version;
         await SyncAsync();
+        Assert.True(Orders.Version > beforeSend);
         Assert.Contains("1 Order sent.", Text("main"));
         Assert.Equal(1m, Day.PricesAt(2)!.FreeRemaining);
         _tablet.ApiStatus = HttpStatusCode.OK;

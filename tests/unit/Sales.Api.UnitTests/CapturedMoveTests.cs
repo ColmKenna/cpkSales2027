@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
@@ -14,7 +15,7 @@ namespace Sales.Api.UnitTests;
 ///     scheduled for Friday, and Colm syncs. At 10:00 they move it to Saturday without a connection. Whatever happens at the
 ///     office happens at 11:00, and the move arrives at 12:00.
 /// </summary>
-public sealed class CapturedMoveTests : IAsyncLifetime
+public sealed class CapturedMoveTests(ITestOutputHelper output) : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
@@ -22,8 +23,6 @@ public sealed class CapturedMoveTests : IAsyncLifetime
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
     private readonly Guid _snapshot = Guid.NewGuid(), _submission = Guid.NewGuid();
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private VisitScheduleStore _schedule = null!;
     private AbsenceVisitStore _decisions = null!;
@@ -32,10 +31,9 @@ public sealed class CapturedMoveTests : IAsyncLifetime
     private ManagedAreaStore _areas = null!;
     private int _shop, _visit, _region;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         var workingDays = new RepWorkingDayStore(_db, reps);
@@ -60,12 +58,6 @@ public sealed class CapturedMoveTests : IAsyncLifetime
         });
         await _db.SaveChangesAsync();
         _clock.Advance(TimeSpan.FromHours(2));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -327,6 +319,99 @@ public sealed class CapturedMoveTests : IAsyncLifetime
         Assert.Equal(2, (await Conflicts().ListAsync(Fiona, true, 1)).Open.Count);
         await _areas.SetAsync(Fiona, [new PlaceKey(CoverageLevel.Region, _region)]);
         Assert.Equal(2, (await ListAsync()).Open.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_SettleMatchingConflictsTogether(bool repOnly)
+    {
+        await new RepStore(_db).SaveAsync(Aoife);
+        var counter = new CommandCounter();
+        await using var db = _database.CreateContext(counter);
+        var store = new ScheduleConflictStore(db, new ManagedAreaStore(db), _clock);
+        for (int i = 0; i < 200; i++)
+            AddConflict(i % 5 == 0 ? Colm.Id : Aoife.Id, _shop, i >= 100);
+        await _db.SaveChangesAsync();
+
+        // Warm the read and update query plans, then restore the exact same open set.
+        await ReadAsync();
+        await db.ScheduleConflicts.Where(c => c.End == ScheduleConflictEnd.DayChosen)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(c => c.End, (ScheduleConflictEnd?)null)
+                .SetProperty(c => c.EndedAtUtc, (DateTimeOffset?)null)
+                .SetProperty(c => c.EndedDay, (DateOnly?)null).SetProperty(c => c.EndedMakerId, (string?)null));
+        int before = counter.Count;
+        var watch = Stopwatch.StartNew();
+        await ReadAsync();
+        watch.Stop();
+        output.WriteLine($"Rep only {repOnly}, 100 open and 100 resolved: {counter.Count - before} commands, {watch.Elapsed.TotalMilliseconds:F2} ms");
+        // One scoped read, one maker lookup and one update, plus the rep's resulting list.
+        Assert.Equal(repOnly ? 4 : 3, counter.Count - before);
+        Assert.Equal(repOnly ? 80 : 0, await db.ScheduleConflicts.CountAsync(c =>
+            c.Move.RepId == Aoife.Id && c.EndedAtUtc == null));
+        Assert.Equal(20, await db.ScheduleConflicts.CountAsync(c =>
+            c.Move.RepId == Colm.Id && c.End == ScheduleConflictEnd.DayChosen && c.EndedDay == Oct(9) &&
+            c.EndedMakerId == Colm.Id));
+        Assert.Equal(100, await db.ScheduleConflicts.CountAsync(c => c.End == ScheduleConflictEnd.MovedAgain));
+
+        async Task ReadAsync()
+        {
+            if (repOnly)
+                Assert.Empty(await store.ListOpenAsync(Colm.Id));
+            else
+                await store.SettleAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_LeaveOutsideConflictsForThePollOrAnEverywhereRead(bool poll)
+    {
+        var geography = new GeographyStore(_db);
+        int region = (await geography.AddAsync("Munster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Cork", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Cobh", region, county)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Other Group"))!.Id;
+        int outside = (await customers.AddLocationAsync(customer, "Outside", town)).Location!.Id;
+        await _areas.SetAsync(Fiona, [new PlaceKey(CoverageLevel.Region, _region)]);
+        AddConflict(Colm.Id, _shop);
+        AddConflict(Colm.Id, outside);
+        await _db.SaveChangesAsync();
+
+        ScheduleConflicts own = await ListAsync();
+        Assert.Equal(_shop, Assert.Single(own.Resolved).LocationId);
+        Assert.Equal(outside, await _db.ScheduleConflicts.Where(c => c.EndedAtUtc == null)
+            .Select(c => c.Move.LocationId).SingleAsync());
+        if (poll)
+        {
+            var counter = new CommandCounter();
+            await using var db = _database.CreateContext(counter);
+            await new ScheduleConflictStore(db, new ManagedAreaStore(db), _clock).SettleAsync();
+            Assert.Equal(2, counter.Count); // Deleted visit needs no maker lookup.
+        }
+        else
+            Assert.Equal(2, (await Conflicts().ListAsync(Fiona, true, 1)).Resolved.Count);
+
+        Assert.Equal(ScheduleConflictEnd.WindowMoved, await _db.ScheduleConflicts
+            .Where(c => c.Move.LocationId == outside).Select(c => c.End).SingleAsync());
+    }
+
+    private void AddConflict(string repId, int shop, bool resolved = false)
+    {
+        _db.ScheduleConflicts.Add(new ScheduleConflict
+        {
+            Move = new VisitMove
+            {
+                RepId = repId, SubmissionId = Guid.NewGuid(), SnapshotId = _snapshot, LocationId = shop,
+                OneOffId = null, From = Oct(8), Day = Oct(10), CapturedAtUtc = At(10)
+            },
+            VisitDueId = shop == _shop ? _visit : null, Reason = ScheduleConflictReason.WindowMoved,
+            RaisedAtUtc = At(11), State = VisitDueState.Open, StartsOn = Oct(5), EndsOn = Oct(11),
+            ScheduledOn = Oct(8), MakerId = Colm.Id,
+            End = resolved ? ScheduleConflictEnd.MovedAgain : null, EndedAtUtc = resolved ? At(11) : null
+        });
     }
 
     private static DateOnly Oct(int day) => new(2026, 10, day);

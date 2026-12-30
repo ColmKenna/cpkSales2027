@@ -1,7 +1,5 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -9,13 +7,11 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class LocationGapStoreTests : IAsyncLifetime
+public sealed class LocationGapStoreTests : OrderingTestBase
 {
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 7, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private LocationGapStore _store = null!;
     private int _region;
@@ -23,10 +19,9 @@ public sealed class LocationGapStoreTests : IAsyncLifetime
     private int _town;
     private int _customer;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
         _store = new LocationGapStore(_db, _coverage);
@@ -34,12 +29,6 @@ public sealed class LocationGapStoreTests : IAsyncLifetime
         _county = (await geography.AddAsync("Wicklow", _region, null)).Place!.Id;
         _town = (await geography.AddAsync("Rathdrum", _region, _county)).Place!.Id;
         _customer = (await new CustomerStore(_db).AddAsync("Murphy Group"))!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

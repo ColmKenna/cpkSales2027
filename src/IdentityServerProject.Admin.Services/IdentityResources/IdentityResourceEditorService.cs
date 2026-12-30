@@ -89,12 +89,8 @@ public sealed class IdentityResourceEditorService(
         };
 
         _configurationDbContext.IdentityResources.Add(newResource);
-        await _configurationDbContext.SaveChangesAsync(cancellationToken);
-
-        await _cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.Create, name, targetName,
+        await ScopeResourceWorkflowHelper.SaveAndAuditAsync(
+            _configurationDbContext, _cacheInvalidator, _audit, AuditAction.Create, name, targetName,
             $"Created Identity Resource '{name}'", cancellationToken);
 
         return AdminMutationResult.Success();
@@ -159,12 +155,8 @@ public sealed class IdentityResourceEditorService(
         entity.Emphasize = command.Emphasize;
         entity.ShowInDiscoveryDocument = command.ShowInDiscoveryDocument;
 
-        await _configurationDbContext.SaveChangesAsync(cancellationToken);
-
-        await _cacheInvalidator.InvalidateResourcesAsync(cancellationToken);
-
-        await _audit.AuditSucceededAsync(
-            AuditAction.Update, name, targetName,
+        await ScopeResourceWorkflowHelper.SaveAndAuditAsync(
+            _configurationDbContext, _cacheInvalidator, _audit, AuditAction.Update, name, targetName,
             $"Updated basic settings for Identity Resource '{name}'", cancellationToken);
 
         return IdentityResourceEditResult.Succeeded;

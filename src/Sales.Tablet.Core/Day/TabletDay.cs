@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
@@ -49,10 +50,19 @@ public sealed class TabletDay(
     RequestLists requests,
     TimeProvider timeProvider)
 {
-    // Everything that the rep records here, in the order in which it is sent: the server has to know the Call that an Order
-    // was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that completes it.
+    // How many things are sent at once. Orders that take from the rep's free allowance together get in each other's way, and
+    // the server tries each at most five times, so this has to stay below that.
+    internal const int MaxUploads = 4;
+
+    // Everything that the rep records here.
     private readonly WorkBook[] _books =
         [moves, calls, orders, branchOrders, leads, prospects, positions, invitations];
+
+    // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
+    // that an Order was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that
+    // completes it.
+    private readonly WorkBook[][] _stages =
+        [[moves, leads], [calls, prospects], [orders, branchOrders, positions, invitations]];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
     private readonly SemaphoreSlim _connection = new(1, 1);
@@ -60,8 +70,11 @@ public sealed class TabletDay(
     private DateOnly _lastCheckedDay;
 
     // The latest ones, because a page asks for them each time that it is drawn.
-    private (RepSnapshot Snapshot, int LocationId, DateOnly Day, decimal Given,
-        (Guid ProductId, decimal Quantity)[] Taken, LocationPrices Prices)? _prices;
+    private PriceCache? _prices;
+
+    private sealed record PriceCache(
+        RepSnapshot Snapshot, int LocationId, DateOnly Day, CapturedOrder? Excluded, long Version,
+        decimal Given, (Guid ProductId, decimal Quantity)[] Taken, LocationPrices Prices);
 
     private static readonly DayMessage WindowPassed = new(
         "You signed in more than 24 hours ago. Connect to the internet and sign in to open your day again.",
@@ -196,17 +209,28 @@ public sealed class TabletDay(
     /// <param name="order">The Order that they are for, or null. What others give free is not there for this one.</param>
     public LocationPrices? PricesAt(int locationId, CapturedOrder? order = null)
     {
-        if (Snapshot is not { } snapshot || snapshot.FindLocation(locationId) is not { } location)
+        if (Snapshot is not { } snapshot)
             return null;
 
-        decimal given = orders.GivenSince(snapshot, Today, order);
+        DateOnly today = Today;
+        long version = orders.Version;
+        PriceCache? known = _prices;
+        if (known is not null && (!ReferenceEquals(known.Snapshot, snapshot) ||
+            known.LocationId != locationId || known.Day != today))
+            known = null;
+        if (known is not null && known.Version == version && ReferenceEquals(known.Excluded, order))
+            return known.Prices;
+
+        if (snapshot.FindLocation(locationId) is not { } location)
+            return null;
+
+        decimal given = orders.GivenSince(snapshot, today, order);
         (Guid, decimal)[] taken = orders.TakenSince(snapshot, order);
-        if (_prices is not { } known || (known.LocationId, known.Day, known.Given) != (locationId, Today, given) ||
-            known.Snapshot != snapshot || !known.Taken.SequenceEqual(taken))
-            _prices = known =
-                (snapshot, locationId, Today, given, taken,
-                    new LocationPrices(snapshot, location, Today, given, taken));
-        return known.Prices;
+        LocationPrices prices = known is not null && known.Given == given && known.Taken.SequenceEqual(taken)
+            ? known.Prices
+            : new LocationPrices(snapshot, location, today, given, taken);
+        _prices = new PriceCache(snapshot, locationId, today, order, version, given, taken, prices);
+        return prices;
     }
 
     /// <summary>
@@ -387,20 +411,10 @@ public sealed class TabletDay(
                 await sessions.SaveAsync(renewed);
             }
 
-            foreach (CapturedWork work in invitations.WorkToSend.ToArray())
-            {
-                // A Sync that has begun to wait sends the others.
-                if (Progress is not null || Session != renewed || State != DayState.Open || WindowExpired)
-                    return;
-                if (work.State != WorkState.Ready)
-                    continue;
-                work.SentDuring = Snapshot?.Id;
-                if ((await invitations.SendAsync(work, () => uploads.SendAsync(work, renewed.AccessToken))).Status
-                    is UploadStatus.NoConnection or UploadStatus.SignInAgain or UploadStatus.NotAllowed)
-                    return;
-            }
-
-            if (!WindowExpired)
+            // A Sync that has begun to wait sends the others, and reads the requests.
+            bool MayGoOn() => Progress is null && Session == renewed && State == DayState.Open && !WindowExpired;
+            List<Upload> sent = await SendTogetherAsync(invitations.WorkToSend, renewed.AccessToken, MayGoOn);
+            if (FindStop(sent) is null && MayGoOn())
                 await ReadRequestsAsync(renewed);
         }
         finally
@@ -408,6 +422,57 @@ public sealed class TabletDay(
             _connection.Release();
         }
     }
+
+    private sealed record Upload(CapturedWork Work, UploadStatus Status);
+
+    /// <summary>
+    ///     Sends things that don't need each other, a few at a time, and says once that they changed. After an answer that
+    ///     all others would get too, it sends no more and waits for those under way, so that each keeps what became of it.
+    /// </summary>
+    /// <param name="mayGoOn">Whether another one may still be sent.</param>
+    private async Task<List<Upload>> SendTogetherAsync(
+        IEnumerable<CapturedWork> work, string accessToken, Func<bool> mayGoOn)
+    {
+        var queues = new ConcurrentQueue<CapturedWork[]>(work.GroupBy(item => item.Queue).Select(queue => queue.ToArray()));
+        bool isStopped = false;
+        List<Upload>[] sent = await Task.WhenAll(
+            Enumerable.Range(0, Math.Min(MaxUploads, queues.Count)).Select(_ => SendQueuesAsync()));
+        List<Upload> all = [.. sent.SelectMany(uploaded => uploaded)];
+        foreach (WorkBook book in all.Select(upload => BookOf(upload.Work)).Distinct())
+            book.RaiseChanged();
+        return all;
+
+        async Task<List<Upload>> SendQueuesAsync()
+        {
+            List<Upload> uploaded = [];
+            while (queues.TryDequeue(out CapturedWork[]? queue))
+            foreach (CapturedWork item in queue)
+            {
+                if (Volatile.Read(ref isStopped) || !mayGoOn())
+                    return uploaded;
+
+                // The rep can open one for changes while others are sent.
+                if (item.State != WorkState.Ready)
+                    continue;
+
+                item.SentDuring = Snapshot?.Id;
+                UploadResult result = await BookOf(item).SendAsync(item, () => uploads.SendAsync(item, accessToken));
+                uploaded.Add(new Upload(item, result.Status));
+                if (FindStop(uploaded) is not null)
+                    Volatile.Write(ref isStopped, true);
+            }
+
+            return uploaded;
+        }
+    }
+
+    /// <summary>
+    ///     Why nothing more can be sent, or null. What the server said about the account counts over a connection that was
+    ///     lost at the same time.
+    /// </summary>
+    private static UploadStatus? FindStop(List<Upload> sent) =>
+        new UploadStatus?[] { UploadStatus.NotAllowed, UploadStatus.SignInAgain, UploadStatus.NoConnection }
+            .FirstOrDefault(stop => sent.Exists(upload => upload.Status == stop));
 
     /// <summary>Reads the customers' requests again. When that fails, the rep sees the earlier ones.</summary>
     private async Task ReadRequestsAsync(TabletSession session)
@@ -427,8 +492,8 @@ public sealed class TabletDay(
     }
 
     /// <summary>
-    ///     Sends what the rep saved, one by one, and then downloads their day, which so has what was just sent. A problem
-    ///     with the day never undoes what was sent.
+    ///     Sends what the rep saved, stage by stage, and then downloads their day, which so has what was just sent. A
+    ///     problem with the day never undoes what was sent.
     /// </summary>
     private async Task SendAndDownloadAsync()
     {
@@ -437,51 +502,40 @@ public sealed class TabletDay(
         foreach (WorkBook book in _books)
             await book.ForgetSentAsync();
 
-        CapturedWork[] ready = Ready;
+        CapturedWork[][] stages = [.. _stages.Select(books => books.SelectMany(book => book.WorkToSend).ToArray())];
+        int count = stages.Sum(stage => stage.Length), before = 0;
         List<CapturedWork> sent = [], refused = [], failed = [], waiting = [];
-        foreach ((int i, CapturedWork work) in ready.Index())
+        foreach (CapturedWork[] stage in stages.Where(stage => stage.Length > 0))
         {
+            // The same refresh token works once, so nothing else is under way now.
             if (!await RenewAsync())
                 return;
 
-            // The rep can open one for changes while others are sent.
-            if (work.State != WorkState.Ready)
-                continue;
-
             // The server would save it without its Lead, and keep that one open.
-            if (WaitsForLead(work))
-            {
-                waiting.Add(work);
-                continue;
-            }
-
-            Progress = $"Sending {i + 1} of {ready.Length}…";
+            waiting.AddRange(stage.Where(work => work.State == WorkState.Ready && WaitsForLead(work)));
+            Progress = stage.Length == 1
+                ? $"Sending {before + 1} of {count}…"
+                : $"Sending {before + 1}–{before + stage.Length} of {count}…";
+            before += stage.Length;
             Changed?.Invoke();
-            string token = Session!.AccessToken;
-            work.SentDuring = Snapshot?.Id;
-            UploadResult result = await BookOf(work).SendAsync(work, () => uploads.SendAsync(work, token));
-            switch (result.Status)
+            List<Upload> uploaded = await SendTogetherAsync(
+                stage.Except(waiting), Session!.AccessToken, () => !WindowExpired);
+            sent.AddRange(WorkWith(UploadStatus.Done));
+            refused.AddRange(WorkWith(UploadStatus.Refused));
+            failed.AddRange(WorkWith(UploadStatus.Failed));
+            switch (FindStop(uploaded))
             {
-                case UploadStatus.Done:
-                    sent.Add(work);
-                    break;
-                case UploadStatus.Refused:
-                    refused.Add(work);
-                    break;
-                case UploadStatus.Failed:
-                    failed.Add(work);
-                    break;
                 case UploadStatus.NotAllowed:
                     await CloseAccountAsync(sent);
                     return;
-                default:
+                case { } stop:
                     Message = Describe(
-                        result.Status == UploadStatus.SignInAgain
-                            ? DownloadStatus.SignInAgain
-                            : DownloadStatus.NoConnection,
-                        sent);
+                        stop == UploadStatus.SignInAgain ? DownloadStatus.SignInAgain : DownloadStatus.NoConnection, sent);
                     return;
             }
+
+            IEnumerable<CapturedWork> WorkWith(UploadStatus status) =>
+                uploaded.Where(upload => upload.Status == status).Select(upload => upload.Work);
         }
 
         Progress = "Syncing…";
@@ -493,30 +547,7 @@ public sealed class TabletDay(
             return;
         await ReadRequestsAsync(Session!);
 
-        if (refused.Count > 0)
-            Message = Message! with
-            {
-                Text = $"{Message.Text} {CapturedWork.Count(refused)} not accepted. See Unsent work.", IsProblem = true
-            };
-        if (failed.Count > 0)
-            Message = Message! with
-            {
-                Text = $"{Message.Text} {CapturedWork.Count(failed)} could not be sent. Sync again later.", IsProblem = true
-            };
-        if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
-            Message = Message! with
-            {
-                Text = $"{Message.Text} The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you " +
-                       "moved. See Schedule Conflicts in your Planner.",
-                IsProblem = true
-            };
-        if (waiting.Count > 0)
-            Message = Message! with
-            {
-                Text = $"{Message.Text} {CapturedWork.Count(waiting)} not sent yet, because the Lead has to go first. " +
-                       "See Unsent work.",
-                IsProblem = true
-            };
+        ReportUnsent(sent, refused, failed, waiting);
 
         async Task<bool> RenewAsync()
         {
@@ -545,6 +576,24 @@ public sealed class TabletDay(
 
             return !WindowExpired;
         }
+    }
+
+    /// <summary>Adds to what the app says about the Sync what the rep still has to look at.</summary>
+    /// <param name="waiting">What has to go after its Lead.</param>
+    private void ReportUnsent(
+        List<CapturedWork> sent, List<CapturedWork> refused, List<CapturedWork> failed, List<CapturedWork> waiting)
+    {
+        if (refused.Count > 0)
+            AddProblem($"{CapturedWork.Count(refused)} not accepted. See Unsent work.");
+        if (failed.Count > 0)
+            AddProblem($"{CapturedWork.Count(failed)} could not be sent. Sync again later.");
+        if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
+            AddProblem($"The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you moved. " +
+                "See Schedule Conflicts in your Planner.");
+        if (waiting.Count > 0)
+            AddProblem($"{CapturedWork.Count(waiting)} not sent yet, because the Lead has to go first. See Unsent work.");
+
+        void AddProblem(string text) => Message = Message! with { Text = $"{Message.Text} {text}", IsProblem = true };
     }
 
     private async Task DownloadAsync(IReadOnlyCollection<CapturedWork> sent)
@@ -613,7 +662,7 @@ public sealed class TabletDay(
         };
     }
 
-    /// <summary>What the next Sync sends, in the order in which it goes.</summary>
+    /// <summary>What the next Sync sends.</summary>
     private CapturedWork[] Ready => [.. _books.SelectMany(book => book.WorkToSend)];
 
     /// <summary>Whether something is a Prospect from a Lead that is still only on this tablet.</summary>

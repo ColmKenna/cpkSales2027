@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
@@ -173,8 +171,6 @@ public sealed partial class RepHomeTests(StaffSite site) : IClassFixture<StaffSi
         former.Roles = [];
         await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync(Page));
     }
-
-    private static string Short(DateOnly day) => day.ToString("ddd d MMM yyyy", CultureInfo.InvariantCulture);
 
     private static string Text(string html) =>
         TagsAndSpace().Replace(WebUtility.HtmlDecode(TagsAndSpace().Replace(html, " ")), " ");

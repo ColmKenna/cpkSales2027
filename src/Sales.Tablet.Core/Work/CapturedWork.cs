@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using Sales.Tablet.Core.Day;
 
@@ -75,6 +74,15 @@ public abstract class CapturedWork
     [JsonIgnore]
     public virtual bool GoesByItself => false;
 
+    /// <summary>
+    ///     Things with an equal one depend on their order, so each is only sent once there is an answer to the one that the
+    ///     rep saved before it. By default nothing shares one.
+    /// </summary>
+    [JsonIgnore] internal virtual object Queue => Id;
+
+    /// <summary>Lets one save at a time write its file.</summary>
+    [JsonIgnore] internal SemaphoreSlim Writing { get; } = new(1, 1);
+
     /// <summary>What a list calls it.</summary>
     [JsonIgnore] public abstract string Title { get; }
 
@@ -137,6 +145,9 @@ public abstract class LocationWork : CapturedWork
     public required string Place { get; init; }
 
     [JsonIgnore] public override string About => Location;
+
+    /// <summary>Of two of a kind at a Location, the server lets the one that arrives last count, such as for a merged order.</summary>
+    [JsonIgnore] internal override object Queue => (Kind, LocationId);
 
     internal static string PlaceOf(SnapshotLocation location) => location.Match.IsProspect
         ? $"{location.Town.Name}, Prospect"

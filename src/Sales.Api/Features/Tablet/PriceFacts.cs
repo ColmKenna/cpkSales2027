@@ -72,6 +72,24 @@ internal sealed record SpendFacts(decimal MinimumSpend, decimal Discount);
 /// <param name="OverridePrice">The lower price that the rep gives, or null.</param>
 internal sealed record BoughtLine(Guid ProductId, decimal Quantity, UnitOfMeasure Unit, decimal? OverridePrice);
 
+/// <summary>Indexes snapshot rows with the same first match as Array.Find.</summary>
+internal sealed class SnapshotIndex<TKey, TRow> where TKey : notnull where TRow : class
+{
+    private readonly Dictionary<TKey, TRow> _rows;
+
+    public SnapshotIndex(TRow[] source, Func<TRow, TKey> key)
+    {
+        Source = source;
+        _rows = new(source.Length);
+        foreach (TRow row in source)
+            _rows.TryAdd(key(row), row);
+    }
+
+    public TRow[] Source { get; }
+
+    public TRow? Find(TKey key) => _rows.GetValueOrDefault(key);
+}
+
 /// <summary>Works out what products cost a customer on a day, and which offers they earn, from a snapshot alone.</summary>
 /// <param name="find">Finds a product, or returns null when the rep may not see it.</param>
 /// <param name="tiers">Those of the customer.</param>
@@ -81,6 +99,10 @@ internal sealed class SnapshotPrices(
 {
     private readonly Dictionary<Guid, RepProduct?> _products = [];
 
+    private (TierFacts Tier, SnapshotIndex<Guid, TierProductFacts> Overrides)[] IndexedTiers =>
+        field ??= [.. tiers.Select(tier => (tier, new SnapshotIndex<Guid, TierProductFacts>(
+            tier.Products, row => row.ProductId)))];
+
     /// <summary>
     ///     How much the rep may give free of charge in the month of a day. The allowance starts afresh with each month, also
     ///     after a snapshot.
@@ -88,7 +110,7 @@ internal sealed class SnapshotPrices(
     /// <param name="takenAt">When the snapshot was taken, in the reps' local time.</param>
     /// <param name="remaining">What was left of the allowance then.</param>
     public static decimal FreeOn(DateOnly day, DateTimeOffset takenAt, decimal remaining, int perMonth) =>
-        (day.Year, day.Month) == (takenAt.Year, takenAt.Month) ? remaining : perMonth;
+        day.Year > takenAt.Year || (day.Year == takenAt.Year && day.Month > takenAt.Month) ? perMonth : remaining;
 
     /// <summary>Returns a product at the customer's prices, without its code and name.</summary>
     public RepProduct? Find(Guid productId)
@@ -199,9 +221,10 @@ internal sealed class SnapshotPrices(
 
     private RepProduct Price(ProductFacts product)
     {
-        CustomerPrice price = CustomerPrice.Choose(product.BasePrice, tiers.Select(tier =>
+        CustomerPrice price = CustomerPrice.Choose(product.BasePrice, IndexedTiers.Select(indexed =>
         {
-            TierProductFacts? own = Array.Find(tier.Products, row => row.ProductId == product.Id);
+            TierFacts tier = indexed.Tier;
+            TierProductFacts? own = indexed.Overrides.Find(product.Id);
             return new TierCandidate(tier.Name, TierPricing.Resolve(
                 product.BasePrice,
                 product.Unit,

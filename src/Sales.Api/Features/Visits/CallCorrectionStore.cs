@@ -95,21 +95,7 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
             bool wasVisit = call.Channel == CallChannel.InPerson;
             Apply(correction, call, outcomes);
             if (call.Channel == CallChannel.InPerson)
-            {
-                // It was a visit after all, or its outcome completes the campaign's visit after all. The other way round,
-                // a visit due that it completed stays done.
-                var day = DateOnly.FromDateTime(BusinessCalendar.ToLocal(call.CapturedAtUtc).DateTime);
-                int[] completing = [.. outcomes.Where(outcome => outcome.CompletesVisit).Select(outcome => outcome.CampaignId)];
-                List<VisitDue> made = completing.Length == 0
-                    ? []
-                    : await db.CampaignVisitsOn(locationId, day)
-                        .Where(due => completing.Contains(due.CampaignId!.Value))
-                        .ToListAsync(cancellationToken);
-                if (!wasVisit)
-                    made.AddRange(await db.VisitsMadeOn(locationId, day, call.OneOffVisitId).ToListAsync(cancellationToken));
-                foreach (VisitDue due in made)
-                    (due.State, due.CallId, due.MissedReason) = (VisitDueState.Done, call.Id, null);
-            }
+                await CompleteVisitsAsync(call, wasVisit, outcomes, cancellationToken);
 
             try
             {
@@ -122,6 +108,27 @@ internal sealed class CallCorrectionStore(OrderingDbContext db, RepProductStore 
                 // correction, refuses, or tries again.
             }
         }
+    }
+
+    /// <summary>
+    ///     Completes the visits due that a call made after all: all of that day when it was no visit before, and those of the
+    ///     campaigns whose outcome completes one. The other way round, a visit due that it completed stays done.
+    /// </summary>
+    /// <param name="wasVisit">Whether the call was a visit before the correction too.</param>
+    private async Task CompleteVisitsAsync(
+        Call call, bool wasVisit, List<CampaignOutcome> outcomes, CancellationToken cancellationToken)
+    {
+        DateOnly day = BusinessCalendar.DayOf(call.CapturedAtUtc);
+        int[] completing = [.. outcomes.Where(outcome => outcome.CompletesVisit).Select(outcome => outcome.CampaignId)];
+        List<VisitDue> made = completing.Length == 0
+            ? []
+            : await db.CampaignVisitsOn(call.LocationId, day)
+                .Where(due => completing.Contains(due.CampaignId!.Value))
+                .ToListAsync(cancellationToken);
+        if (!wasVisit)
+            made.AddRange(await db.VisitsMadeOn(call.LocationId, day, call.OneOffVisitId).ToListAsync(cancellationToken));
+        foreach (VisitDue due in made)
+            (due.State, due.CallId, due.MissedReason) = (VisitDueState.Done, call.Id, null);
     }
 
     private static bool IsAlreadyMade(CallCorrection correction, Call call) =>

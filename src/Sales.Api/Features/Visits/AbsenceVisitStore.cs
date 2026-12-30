@@ -94,52 +94,102 @@ internal sealed class AbsenceVisitStore(
     public async Task<IReadOnlyList<AffectedVisit>> ListAsync(
         int absenceId, string repId, DateOnly startsOn, DateOnly endsOn, CancellationToken cancellationToken = default)
     {
-        DateOnly today = _calendar.Today, lastDeadline = AbsenceRules.LastDeadline(endsOn);
-        IQueryable<VisitDue> held = db.VisitsHeldBy(repId);
-        IQueryable<VisitCover> otherCovers = db.CoversNow(today).Where(cover => cover.AbsenceId != absenceId);
+        DateOnly today = _calendar.Today;
+        var held = db.VisitsHeldBy(repId).Select(due => new HeldVisit
+        {
+            Due = due, AbsenceId = absenceId, RepId = repId, RepName = null, StartsOn = startsOn, EndsOn = endsOn
+        });
+        var rows = await ReadAffectedAsync(held, today, cancellationToken);
+        return rows.ConvertAll(row => row.Visit);
+    }
+
+    /// <summary>A decision belongs to the rep who holds the visit, even when somebody else covers it.</summary>
+    public async Task<IReadOnlyList<UndecidedVisit>> ListUndecidedAsync(
+        IQueryable<PlannedAbsence> absences, IQueryable<VisitDue> dues, CancellationToken cancellationToken)
+    {
+        DateOnly today = _calendar.Today;
+        var held =
+            from due in dues
+            where due.ScheduledOn == null || due.ScheduledOn < today
+            join owner in db.OwnersNow() on due.LocationId equals owner.Location.Id
+            join absence in absences on (due.RoutedToId ?? due.LeftWithId ?? owner.RepId) equals absence.RepId
+            select new HeldVisit
+            {
+                Due = due, AbsenceId = absence.Id, RepId = absence.RepId, RepName = absence.Rep.Name,
+                StartsOn = absence.StartsOn, EndsOn = absence.EndsOn
+            };
+        var rows = await ReadAffectedAsync(held, today, cancellationToken);
+        return [.. rows.Where(row => row.Visit.NeedsDecision)
+            .Select(row => new UndecidedVisit(row.AbsenceId, row.RepId, row.Visit))];
+    }
+
+    private sealed class HeldVisit
+    {
+        public required VisitDue Due { get; init; }
+        public required int AbsenceId { get; init; }
+        public required string RepId { get; init; }
+        public required string? RepName { get; init; }
+        public required DateOnly StartsOn { get; init; }
+        public required DateOnly EndsOn { get; init; }
+    }
+
+    private async Task<List<(int AbsenceId, string RepId, AffectedVisit Visit)>> ReadAffectedAsync(
+        IQueryable<HeldVisit> held, DateOnly today, CancellationToken cancellationToken)
+    {
+        IQueryable<VisitCover> covers = db.CoversNow(today);
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
         var rows = await (
-                from due in db.VisitDues.AsNoTracking()
-                where due.State == VisitDueState.Open && held.Any(own => own.Id == due.Id) &&
-                    !otherCovers.Any(cover => cover.VisitDueId == due.Id)
-                join own in db.AbsenceVisits.Where(visit => visit.AbsenceId == absenceId)
-                    on due.Id equals own.VisitDueId into decided
+                from absence in held
+                let due = absence.Due
+                where due.State == VisitDueState.Open &&
+                    !covers.Any(cover => cover.VisitDueId == due.Id && cover.AbsenceId != absence.AbsenceId)
+                join own in db.AbsenceVisits
+                    on new { absence.AbsenceId, VisitDueId = due.Id } equals new { own.AbsenceId, own.VisitDueId } into decided
                 from visit in decided.DefaultIfEmpty()
+                // Allow at most the following weekend in SQL. LastDeadline below decides the exact cutoff.
                 where visit.Decision != null ||
                     ((due.ScheduledOn == null || due.ScheduledOn < today) &&
-                        (visit != null || (due.EndsOn >= startsOn && due.EndsOn <= lastDeadline)))
+                        (visit != null || (due.EndsOn >= absence.StartsOn && due.EndsOn <= absence.EndsOn.AddDays(2))))
                 join location in db.Locations on due.LocationId equals location.Id
-                orderby due.ExtendedFrom ?? due.EndsOn, location.Name, due.Id
-                select new Candidate(
-                    due.Id,
-                    new LocationSummary(
-                        location.Id,
-                        location.Name,
-                        new TownSummary(
-                            location.TownId,
-                            location.Town.Name,
-                            location.Town.County.Name,
-                            location.Town.County.Region.Name),
-                        false),
-                    due.StartsOn,
-                    due.ExtendedFrom ?? due.EndsOn,
-                    db.AbsenceVisits
-                        .Where(other => other.VisitDueId == due.Id && other.AbsenceId != absenceId)
-                        .Max(other => other.ExtendedTo),
-                    visit == null ? null : visit.WasScheduledOn,
-                    due.ScheduledOn,
-                    visit == null ? null : visit.Decision,
-                    visit == null ? null : visit.ExtendedTo,
-                    visit == null ? null : visit.CoveringRepId,
-                    visit == null ? null : visit.CoveringRep!.Name,
-                    campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId),
-                    oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id)))
+                orderby absence.StartsOn, absence.RepName, absence.AbsenceId,
+                    due.ExtendedFrom ?? due.EndsOn, location.Name, due.Id
+                select new
+                {
+                    absence.AbsenceId, absence.RepId, absence.StartsOn, absence.EndsOn,
+                    Recorded = visit != null, Deadline = due.EndsOn,
+                    Visit = new Candidate(
+                        due.Id,
+                        new LocationSummary(
+                            location.Id,
+                            location.Name,
+                            new TownSummary(
+                                location.TownId,
+                                location.Town.Name,
+                                location.Town.County.Name,
+                                location.Town.County.Region.Name),
+                            false),
+                        due.StartsOn,
+                        due.ExtendedFrom ?? due.EndsOn,
+                        db.AbsenceVisits
+                            .Where(other => other.VisitDueId == due.Id && other.AbsenceId != absence.AbsenceId)
+                            .Max(other => other.ExtendedTo),
+                        visit == null ? null : visit.WasScheduledOn,
+                        due.ScheduledOn,
+                        visit == null ? null : visit.Decision,
+                        visit == null ? null : visit.ExtendedTo,
+                        visit == null ? null : visit.CoveringRepId,
+                        visit == null ? null : visit.CoveringRep!.Name,
+                        campaigns.FirstOrDefault(campaign => campaign.Id == due.CampaignId),
+                        oneOffs.FirstOrDefault(oneOff => oneOff.Id == due.Id))
+                })
             .ToListAsync(cancellationToken);
 
-        ILookup<string, (DateOnly, DateOnly)> daysOff =
-            await ReadDaysOffAsync([.. rows.Select(row => row.CoveringRepId).OfType<string>().Distinct()], cancellationToken);
-        return rows.ConvertAll(row => Describe(row, startsOn, endsOn, today, daysOff));
+        rows.RemoveAll(row => !row.Recorded && row.Deadline > AbsenceRules.LastDeadline(row.EndsOn));
+        ILookup<string, (DateOnly, DateOnly)> daysOff = await ReadDaysOffAsync(
+            [.. rows.Select(row => row.Visit.CoveringRepId).OfType<string>().Distinct()], cancellationToken);
+        return rows.ConvertAll(row => (row.AbsenceId, row.RepId,
+            Describe(row.Visit, row.StartsOn, row.EndsOn, today, daysOff)));
     }
 
     private sealed record Candidate(

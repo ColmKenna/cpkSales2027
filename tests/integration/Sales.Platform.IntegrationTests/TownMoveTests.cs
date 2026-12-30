@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
@@ -56,7 +55,7 @@ public sealed partial class TownMoveTests(StaffSite site) : IClassFixture<StaffS
         string town = $"/head-office/geography/towns/{setup.Arklow}";
         string preview = await ReadAsync(office, $"{town}/move?countyId={setup.Wexford}");
         Assert.Contains("1 Location moves to Wexford", preview);
-        await WithDbAsync(db => new CustomerStore(db).AddLocationAsync(setup.Customer, "Late", setup.Arklow));
+        await site.WithDbAsync(db => new CustomerStore(db).AddLocationAsync(setup.Customer, "Late", setup.Arklow));
 
         using HttpResponseMessage refused = await ConfirmAsync(office, town, preview);
         string html = WebUtility.HtmlDecode(await refused.Content.ReadAsStringAsync());
@@ -148,12 +147,6 @@ public sealed partial class TownMoveTests(StaffSite site) : IClassFixture<StaffS
     private static Task<HttpResponseMessage> ConfirmAsync(HttpClient office, string town, string html) =>
         PostAsync(office, $"{town}/move", html,
             [.. HiddenField().Matches(html).Select(field => (field.Groups[1].Value, field.Groups[2].Value))]);
-
-    private async Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
 
     /// <summary>Adds Arklow in Wicklow, which is Colm's, beside Wexford, which is Brian's.</summary>
     private async Task<Setup> AddAsync(int locations)

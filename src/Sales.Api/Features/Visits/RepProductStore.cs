@@ -181,16 +181,32 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     public async Task<IReadOnlyList<RepRange>> ReadAgreedRangesAsync(
         string? repId, int locationId, CancellationToken cancellationToken = default)
     {
-        IQueryable<ProductRange> ranges = RangesOf(repId);
-        return await db.AgreedRanges.AsNoTracking()
-            .Where(agreed => ranges.Any(range => range.Id == agreed.RangeId) &&
-                db.Locations.Any(branch => branch.MasterLocationId == agreed.MasterLocationId &&
-                    (branch.Id == locationId || agreed.MasterLocationId == locationId)))
-            .OrderBy(agreed => agreed.AgreedAtUtc)
-            .ThenBy(agreed => agreed.Range.NormalizedName)
-            .ThenBy(agreed => agreed.RangeId)
+        return await AgreedRangesFor(repId)
+            .Where(agreed => db.Locations.Any(branch => branch.MasterLocationId == agreed.MasterLocationId &&
+                (branch.Id == locationId || agreed.MasterLocationId == locationId)))
             .Select(agreed => new RepRange(agreed.RangeId, agreed.Range.Name))
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<ILookup<int, RepRange>> ReadAgreedRangesByMasterAsync(
+        string repId, int[] masterIds, CancellationToken cancellationToken)
+    {
+        var rows = await AgreedRangesFor(repId)
+            .Where(agreed => masterIds.Contains(agreed.MasterLocationId) &&
+                db.Locations.Any(branch => branch.MasterLocationId == agreed.MasterLocationId))
+            .Select(agreed => new { agreed.MasterLocationId, Range = new RepRange(agreed.RangeId, agreed.Range.Name) })
+            .ToListAsync(cancellationToken);
+        return rows.ToLookup(row => row.MasterLocationId, row => row.Range);
+    }
+
+    private IQueryable<AgreedRange> AgreedRangesFor(string? repId)
+    {
+        IQueryable<ProductRange> ranges = RangesOf(repId);
+        return db.AgreedRanges.AsNoTracking()
+            .Where(agreed => ranges.Any(range => range.Id == agreed.RangeId))
+            .OrderBy(agreed => agreed.AgreedAtUtc)
+            .ThenBy(agreed => agreed.Range.NormalizedName)
+            .ThenBy(agreed => agreed.RangeId);
     }
 
     internal static bool TryParseCursor(string? cursor, out RepProductCursor parsed)

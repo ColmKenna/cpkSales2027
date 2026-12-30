@@ -97,6 +97,12 @@ internal sealed class RepLocationStore(
     public const int RecentLimit = 10;
     private const int PageLimit = CursorPagination.DefaultPageLimit;
 
+    /// <summary>In which ways a rep can have locations besides owning them. They may still have none by it now.</summary>
+    private sealed record AssignmentKinds(bool HasSpecialist, bool HasCover, bool HasElsewhere)
+    {
+        public static readonly AssignmentKinds OnlyOwned = new(false, false, false);
+    }
+
     /// <summary>
     ///     Lists the locations that are assigned to the rep and whose name, town and customer together contain every word
     ///     of the search. Returns null when the location to continue after does not exist or is not assigned
@@ -106,44 +112,17 @@ internal sealed class RepLocationStore(
         string repId, string? search, int? afterLocationId, CancellationToken cancellationToken = default)
     {
         IQueryable<Location> owned = coverage.OwnedBy(repId);
-        var flags = await db.Reps.AsNoTracking()
+        AssignmentKinds? kinds = await db.Reps.AsNoTracking()
             .Where(r => r.Id == repId)
-            .Select(r => new
-            {
-                HasSpecialist = db.SpecialistAssignments.Any(a => a.RepId == r.Id && a.EndedAtUtc == null),
-                HasCover = db.AbsenceVisits.Any(v => v.Decision == AbsenceDecision.Cover && v.CoveringRepId == r.Id),
-                HasElsewhere = db.VisitDues.Any(due => due.LeftWithId == r.Id || due.RoutedToId == r.Id)
-            })
+            .Select(r => new AssignmentKinds(
+                db.SpecialistAssignments.Any(a => a.RepId == r.Id && a.EndedAtUtc == null),
+                db.AbsenceVisits.Any(v => v.Decision == AbsenceDecision.Cover && v.CoveringRepId == r.Id),
+                db.VisitDues.Any(due => due.LeftWithId == r.Id || due.RoutedToId == r.Id)))
             .SingleOrDefaultAsync(cancellationToken);
-        if (flags is null)
+        if (kinds is null)
             return afterLocationId.HasValue ? null : new RepLocationMatches([], null);
 
-        bool hasSpecialist = flags.HasSpecialist;
-        bool hasCover = flags.HasCover;
-        bool hasElsewhere = flags.HasElsewhere;
-        IQueryable<Location> assigned = owned;
-        if (hasSpecialist)
-            assigned = assigned.Union(db.SpecialistLocations(repId));
-        if (hasCover)
-        {
-            IQueryable<Location> covered =
-                from cover in db.CoversNow(calendar.Today)
-                where cover.RepId == repId
-                join location in db.Locations.AsNoTracking() on cover.LocationId equals location.Id
-                select location;
-            assigned = assigned.Union(covered);
-        }
-        if (hasElsewhere)
-        {
-            IQueryable<Location> elsewhere =
-                from due in db.VisitsElsewhere(repId, calendar.Today)
-                join location in db.Locations.AsNoTracking() on due.LocationId equals location.Id
-                select location;
-            assigned = assigned.Union(elsewhere);
-        }
-        // The location of a prospect that turned out to be another one is closed, and its calls and orders are there.
-        assigned = assigned
-            .Where(l => !l.Customer.IsProspect || l.PermanentClosures.All(c => c.ReopenedAtUtc != null));
+        IQueryable<Location> assigned = Findable(AssignedTo(repId, owned, kinds));
         IQueryable<Location> locations = assigned;
         foreach (string word in SearchWords.Split(search))
             locations = locations.Where(l =>
@@ -169,81 +148,106 @@ internal sealed class RepLocationStore(
             .ToListAsync(cancellationToken);
         int? next = CursorPagination.TrimLookahead(rows, PageLimit) ? rows[^1].Id : null;
 
-        if ((hasSpecialist || hasCover || hasElsewhere) && rows.Count > 0)
-        {
-            int[] pageIds = [.. rows.Select(row => row.Id)];
-            HashSet<int> specialistOnlyIds = [];
-            if (hasSpecialist)
-            {
-                HashSet<int> ownedIds =
-                [
-                    .. await owned
-                        .Where(l => pageIds.Contains(l.Id))
-                        .Select(l => l.Id)
-                        .ToListAsync(cancellationToken)
-                ];
-                if (hasCover || hasElsewhere)
-                {
-                    List<int> matchedIds = await db.SpecialistMatchesNow()
-                        .Where(match => match.RepId == repId && pageIds.Contains(match.LocationId))
-                        .Select(match => match.LocationId)
-                        .Distinct()
-                        .ToListAsync(cancellationToken);
-                    specialistOnlyIds = [.. matchedIds.Where(id => !ownedIds.Contains(id))];
-                }
-                else
-                {
-                    specialistOnlyIds = [.. pageIds.Where(id => !ownedIds.Contains(id))];
-                }
-            }
-
-            Dictionary<int, string> coversByLocation = [];
-            if (hasCover)
-            {
-                var coverRows = await db.CoversNow(calendar.Today)
-                    .Where(cover => cover.RepId == repId && pageIds.Contains(cover.LocationId))
-                    .Select(cover => new { cover.LocationId, cover.AbsentRepName })
-                    .ToListAsync(cancellationToken);
-                foreach (var cover in coverRows)
-                    coversByLocation.TryAdd(cover.LocationId, cover.AbsentRepName);
-            }
-
-            HashSet<int> leftIds = [];
-            if (hasElsewhere)
-            {
-                leftIds =
-                [
-                    .. await db.LeftVisits(repId, calendar.Today)
-                        .Where(due => pageIds.Contains(due.LocationId))
-                        .Select(due => due.LocationId)
-                        .Distinct()
-                        .ToListAsync(cancellationToken)
-                ];
-            }
-
-            for (int i = 0; i < rows.Count; i++)
-            {
-                bool isSpecialist = specialistOnlyIds.Contains(rows[i].Id);
-                coversByLocation.TryGetValue(rows[i].Id, out string? coveringFor);
-                bool isFinishing = leftIds.Contains(rows[i].Id);
-                if (isSpecialist || coveringFor is not null || isFinishing)
-                    rows[i] = rows[i] with
-                    {
-                        IsSpecialist = isSpecialist,
-                        CoveringFor = coveringFor,
-                        IsFinishing = isFinishing
-                    };
-            }
-        }
-
+        if (kinds != AssignmentKinds.OnlyOwned && rows.Count > 0)
+            await MarkAsync(rows, repId, owned, kinds, cancellationToken);
         return new RepLocationMatches(rows, next);
     }
 
+    /// <summary>
+    ///     The same locations as <see cref="CoverageStore.AssignedTo" />, but the query leaves out each way that the rep
+    ///     can't have any by, so that it stays small for a rep who only has their own.
+    /// </summary>
+    private IQueryable<Location> AssignedTo(string repId, IQueryable<Location> owned, AssignmentKinds kinds)
+    {
+        IQueryable<Location> assigned = owned;
+        if (kinds.HasSpecialist)
+            assigned = assigned.Union(db.SpecialistLocations(repId));
+        if (kinds.HasCover)
+            assigned = assigned.Union(
+                from cover in db.CoversNow(calendar.Today)
+                where cover.RepId == repId
+                join location in db.Locations.AsNoTracking() on cover.LocationId equals location.Id
+                select location);
+        if (kinds.HasElsewhere)
+            assigned = assigned.Union(
+                from due in db.VisitsElsewhere(repId, calendar.Today)
+                join location in db.Locations.AsNoTracking() on due.LocationId equals location.Id
+                select location);
+        return assigned;
+    }
+
+    /// <summary>Says of the locations on a page why the rep has them, where it is not that they own them.</summary>
+    private async Task MarkAsync(
+        List<RepLocationMatch> rows,
+        string repId,
+        IQueryable<Location> owned,
+        AssignmentKinds kinds,
+        CancellationToken cancellationToken)
+    {
+        int[] pageIds = [.. rows.Select(row => row.Id)];
+        HashSet<int> specialistIds = kinds.HasSpecialist
+            ? await FindSpecialistOnlyAsync(pageIds, repId, owned, kinds, cancellationToken)
+            : [];
+        Dictionary<int, string> covers = [];
+        if (kinds.HasCover)
+        {
+            var found = await db.CoversNow(calendar.Today)
+                .Where(cover => cover.RepId == repId && pageIds.Contains(cover.LocationId))
+                .Select(cover => new { cover.LocationId, cover.AbsentRepName })
+                .ToListAsync(cancellationToken);
+            foreach (var cover in found)
+                covers.TryAdd(cover.LocationId, cover.AbsentRepName);
+        }
+
+        HashSet<int> leftIds = kinds.HasElsewhere
+            ?
+            [
+                .. await db.LeftVisits(repId, calendar.Today)
+                    .Where(due => pageIds.Contains(due.LocationId))
+                    .Select(due => due.LocationId)
+                    .Distinct()
+                    .ToListAsync(cancellationToken)
+            ]
+            : [];
+        for (int i = 0; i < rows.Count; i++)
+            rows[i] = rows[i] with
+            {
+                IsSpecialist = specialistIds.Contains(rows[i].Id),
+                CoveringFor = covers.GetValueOrDefault(rows[i].Id),
+                IsFinishing = leftIds.Contains(rows[i].Id)
+            };
+    }
+
+    /// <summary>Finds the locations on a page that the rep is a specialist for and does not own.</summary>
+    private async Task<HashSet<int>> FindSpecialistOnlyAsync(
+        int[] pageIds,
+        string repId,
+        IQueryable<Location> owned,
+        AssignmentKinds kinds,
+        CancellationToken cancellationToken)
+    {
+        List<int> ownedIds = await owned
+            .Where(l => pageIds.Contains(l.Id))
+            .Select(l => l.Id)
+            .ToListAsync(cancellationToken);
+
+        // Without covers and visits elsewhere, one that the rep does not own is there for no other reason.
+        IEnumerable<int> matchedIds = kinds is { HasCover: false, HasElsewhere: false }
+            ? pageIds
+            : await db.SpecialistMatchesNow()
+                .Where(match => match.RepId == repId && pageIds.Contains(match.LocationId))
+                .Select(match => match.LocationId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+        return [.. matchedIds.Except(ownedIds)];
+    }
+
+    // The location of a prospect that turned out to be another one is closed, and its calls and orders are there.
+    private static IQueryable<Location> Findable(IQueryable<Location> assigned) =>
+        assigned.Where(l => !l.Customer.IsProspect || l.PermanentClosures.All(c => c.ReopenedAtUtc != null));
+
     /// <summary>The locations that a rep can find by searching.</summary>
-    public IQueryable<Location> SearchableBy(string repId) =>
-        // The location of a prospect that turned out to be another one is closed, and its calls and orders are there.
-        coverage.AssignedTo(repId)
-            .Where(l => !l.Customer.IsProspect || l.PermanentClosures.All(c => c.ReopenedAtUtc != null));
+    public IQueryable<Location> SearchableBy(string repId) => Findable(coverage.AssignedTo(repId));
 
     /// <param name="locations">Some of those in <see cref="SearchableBy" />.</param>
     public IQueryable<RepLocationMatch> Describe(IQueryable<Location> locations, string repId)

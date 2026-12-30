@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -12,13 +14,14 @@ namespace Sales.Api.UnitTests;
 ///     Fiona looks after Leinster, where Aoife has two shops. Colm has one in Munster. A third shop in Leinster has no rep.
 ///     It is Thursday 8 October.
 /// </summary>
-public sealed class TeamVisitStoreTests : IAsyncLifetime
+public sealed class TeamVisitStoreTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
+    private readonly VisitReads _reads = new();
     private OrderingTestDatabase _database = null!;
     private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
@@ -31,7 +34,7 @@ public sealed class TeamVisitStoreTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        _db = _database.CreateContext(_reads);
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         var workingDays = new RepWorkingDayStore(_db, reps);
@@ -213,6 +216,172 @@ public sealed class TeamVisitStoreTests : IAsyncLifetime
         Assert.Equal(420, Assert.Single((await ReadAsync(Aoife.Id)).OverDays).WorkingDayMinutes);
         await _db.PlannedAbsences.ExecuteUpdateAsync(absence => absence.SetProperty(a => a.MinutesOff, (int?)null));
         Assert.Empty((await ReadAsync(Aoife.Id)).OverDays);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheSameOverview_When_OtherAreasHaveManyAbsences()
+    {
+        // Friday off also affects a Sunday deadline, but not the following Monday.
+        await AddAsync(_rathdrum, Oct(5), Oct(18));
+        await AddAsync(_arklow, Oct(5), Oct(19));
+        await _absences.RecordAsync(Aoife, new AbsentDays(Oct(16), Oct(16), null), null, Fiona);
+        int[] reads = await MeasureAsync(1);
+        int[] repReads = await DetailReadsAsync(Aoife.Id, null);
+        int[] regionReads = await DetailReadsAsync(null, _leinster);
+
+        for (int i = 0; i < 20; i++)
+        {
+            DateOnly day = Oct(12).AddDays(i * 7);
+            _db.PlannedAbsences.Add(new PlannedAbsence
+            {
+                RepId = Colm.Id, StartsOn = day, EndsOn = day,
+                ChangedById = Fiona, ChangedAtUtc = _clock.GetUtcNow()
+            });
+            _db.VisitDues.Add(new VisitDue
+            {
+                LocationId = _cobh, StartsOn = day, EndsOn = day, State = VisitDueState.Open
+            });
+        }
+        await _db.SaveChangesAsync();
+        Assert.Equal(reads, await MeasureAsync(21));
+        Assert.Equal(repReads, await DetailReadsAsync(Aoife.Id, null));
+        Assert.Equal(regionReads, await DetailReadsAsync(null, _leinster));
+
+        // Even when all 21 absences are visible, their visits come back in the same number of commands.
+        _reads.Commands.Clear();
+        TeamVisitOverview all = await _store.SummarizeAsync(Fiona, false, everywhere: true);
+        Assert.Equal(21, all.Rows.Sum(row => row.ToDecide));
+        Assert.Equal(reads.Length, _reads.Commands.Count);
+
+        async Task<int[]> MeasureAsync(int absences)
+        {
+            _reads.Commands.Clear();
+            TeamVisitOverview overview = await _store.SummarizeAsync(Fiona, false, false);
+            Assert.Equal(1, overview.Unassigned);
+            Assert.Equal([Row(Aoife, toDecide: 1, dueSoon: 2)], overview.Rows);
+            Assert.Equal(0, _reads.CountQueries);
+            output.WriteLine($"{absences} absences: {_reads.Commands.Count} commands, {_reads.CountQueries} COUNT queries");
+            return _reads.ReadCounts();
+        }
+
+        async Task<int[]> DetailReadsAsync(string? repId, int? regionId)
+        {
+            _reads.Commands.Clear();
+            TeamVisitDetails details = (await _store.ReadAsync(Fiona, repId, regionId, everywhere: true))!;
+            Assert.Equal(_rathdrum, Assert.Single(details.ToDecide).Visit.LocationId);
+            return _reads.ReadCounts();
+        }
+    }
+
+    [Fact]
+    public async Task Should_ReadNoExtraRows_When_OtherRepsOrOtherDaysHaveOutsideStops()
+    {
+        await AddAsync(_rathdrum, Oct(5), Oct(18), Oct(12), 240);
+        int[] overview = await ReadsAsync(overview: true);
+        int[] region = await ReadsAsync(overview: false);
+
+        await AddAsync(_cobh, Oct(5), Oct(18), Oct(12), 600);
+        int otherDay = await AddAsync(_cobh, Oct(6), Oct(18), Oct(13), 600);
+        await _db.VisitDues.Where(due => due.Id == otherDay)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(due => due.LeftWithId, Aoife.Id));
+        await new RepWorkingDayStore(_db, new RepStore(_db)).SetAsync(Colm, new WorkingDay(360, 20));
+
+        Assert.Equal(overview, await ReadsAsync(overview: true));
+        Assert.Equal(region, await ReadsAsync(overview: false));
+
+        async Task<int[]> ReadsAsync(bool overview)
+        {
+            _reads.Commands.Clear();
+            if (overview)
+                Assert.Equal([Row(Aoife, dueSoon: 1)], await CountAsync());
+            else
+                Assert.Empty((await _store.ReadAsync(Fiona, null, _leinster, everywhere: true))!.OverDays);
+            return _reads.ReadCounts();
+        }
+    }
+
+    [Fact]
+    public async Task Should_ReadOnlyTheSelectedRepsStops_EvenAtTheSameLocation()
+    {
+        await AddAsync(_rathdrum, Oct(5), Oct(18), Oct(12), 240);
+        int[] before = await ReadAoifeAsync();
+
+        int other = await AddAsync(_rathdrum, Sep(21), Oct(4), Oct(12), 600);
+        await _db.VisitDues.Where(due => due.Id == other)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(due => due.LeftWithId, Colm.Id));
+        await AddAsync(_cobh, Oct(5), Oct(18), Oct(12), 300);
+        Assert.Equal(before, await ReadAoifeAsync());
+        TeamVisitDetails colm = await ReadAsync(Colm.Id);
+        Assert.Equal(_rathdrum, Assert.Single(colm.Handovers).Visit.LocationId);
+        Assert.Equal([new OverDay("Colm", Oct(12), 930, 480, 0)], colm.OverDays);
+
+        async Task<int[]> ReadAoifeAsync()
+        {
+            _reads.Commands.Clear();
+            TeamVisitDetails details = await ReadAsync(Aoife.Id);
+            Assert.Empty(details.Handovers);
+            Assert.Empty(details.OverDays);
+            Assert.Equal(_rathdrum, Assert.Single(details.DueSoon).LocationId);
+            return _reads.ReadCounts();
+        }
+    }
+
+    [Fact]
+    public async Task Should_SkipAbsencesAndCapacity_When_ReadingUnassignedVisits()
+    {
+        await AddAsync(_rathdrum, Oct(5), Oct(18), Oct(12), 600);
+        await AddAsync(_nobodys, Oct(5), Oct(18));
+        await _absences.RecordAsync(Aoife, new AbsentDays(Oct(16), Oct(16), null), null, Fiona);
+
+        _reads.Commands.Clear();
+        TeamVisitDetails details = await ReadAsync(null);
+
+        Assert.Equal(_nobodys, Assert.Single(details.DueSoon).LocationId);
+        Assert.Empty(details.ToDecide);
+        Assert.Empty(details.OverDays);
+        Assert.DoesNotContain(_reads.Commands, command => command.Sql.Contains("PlannedAbsences") ||
+            command.Sql.Contains("LocationVisitPlans") || command.Sql.Contains("WorkingDayMinutes"));
+    }
+
+    [Fact]
+    public async Task Should_CountTheWholeDayForTheCoveringRep_AndReturnTheDecisionToTheAbsentRep()
+    {
+        int visit = await AddAsync(_rathdrum, Oct(8), Oct(16));
+        var days = new AbsentDays(Oct(12), Oct(16), null);
+        await _absences.RecordAsync(Aoife, days, null, Fiona);
+        int absence = await _db.PlannedAbsences.Select(a => a.Id).SingleAsync();
+        await _decisions.DecideAsync(
+            absence, days, [visit], new VisitDecision(AbsenceDecision.Cover, CoveringRep: Colm), false, Fiona);
+        await _db.VisitDues.Where(due => due.Id == visit).ExecuteUpdateAsync(setters => setters
+            .SetProperty(due => due.ScheduledOn, Oct(12)).SetProperty(due => due.Minutes, 220));
+        await AddAsync(_cobh, Oct(5), Oct(18), Oct(12), 240);
+        await AddAsync(_cobh, Oct(6), Oct(18), Oct(13), 600);
+
+        OverDay over = new("Colm", Oct(12), 490, 480, 0);
+        Assert.Equal([over], (await ReadAsync(Colm.Id)).OverDays);
+        Assert.Equal([over], (await _store.ReadAsync(Fiona, null, _leinster, everywhere: true))!.OverDays);
+        Assert.Empty((await ReadAsync(Aoife.Id)).OverDays);
+
+        await _db.VisitDues.Where(due => due.Id == visit)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(due => due.ScheduledOn, (DateOnly?)null));
+        await _absences.RecordAsync(Colm, new AbsentDays(Oct(8), Oct(16), null), null, Fiona);
+        Assert.Equal(absence, Assert.Single((await ReadAsync(Aoife.Id)).ToDecide).AbsenceId);
+        Assert.Empty((await ReadAsync(Colm.Id)).ToDecide);
+        Assert.Equal(_rathdrum, Assert.Single((await ReadAsync(Colm.Id)).DueSoon).LocationId);
+    }
+
+    private sealed class VisitReads : DbCommandInterceptor
+    {
+        public List<(string Sql, int Reads)> Commands { get; } = [];
+        public int CountQueries => Commands.Count(command => command.Sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
+        public int[] ReadCounts() => [.. Commands.Select(command => command.Reads)];
+
+        public override InterceptionResult DataReaderDisposing(
+            DbCommand command, DataReaderDisposingEventData eventData, InterceptionResult result)
+        {
+            Commands.Add((command.CommandText, eventData.ReadCount));
+            return result;
+        }
     }
 
     private static DateOnly Sep(int day) => new(2026, 9, day);

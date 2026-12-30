@@ -76,19 +76,9 @@ internal static class BuyerOrderHistory
             return null;
 
         IQueryable<LocationOrder> visible = Visible(db, account);
-        IQueryable<LocationOrder> firsts = visible;
-        if (locationId is not null)
-        {
-            firsts = firsts.Where(o => o.LocationId == locationId);
-        }
-        else
-        {
-            // Orders that were made together are where the last placed of them is. A rep submits them one at a time.
-            firsts = firsts.Where(o => o.SplitFromId == null || !visible.Any(other =>
-                other.OrderedById == o.OrderedById && other.SplitFromId == o.SplitFromId &&
-                (other.SubmittedAtUtc > o.SubmittedAtUtc || (other.SubmittedAtUtc == o.SubmittedAtUtc && other.Id > o.Id))));
-        }
-
+        IQueryable<LocationOrder> firsts = locationId is null
+            ? LastOfEach(visible)
+            : visible.Where(o => o.LocationId == locationId);
         if (after is not null)
         {
             DateTimeOffset? last = await visible.Where(o => o.Id == after).Select(o => o.SubmittedAtUtc)
@@ -157,6 +147,15 @@ internal static class BuyerOrderHistory
             }),
             next);
     }
+
+    /// <summary>
+    ///     Leaves one of the orders that were made together: the last placed, which is where the list shows them. A rep
+    ///     submits them one at a time.
+    /// </summary>
+    private static IQueryable<LocationOrder> LastOfEach(IQueryable<LocationOrder> visible) =>
+        visible.Where(o => o.SplitFromId == null || !visible.Any(other =>
+            other.OrderedById == o.OrderedById && other.SplitFromId == o.SplitFromId &&
+            (other.SubmittedAtUtc > o.SubmittedAtUtc || (other.SubmittedAtUtc == o.SubmittedAtUtc && other.Id > o.Id))));
 
     private static async Task<Dictionary<int, (int Products, int Outstanding)>> CountPartsAsync(
         OrderingDbContext db, int[] orderIds, CancellationToken token)

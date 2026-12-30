@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -6,6 +7,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
@@ -13,8 +15,11 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class CapturedOrderTests : IAsyncLifetime
+public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetime
 {
+    private readonly SqlCaptureInterceptor _sql = new();
+    private SnapshotReader _reader = null!;
+    private int _unpacks;
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
@@ -39,7 +44,7 @@ public sealed class CapturedOrderTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        _db = _database.CreateContext(_sql);
         _calendar = new BusinessCalendar(_clock);
         _geography = new GeographyStore(_db);
         _reps = new RepStore(_db);
@@ -47,11 +52,14 @@ public sealed class CapturedOrderTests : IAsyncLifetime
         _repProducts = new RepProductStore(_db, _clock);
         _cutOff = TestCutOff.At(17, _clock);
         _orders = new DraftOrderStore(_db, _coverage, _repProducts, _cutOff, _clock);
-        _capturedOrders = new CapturedOrderStore(_db, _coverage, _repProducts, _orders, _cutOff, _clock);
+        _reader = new SnapshotReader(128L * 1024 * 1024, bytes =>
+        {
+            _unpacks++;
+            return SnapshotFacts.Unpack(bytes);
+        });
+        _capturedOrders = new CapturedOrderStore(_db, _coverage, _repProducts, _orders, _cutOff, _clock, _reader);
 
-        int region = (await _geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await _geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await _geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int town = await _geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's", town)).Location!.Id;
@@ -79,6 +87,7 @@ public sealed class CapturedOrderTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        _reader.Dispose();
         await _db.DisposeAsync();
         await _database.DisposeAsync();
     }
@@ -224,6 +233,188 @@ public sealed class CapturedOrderTests : IAsyncLifetime
         Assert.Null(acceptedOutcome.CutOffAt);
         Assert.Empty(acceptedOutcome.OffSaleIds);
         Assert.Empty(acceptedOutcome.OversoldIds);
+    }
+
+    [Theory]
+    [InlineData(2026, 7, 15, 2026, 7, 1, 0)]
+    [InlineData(2026, 6, 30, 2026, 7, 1, 0)]
+    [InlineData(2025, 12, 31, 2026, 1, 15, 0)]
+    [InlineData(2026, 8, 1, 2026, 7, 31, 5)]
+    [InlineData(2027, 1, 1, 2026, 12, 31, 5)]
+    public void Should_ResetFreeAllowanceOnlyInLaterMonth_When_EvaluatingSnapshotPricesFreeOn(
+        int dayYear, int dayMonth, int dayDay, int takenYear, int takenMonth, int takenDay, int expected)
+    {
+        var day = new DateOnly(dayYear, dayMonth, dayDay);
+        var takenAt = new DateTimeOffset(takenYear, takenMonth, takenDay, 10, 0, 0, TimeSpan.Zero);
+
+        Assert.Equal((decimal)expected, SnapshotPrices.FreeOn(day, takenAt, remaining: 0m, perMonth: 5));
+    }
+
+    [Fact]
+    public async Task Should_ClampPastMonthTimestampForFreeAllowanceAndGivenOn_When_SavingCapturedOrder()
+    {
+        SnapshotContent initial = await CreateSnapshotStore().TakeAsync(Colm);
+        CapturedOrder backdated = NewOrder(
+            Guid.NewGuid(),
+            initial.Id,
+            initial.TakenAt.AddMonths(-1),
+            null,
+            [new CapturedLine(_freeDiscontinuing, 5m, UnitOfMeasure.Each, 0m, IsFree: true)]);
+
+        CapturedOrderResult saved = await _capturedOrders.SaveAsync(_shop, Colm.Id, backdated);
+        Assert.Equal(CapturedOrderStatus.Saved, saved.Status);
+
+        DateOnly? givenOn = await _db.LocationOrderLines
+            .Where(line => line.OrderId == saved.OrderId && line.IsFree)
+            .Select(line => line.GivenOn)
+            .SingleAsync();
+        Assert.Equal<DateOnly?>(new DateOnly(2026, 7, 1), givenOn);
+
+        SnapshotContent exhausted = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.Equal(0m, exhausted.Pricing.FreeRemaining);
+
+        CapturedOrder bypass = NewOrder(
+            Guid.NewGuid(),
+            exhausted.Id,
+            exhausted.TakenAt.AddMonths(-1),
+            null,
+            [new CapturedLine(_freeDiscontinuing, 1m, UnitOfMeasure.Each, 0m, IsFree: true)]);
+        Assert.Equal(CapturedOrderStatus.DoesNotAddUp,
+            (await _capturedOrders.SaveAsync(_shop, Colm.Id, bypass)).Status);
+    }
+
+    [Fact]
+    public async Task Should_RejectFuturePromotionBeforeMidnight_And_AllowLegitimatePostMidnightOrder()
+    {
+        int customer = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.CustomerId).SingleAsync();
+        var promotion = new SpendThresholdPromotion
+        {
+            Name = "Starts tomorrow",
+            NormalizedName = "STARTS TOMORROW",
+            StartsOn = new DateOnly(2026, 7, 2),
+            MinimumSpend = 50m,
+            OrderDiscount = 5m,
+            CreatedAtUtc = Morning,
+            Customers = { new PromotionCustomer { CustomerId = customer } }
+        };
+        _db.Promotions.Add(promotion);
+        await _db.SaveChangesAsync();
+
+        // 22:00 UTC is 23:00 Ireland time on 2026-07-01.
+        _clock.SetUtcNow(new DateTimeOffset(2026, 7, 1, 22, 0, 0, TimeSpan.Zero));
+        SnapshotContent snapshot = await CreateSnapshotStore().TakeAsync(Colm);
+
+        // Before midnight (23:30 Ireland time), a future timestamp cannot claim tomorrow's promotion.
+        _clock.SetUtcNow(new DateTimeOffset(2026, 7, 1, 22, 30, 0, TimeSpan.Zero));
+        CapturedOrder early = new(
+            Guid.NewGuid(),
+            new OfflineCapture(snapshot.Id, new DateTimeOffset(2026, 7, 2, 1, 0, 0, TimeSpan.Zero)),
+            null,
+            [new CapturedLine(_paid, 6m, UnitOfMeasure.Each, 10m)],
+            [new ReviewedOffer(promotion.Id, 1m, 5m)],
+            [],
+            IsFlagged: false,
+            FlagNote: null);
+        Assert.Equal(CapturedOrderStatus.DoesNotAddUp,
+            (await _capturedOrders.SaveAsync(_shop, Colm.Id, early)).Status);
+
+        // After midnight (02:00 Ireland time on 2026-07-02), a legitimate post-midnight order succeeds.
+        _clock.SetUtcNow(new DateTimeOffset(2026, 7, 2, 1, 0, 0, TimeSpan.Zero));
+        CapturedOrder afterMidnight = early with
+        {
+            SubmissionId = Guid.NewGuid(),
+            Captured = new OfflineCapture(snapshot.Id, new DateTimeOffset(2026, 7, 2, 0, 30, 0, TimeSpan.Zero))
+        };
+        Assert.Equal(CapturedOrderStatus.Saved,
+            (await _capturedOrders.SaveAsync(_shop, Colm.Id, afterMidnight)).Status);
+    }
+
+    [Fact]
+    public async Task Should_ValidateOrdersAndRangeReviewsFromOneSnapshot()
+    {
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+        CountableProduct sample = content.Products.Single(product => product.Id == _paid);
+        CountableProduct[] extra = [.. Enumerable.Range(0, 1000).Select(_ => sample with { Id = Guid.NewGuid() })];
+        var id = Guid.NewGuid();
+        _db.RepSnapshots.Add(new RepSnapshot
+        {
+            Id = id, RepId = Colm.Id, TakenAtUtc = Morning, LocationIds = [_shop],
+            Prices = SnapshotFacts.Of(content with { Products = [.. content.Products, .. extra] }).Pack()
+        });
+        await _db.SaveChangesAsync();
+        var calls = new CallStore(_db, _coverage, _repProducts, _clock, _reader);
+        var order = NewOrder(Guid.NewGuid(), id, Morning, null, [new CapturedLine(_paid, 2, UnitOfMeasure.Each, 10)]);
+        var proposal = new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, null, [], [])
+        {
+            Captured = order.Captured, RangeChanges = [new RangeChange(999, RangeChangeKind.Assign)]
+        };
+        await MeasureAsync("order", 1, async () =>
+        {
+            CapturedOrderResult result = await _capturedOrders.SaveAsync(_shop, Colm.Id,
+                order with { SubmissionId = Guid.NewGuid() });
+            Assert.Equal(CapturedOrderStatus.Saved, result.Status);
+            CapturedOrderOutcome outcome = await _capturedOrders.ReadOutcomeAsync(result.OrderId!.Value, Colm.Id);
+            Assert.Equal(result.OrderId, outcome.Id);
+            Assert.Empty(outcome.Changes);
+            Assert.Empty(outcome.OffSaleIds);
+            Assert.Empty(outcome.OversoldIds);
+        });
+        await MeasureAsync("disallowed range proposal", 0, async () =>
+        {
+            SaveCallResult result = await calls.SaveAsync(_shop, Colm.Id, proposal with { SubmissionId = Guid.NewGuid() });
+            Assert.Equal(SaveCallStatus.RangesChanged, result.Status);
+        });
+
+        Assert.Equal(1, _unpacks);
+
+        async Task MeasureAsync(string label, int expectedReads, Func<Task> upload)
+        {
+            _sql.Commands.Clear();
+            await upload();
+            // SQLite completes synchronously. Report timings and allocations without machine-dependent thresholds.
+            double[] times = new double[20];
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < times.Length; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                await upload();
+                times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / times.Length;
+            int reads = _sql.Commands.Count(sql => sql.Contains("RepSnapshots"));
+            Assert.Equal(expectedReads, reads);
+            output.WriteLine($"{label}: {reads} snapshot queries including warmup, {bytes} bytes/upload, p95 {times.Order().ElementAt(18):F3} ms");
+        }
+    }
+
+    [Fact]
+    public async Task Should_ReadOnceForAColdProposalAndRespectLegacySnapshots()
+    {
+        var calls = new CallStore(_db, _coverage, _repProducts, _clock, _reader);
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+        var proposal = new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "Review", [], [])
+        {
+            Captured = new OfflineCapture(content.Id, Morning), RangeChanges = [new RangeChange(999, RangeChangeKind.Assign)]
+        };
+        _sql.Commands.Clear();
+        Assert.Equal(SaveCallStatus.RangesChanged, (await calls.SaveAsync(_shop, Colm.Id, proposal)).Status);
+        Assert.Equal(SaveCallStatus.NotInSnapshot, (await calls.SaveAsync(_otherShop, Colm.Id, proposal)).Status);
+        Assert.Equal(SaveCallStatus.NotInSnapshot, (await calls.SaveAsync(_shop, "other", proposal)).Status);
+        Assert.Single(_sql.Commands, sql => sql.Contains("RepSnapshots"));
+        Assert.Equal(1, _unpacks);
+
+        var legacy = new OfflineCapture(Guid.NewGuid(), Morning);
+        _db.RepSnapshots.Add(new RepSnapshot
+        {
+            Id = legacy.SnapshotId, RepId = Colm.Id, TakenAtUtc = Morning, LocationIds = [_shop]
+        });
+        await _db.SaveChangesAsync();
+        var call = proposal with { Captured = legacy };
+        Assert.Equal(SaveCallStatus.RangesChanged, (await calls.SaveAsync(_shop, Colm.Id, call)).Status);
+        Assert.Equal(SaveCallStatus.Saved, (await calls.SaveAsync(_shop, Colm.Id, call with { RangeChanges = [] })).Status);
+        CapturedOrder order = NewOrder(Guid.NewGuid(), legacy.SnapshotId, Morning, null, []);
+        Assert.Equal(CapturedOrderStatus.NotInSnapshot, (await _capturedOrders.SaveAsync(_shop, Colm.Id, order)).Status);
+        Assert.Equal(1, _unpacks);
     }
 
     private SnapshotStore CreateSnapshotStore()

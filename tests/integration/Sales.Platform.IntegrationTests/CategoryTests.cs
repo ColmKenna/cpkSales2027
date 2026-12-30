@@ -110,7 +110,9 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains($@"href=""{page}"">Leave the rest here</a>", asked);
 
         string move = Assert.Single(MoveForm().Matches(asked)).Groups[1].Value;
-        Assert.Contains("Tick at least one product to move.", await PostPageAsync(browser, move, html));
+        string nothing = await PostPageAsync(browser, move, html);
+        Assert.Contains("Tick at least one product to move.", nothing);
+        AssertInvalid("ProductIds", nothing);
         await AssertStatusAsync(HttpStatusCode.BadRequest, PostAsync(browser, move, html, ("ProductIds", "wrong")));
 
         (string, string)[] ticked =
@@ -137,7 +139,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
 
         string first = await ReadAsync(browser, $"{Page}/{parent}?addedId={child}");
-        string last = await ReadAsync(browser, NextPageLink().Match(first).Groups[1].Value);
+        string last = await ReadAsync(browser, NextPageLink(first));
 
         Assert.Contains("Only the products on this page are listed.", first);
         Assert.DoesNotContain("MANY product 51</label>", first);
@@ -301,6 +303,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         string action = Assert.Single(ReviewForm().Matches(review)).Groups[1].Value;
         string noneTicked = await PostPageAsync(browser, action, review);
         Assert.Contains("Tick at least one product to move.", noneTicked);
+        AssertInvalid("ProductIds", noneTicked);
         Assert.Contains("LOTION-012", noneTicked);
         Assert.Matches(@"id=""products-error""[^>]*autofocus", noneTicked); // It is far down the page.
         Assert.DoesNotContain("autofocus", review);
@@ -337,7 +340,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
         using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
 
         string first = await ReadAsync(browser, $"{Page}/{source}/products/move?destinationId={target}&filter=heap");
-        string last = await ReadAsync(browser, NextPageLink().Match(first).Groups[1].Value);
+        string last = await ReadAsync(browser, NextPageLink(first));
 
         Assert.Contains("201 products in Bulk pages match “heap”.", first);
         Assert.Contains("Only the products on this page are listed.", first);
@@ -391,7 +394,7 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
 
         string first = await browser.GetStringAsync($"{Page}/{category}");
         string last = await browser.GetStringAsync(
-            WebUtility.HtmlDecode(NextPageLink().Match(first).Groups[1].Value));
+            WebUtility.HtmlDecode(NextPageLink(first)));
 
         Assert.Equal(50, ProductSku().Count(first));
         Assert.Contains("<h1>Paged</h1>", last);
@@ -597,9 +600,6 @@ public sealed partial class CategoryTests(StaffSite site) : IClassFixture<StaffS
 
     [GeneratedRegex(@"<td class=""cell-wrap""><a href=""[^""]+"">([A-Z]+-\d{3})</a></td>")]
     private static partial Regex ProductSku();
-
-    [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]
-    private static partial Regex NextPageLink();
 
     private static string CategoryLink(string html, string name) =>
         Assert.Single(ChildLink().Matches(html), link => link.Groups[2].Value == name).Groups[1].Value;

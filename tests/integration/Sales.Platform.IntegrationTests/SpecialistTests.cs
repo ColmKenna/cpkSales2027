@@ -1,9 +1,5 @@
 using System.Net;
-using System.Net.Http.Json;
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 using static Sales.Platform.IntegrationTests.StaffForms;
@@ -16,9 +12,6 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
     private const string ListPage = "/manager/territories/specialists";
     private const string Page = $"{ListPage}/new";
 
-    [GeneratedRegex(@"<input type=""hidden"" name=""([\w\[\].]+)"" value=""([^""]*)""")]
-    private static partial Regex HiddenField();
-
     [Fact]
     public async Task Should_AddTheBrandToTheSpecialistsOrderPad_When_Attached()
     {
@@ -27,7 +20,7 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
         (int brand, string brandName) = await AddBrandAsync();
         string unique = Guid.NewGuid().ToString("N");
         Guid[] products = await site.AddProductsAsync($"Suncream {unique}", $"Bandage {unique}");
-        await WithDbAsync(db => db.CatalogItems.Where(item => item.Id == products[0])
+        await site.WithDbAsync(db => db.CatalogItems.Where(item => item.Id == products[0])
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.PrimaryBrandId, brand)));
         using HttpClient manager = Manager();
         using HttpClient rep = site.Browser(brian);
@@ -62,7 +55,7 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains($"Bandage {unique}", own);
 
         // Head Office can't delete the brand, although no other product has it once this one gives it up.
-        await WithDbAsync(db => db.CatalogItems.Where(item => item.Id == products[0])
+        await site.WithDbAsync(db => db.CatalogItems.Where(item => item.Id == products[0])
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.PrimaryBrandId, (int?)null)));
         using HttpClient headOffice = site.Browser(site.CreateAccount(["Head Office User"]));
         const string brands = "/head-office/product-lists?list=brands";
@@ -76,7 +69,7 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
         string orders = $"/api/v1/staff/rep/locations/{shop}/orders";
         var line = new { submissionId = Guid.NewGuid(), productId = products[0], quantity = 2 };
         await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync(orders, line));
-        string address = await WithDbAsync(async db => $"{ListPage}/" + await db.SpecialistAssignments
+        string address = await site.WithDbAsync(async db => $"{ListPage}/" + await db.SpecialistAssignments
             .Where(a => a.RepId == brian.Subject).Select(a => a.Id).SingleAsync());
         string question = await manager.GetStringAsync($"{address}?confirm=true");
         Assert.Contains("End this for Brian?", Text(question));
@@ -94,7 +87,7 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
         (_, int shop) = await site.AddRepAsync();
         (_, int other) = await site.AddRepAsync();
         StaffSite.Account brian = AddRep("Brian");
-        (int county, int region, int profile) = await WithDbAsync(async db =>
+        (int county, int region, int profile) = await site.WithDbAsync(async db =>
         {
             string name = $"Large pharmacy {Guid.NewGuid():N}";
             var large = new LocationProfile { Name = name, NormalizedName = name.ToUpperInvariant() };
@@ -165,7 +158,7 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
         brian.Roles = [];
         using HttpResponseMessage late = await PostAsync(manager, Page, preview, Hidden(preview));
         Assert.Contains("This person is no longer a rep.", Text(await late.Content.ReadAsStringAsync()));
-        Assert.False(await WithDbAsync(db => db.SpecialistAssignments.AnyAsync(a => a.RepId == brian.Subject)));
+        Assert.False(await site.WithDbAsync(db => db.SpecialistAssignments.AnyAsync(a => a.RepId == brian.Subject)));
 
         string[] eleven = [.. Enumerable.Range(0, 11).Select(i => $"Groups[{i}].Town")];
         using HttpResponseMessage many = await PostAsync(
@@ -224,14 +217,6 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
     private static async Task<string> PreviewAsync(HttpClient manager, params (string, string)[] fields) =>
         await PostPageAsync(manager, $"{Page}?handler=Preview", await manager.GetStringAsync(Page), fields);
 
-    /// <summary>The hidden fields of the form that confirms, which comes last.</summary>
-    private static (string, string)[] Hidden(string html) =>
-    [
-        .. HiddenField().Matches(html[html.IndexOf(@"id=""impact""", StringComparison.Ordinal)..])
-            .Where(field => !field.Groups[1].Value.StartsWith("__", StringComparison.Ordinal))
-            .Select(field => (field.Groups[1].Value, field.Groups[2].Value))
-    ];
-
     /// <summary>Confirms the preview and returns the text of the page that follows.</summary>
     private static async Task<string> ConfirmAsync(HttpClient manager, string preview)
     {
@@ -242,15 +227,9 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
         return text;
     }
 
-    private Task<(int Id, string Name)> AddBrandAsync() => WithDbAsync(async db =>
+    private Task<(int Id, string Name)> AddBrandAsync() => site.WithDbAsync(async db =>
     {
         string name = $"SunCo {Guid.NewGuid():N}";
         return ((await new ProductListStore(db).AddAsync(ProductListKind.Brands, name))!.Id, name);
     });
-
-    private async Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await action(scope.ServiceProvider.GetRequiredService<OrderingDbContext>());
-    }
 }

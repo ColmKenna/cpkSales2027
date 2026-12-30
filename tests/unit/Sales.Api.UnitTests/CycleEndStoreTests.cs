@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
@@ -9,14 +8,12 @@ using Sales.Api.Features.Visits;
 namespace Sales.Api.UnitTests;
 
 /// <summary>Colm owns the shop. The digest is that of Sunday 11 October.</summary>
-public sealed class CycleEndStoreTests : IAsyncLifetime
+public sealed class CycleEndStoreTests : OrderingTestBase
 {
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 11, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private CycleEndStore _digest = null!;
     private CallStore _calls = null!;
@@ -24,14 +21,11 @@ public sealed class CycleEndStoreTests : IAsyncLifetime
     private int _customer;
     private int _shop;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         _customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(_customer, "Murphy's", town)).Location!.Id;
@@ -40,12 +34,6 @@ public sealed class CycleEndStoreTests : IAsyncLifetime
         await AssignAsync(Colm, null);
         _digest = new CycleEndStore(_db, _clock);
         _calls = new CallStore(_db, _coverage, new RepProductStore(_db, _clock), _clock);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Theory]

@@ -34,10 +34,14 @@ internal static class RepTablet
 
     /// <summary>Takes an Order and saves it, as the rep does without a connection.</summary>
     public static CapturedOrder TakeOrder(
-        this RepSnapshot snapshot, int locationId, IEnumerable<TabletLine> lines, CapturedCall? call = null)
+        this RepSnapshot snapshot,
+        int locationId,
+        IEnumerable<TabletLine> lines,
+        CapturedCall? call = null,
+        DateOnly? on = null)
     {
         SnapshotLocation location = snapshot.FindLocation(locationId)!;
-        var prices = new LocationPrices(snapshot, location, Today);
+        var prices = new LocationPrices(snapshot, location, on ?? Today);
         var order = new CapturedOrder
         {
             Id = Guid.NewGuid(),

@@ -33,14 +33,7 @@ public sealed class ProductStockModel(HeadOfficeStockAllocationClient api) : Sta
 
     public async Task<IActionResult> OnPostOnHandAsync(CancellationToken cancellationToken)
     {
-        if (!decimal.TryParse(
-                OnHand?.Trim(),
-                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture,
-                out decimal quantity) ||
-            quantity < 0m ||
-            quantity > StockLimits.MaxOnHand ||
-            !Quantities.IsPrecise(quantity))
+        if (Units.Read(OnHand) is not (<= StockLimits.MaxOnHand and { } quantity))
         {
             ModelState.AddModelError(
                 nameof(OnHand),
@@ -65,14 +58,8 @@ public sealed class ProductStockModel(HeadOfficeStockAllocationClient api) : Sta
 
     public async Task<IActionResult> OnPostAddIncomingAsync(CancellationToken cancellationToken)
     {
-        if (!decimal.TryParse(
-                IncomingQuantity?.Trim(),
-                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture,
-                out decimal quantity) ||
-            quantity <= 0m ||
-            quantity > StockLimits.MaxIncomingQuantity ||
-            !Quantities.IsPrecise(quantity))
+        decimal? quantity = Units.Read(IncomingQuantity);
+        if (quantity is not (> 0m and <= StockLimits.MaxIncomingQuantity))
         {
             ModelState.AddModelError(
                 nameof(IncomingQuantity),
@@ -91,7 +78,7 @@ public sealed class ProductStockModel(HeadOfficeStockAllocationClient api) : Sta
             return await LoadAsync(cancellationToken);
 
         ApiCallResult<IncomingDeliveryDto> result = await ReadAccessAsync(
-            api.AddIncomingAsync(ProductId, quantity, ExpectedOn!.Value, note, cancellationToken));
+            api.AddIncomingAsync(ProductId, quantity!.Value, ExpectedOn!.Value, note, cancellationToken));
         if (result.StatusCode == HttpStatusCode.BadRequest)
         {
             ModelState.AddModelError(nameof(IncomingQuantity), "Enter a whole number for a product sold as Each.");

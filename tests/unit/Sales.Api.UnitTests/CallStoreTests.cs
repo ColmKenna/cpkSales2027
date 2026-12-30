@@ -9,13 +9,11 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class CallStoreTests : IAsyncLifetime
+public sealed class CallStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private CallStore _store = null!;
     private PlaceKey _shop;
@@ -24,14 +22,11 @@ public sealed class CallStoreTests : IAsyncLifetime
     private Guid _codeine;
     private int _group;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = await AddLocationAsync("Murphy's Pharmacy");
@@ -54,12 +49,6 @@ public sealed class CallStoreTests : IAsyncLifetime
 
         async Task<PlaceKey> AddLocationAsync(string name) => new(
             CoverageLevel.Location, (await customers.AddLocationAsync(customer, name, town)).Location!.Id);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

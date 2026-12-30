@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -10,7 +9,7 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RepRangeTargetStoreTests : IAsyncLifetime
+public sealed class RepRangeTargetStoreTests : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember[] SixReps =
@@ -24,16 +23,13 @@ public sealed class RepRangeTargetStoreTests : IAsyncLifetime
     ];
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2027, 4, 8, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private RepTargetStore _repStore = null!;
     private RepRangeTargetStore _rangeStore = null!;
     private int _summer2027, _winter2027, _archivedRange;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         var areas = new ManagedAreaStore(_db);
@@ -64,12 +60,6 @@ public sealed class RepRangeTargetStoreTests : IAsyncLifetime
         }
 
         Assert.True(await areas.SetAsync(Fiona, [new PlaceKey(CoverageLevel.Region, leinster)]));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

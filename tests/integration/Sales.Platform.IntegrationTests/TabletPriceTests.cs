@@ -1,19 +1,15 @@
 extern alias Tablet;
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
-using Sales.Api.Features.Directory;
 using Sales.Api.Features.Pricing;
-using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Day;
 using Tablet::Sales.Tablet.Core.Orders;
 using Tablet::Sales.Tablet.Core.Prices;
@@ -287,48 +283,42 @@ public sealed class TabletPriceTests(StaffSite site) : IClassFixture<StaffSite>
             created.StatusCode == HttpStatusCode.Created, $"{promotion}: {await created.Content.ReadAsStringAsync()}");
     }
 
-    private async Task<T> UseAsync<T>(Func<IServiceProvider, Task<T>> use)
-    {
-        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
-        return await use(scope.ServiceProvider);
-    }
-
-    private Task<int> FindCustomerAsync(int location) => UseAsync(services =>
+    private Task<int> FindCustomerAsync(int location) => site.RunInScopeAsync(services =>
         services.GetRequiredService<OrderingDbContext>().Locations
             .Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync());
 
-    private Task<Guid> AddProductAsync(string name, decimal price) => UseAsync(async services =>
+    private Task<Guid> AddProductAsync(string name, decimal price) => site.RunInScopeAsync(async services =>
         (await services.GetRequiredService<CatalogStore>()
             .TryAddAsync(name.ToUpperInvariant().Replace(' ', '-'), name, price)).Item!.Id);
 
-    private Task<int> MarkAsync(Guid product, ProductAvailability availability) => UseAsync(services =>
+    private Task<int> MarkAsync(Guid product, ProductAvailability availability) => site.RunInScopeAsync(services =>
         services.GetRequiredService<OrderingDbContext>().CatalogItems.Where(item => item.Id == product)
             .ExecuteUpdateAsync(item => item
                 .SetProperty(i => i.MarkedAs, availability)
                 .SetProperty(i => i.RunOutQuantity, availability == ProductAvailability.RunOut ? 3m : null)
                 .SetProperty(i => i.RunOutSinceUtc, availability == ProductAvailability.RunOut ? DateTimeOffset.UtcNow : null)));
 
-    private Task<int> AddTierAsync(string name, decimal? percentOff) => UseAsync(async services =>
+    private Task<int> AddTierAsync(string name, decimal? percentOff) => site.RunInScopeAsync(async services =>
         (await services.GetRequiredService<PriceTierStore>().AddAsync(name, percentOff))!.Id);
 
     private async Task SetTermsAsync(int tier, Guid product, TierTerms terms) => Assert.Equal(
         ChangePriceTierStatus.Saved,
-        await UseAsync(services => services.GetRequiredService<PriceTierStore>().SetTermsAsync(
+        await site.RunInScopeAsync(services => services.GetRequiredService<PriceTierStore>().SetTermsAsync(
             tier, [new TierTermsChange(product, terms, UnitOfMeasure.Each, TierTerms.None)])));
 
     private async Task SetTiersAsync(int customer, params int[] tiers) => Assert.Equal(
         SetCustomerPriceTiersStatus.Saved,
-        await UseAsync(services => services.GetRequiredService<CustomerPriceTierStore>().SetAsync(customer, tiers, [])));
+        await site.RunInScopeAsync(services => services.GetRequiredService<CustomerPriceTierStore>().SetAsync(customer, tiers, [])));
 
     private async Task AddBreakAsync(Guid product, decimal from, decimal price) => Assert.Equal(
         AddQuantityBreakStatus.Added,
-        (await UseAsync(services => services.GetRequiredService<QuantityBreakStore>()
+        (await site.RunInScopeAsync(services => services.GetRequiredService<QuantityBreakStore>()
             .AddAsync(product, from, price, UnitOfMeasure.Each))).Status);
 
-    private Task<int> AddRangeAsync(string name, params Guid[] products) => UseAsync(async services =>
+    private Task<int> AddRangeAsync(string name, params Guid[] products) => site.RunInScopeAsync(async services =>
         (await services.GetRequiredService<ProductRangeStore>().CreateAsync(name, products.ToHashSet())).Range!.Id);
 
-    private Task<bool> AllowAsync(StaffSite.Account rep, Allowances allowances) => UseAsync(async services =>
+    private Task<bool> AllowAsync(StaffSite.Account rep, Allowances allowances) => site.RunInScopeAsync(async services =>
     {
         await services.GetRequiredService<RepAllowanceStore>()
             .SetAsync(new StaffMember(rep.Subject, "Rep", null), allowances);

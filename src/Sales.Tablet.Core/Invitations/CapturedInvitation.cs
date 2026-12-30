@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Work;
@@ -21,6 +20,9 @@ public sealed class CapturedInvitation : LocationWork
     [JsonIgnore] public override string Page => $"invitations/{Id}";
     [JsonIgnore] internal override string WebsitePage => "rep/home";
     [JsonIgnore] public override bool GoesByItself => true;
+
+    /// <summary>Each is for another contact, also at the same Location.</summary>
+    [JsonIgnore] internal override object Queue => Id;
 
     /// <summary>There is nothing on it to change.</summary>
     [JsonIgnore] public override bool CanEdit => false;

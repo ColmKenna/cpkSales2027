@@ -5,16 +5,16 @@
 <div class="call-form">
     <ProblemList Kind="Call" Problems="_problems" />
     <section class="card">
-        <fieldset class="choices" aria-describedby="channel-error">
+        <fieldset class="choices">
             <legend>How did you make contact?</legend>
-            <label><input type="radio" name="Channel" id="channel-in-person" value="InPerson" checked="@Call.IsVisit" @onchange="() => SetAsync(() => Call.Channel = CapturedCall.InPerson)" /> In person</label>
-            <label><input type="radio" name="Channel" id="channel-phone" value="Phone" checked="@(Call.Channel == CapturedCall.Phone)" @onchange="() => SetAsync(() => Call.Channel = CapturedCall.Phone)" /> Phone</label>
+            <label><input type="radio" name="Channel" id="channel-in-person" value="InPerson" aria-describedby="channel-error" aria-invalid="@Invalid(nameof(Call.Channel))" checked="@Call.IsVisit" @onchange="() => SetAsync(() => Call.Channel = CapturedCall.InPerson)" /> In person</label>
+            <label><input type="radio" name="Channel" id="channel-phone" value="Phone" aria-describedby="channel-error" aria-invalid="@Invalid(nameof(Call.Channel))" checked="@(Call.Channel == CapturedCall.Phone)" @onchange="() => SetAsync(() => Call.Channel = CapturedCall.Phone)" /> Phone</label>
             <FieldProblem Id="channel-error" Text="@Problem(nameof(Call.Channel))" />
         </fieldset>
         <div class="field">
             <label for="pitch-notes">Pitch notes</label>
             <textarea id="pitch-notes" rows="5" maxlength="@CallLimits.MaxPitchNotesLength" aria-describedby="pitch-error"
-                      aria-invalid="@(Problem(nameof(Call.PitchNotes)) is null ? null : "true")"
+                      aria-invalid="@Invalid(nameof(Call.PitchNotes))"
                       @bind:event="oninput" @bind:get="Call.PitchNotes" @bind:set="value => SetAsync(() => Call.PitchNotes = value)"></textarea>
             <FieldProblem Id="pitch-error" Text="@Problem(nameof(Call.PitchNotes))" />
         </div>
@@ -22,7 +22,7 @@
     @if (Call.OneOffs.Length > 0)
     {
         <section class="card" id="visit-for">
-            <fieldset class="choices outcome-choice" aria-describedby="visit-for-error">
+            <fieldset class="choices outcome-choice">
                 <legend>What is this Call for?</legend>
                 <FieldProblem Id="visit-for-error" Text="@Problem(nameof(Call.VisitFor))" />
                 <p class="phone-only">A phone Call is not a visit, so every visit stays due.</p>
@@ -30,12 +30,12 @@
                 {
                     string value = $"{item.OneOff.Id}";
                     <label>
-                        <input type="radio" name="VisitFor" value="@value" checked="@(Call.VisitFor == value)" @onchange="() => SetAsync(() => Call.VisitFor = value)" />
+                        <input type="radio" name="VisitFor" value="@value" aria-describedby="visit-for-error" aria-invalid="@Invalid(nameof(Call.VisitFor))" checked="@(Call.VisitFor == value)" @onchange="() => SetAsync(() => Call.VisitFor = value)" />
                         <span>One-off visit@(item.OneOff.ReasonText is { } why ? $": {why}" : null) <small>@item.DueText<span class="in-person-only"> Only this visit is completed.</span></small></span>
                     </label>
                 }
                 <label>
-                    <input type="radio" name="VisitFor" value="@CapturedCall.UsualVisit" checked="@(Call.VisitFor == CapturedCall.UsualVisit)" @onchange="() => SetAsync(() => Call.VisitFor = CapturedCall.UsualVisit)" />
+                    <input type="radio" name="VisitFor" value="@CapturedCall.UsualVisit" aria-describedby="visit-for-error" aria-invalid="@Invalid(nameof(Call.VisitFor))" checked="@(Call.VisitFor == CapturedCall.UsualVisit)" @onchange="() => SetAsync(() => Call.VisitFor = CapturedCall.UsualVisit)" />
                     <span>The usual visit <small class="in-person-only">@(Call.OneOffs.Length == 1 ? "The one-off visit stays due." : "The one-off visits stay due.")</small></span>
                 </label>
             </fieldset>
@@ -198,6 +198,8 @@
     }
 
     private string? Problem(string field) => _problems.GetValueOrDefault(field);
+
+    private string? Invalid(string field) => _problems.ContainsKey(field) ? "true" : null;
 
     private Task SetAsync(Action change)
     {

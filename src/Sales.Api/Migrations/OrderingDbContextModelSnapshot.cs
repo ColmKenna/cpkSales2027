@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229172040_CoverRepOwnedLocations";
+    public override string LastMigrationId => "20261230141036_IndexStandingLocationPositions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2969,6 +2969,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasFilter("SubmissionId IS NOT NULL");
 
+                var index = b.HasIndex("LocationId", "CapturedAtUtc", "Id")
+                    .IsDescending(false, true, true)
+                    .HasFilter("RevertedAtUtc IS NULL");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "RevertedAtUtc", "RepId", "Latitude", "Longitude", "AccuracyMetres" });
+
                 b.ToTable("LocationPositions");
             });
 
@@ -3328,6 +3334,12 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("MoveId");
 
                 b.HasIndex("VisitDueId");
+
+                var index = b.HasIndex("MoveId", "VisitDueId")
+                    .HasDatabaseName("IX_ScheduleConflicts_Open")
+                    .HasFilter("EndedAtUtc IS NULL");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "EndedAtUtc", "Reason", "State", "StartsOn", "EndsOn", "ScheduledOn", "MakerId", "RaisedAtUtc" });
 
                 b.ToTable("ScheduleConflicts");
             });

@@ -18,6 +18,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Sales.Api;
 using Sales.Api.Auth;
+using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 using Sales.Web;
 using Sales.Web.Services;
@@ -107,7 +108,7 @@ public sealed class StaffSite : IAsyncLifetime
                 AddTestApiClient<ManagerClient>();
                 AddTestApiClient<RepClient>();
                 AddTestApiClient<CustomerAccessClient>();
-                AddTestApiClient<BuyerClient>(intercept: false);
+                AddTestApiClient<BuyerClient>();
                 AddTestApiClient<SalesPublicApiClient>(intercept: false);
             });
         });
@@ -116,7 +117,18 @@ public sealed class StaffSite : IAsyncLifetime
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
     internal IServiceProvider ApiServices => _api.Services;
 
-    /// <summary>Optional hook to observe, synchronize, or fault Sales.Api requests sent by authorized staff API clients.</summary>
+    /// <summary>Uses services of Sales.Api in a scope of their own, as each request does.</summary>
+    internal async Task<T> RunInScopeAsync<T>(Func<IServiceProvider, Task<T>> action)
+    {
+        await using AsyncServiceScope scope = ApiServices.CreateAsyncScope();
+        return await action(scope.ServiceProvider);
+    }
+
+    /// <summary>Uses the database of Sales.Api with a context of its own.</summary>
+    internal Task<T> WithDbAsync<T>(Func<OrderingDbContext, Task<T>> action) =>
+        RunInScopeAsync(services => action(services.GetRequiredService<OrderingDbContext>()));
+
+    /// <summary>Optional hook to observe, synchronize, or fault staff and buyer requests to Sales.Api.</summary>
     internal Func<HttpRequestMessage, CancellationToken, Func<Task<HttpResponseMessage>>, Task<HttpResponseMessage>>? ApiInterceptor { get; set; }
 
     public async ValueTask DisposeAsync()

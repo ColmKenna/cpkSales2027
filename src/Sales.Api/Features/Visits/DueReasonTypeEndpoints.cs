@@ -1,3 +1,4 @@
+using System.Diagnostics;
 namespace Sales.Api.Features.Visits;
 
 /// <summary>The endpoints a Sales Manager uses to maintain the Due Reason Types.</summary>
@@ -54,7 +55,8 @@ internal static class DueReasonTypeEndpoints
         {
             ChangeReasonTypeStatus.NotFound => Results.NotFound(),
             ChangeReasonTypeStatus.DuplicateName => Results.Conflict(),
-            _ => Results.Ok(result.Type)
+            ChangeReasonTypeStatus.Saved => Results.Ok(result.Type),
+            _ => throw new UnreachableException($"Unexpected {nameof(ChangeReasonTypeStatus)}: {result.Status}.")
         };
     }
 }

@@ -126,6 +126,21 @@ public sealed class CreatePromotionModel(
             return page;
         }
 
+        (decimal? buy, decimal? get, decimal? price, decimal? repeats) = ReadTerms(reward);
+        if (!ModelState.IsValid)
+            return page;
+
+        ApiCallResult<AddedPromotionDto> result = await ReadAccessAsync(Api.AddPromotionAsync(
+            new NewPromotionDto(
+                Name!, BuyProductId, BuyRangeId, buy!.Value, UnitToBuy, rewardId, get!.Value, reward.Measure.Unit, price,
+                (int?)repeats, Reach.ToDto(), AcceptedOverlaps),
+            cancellationToken));
+        return await FinishSaveAsync(result, page, cancellationToken, UnitChangedMessage);
+    }
+
+    /// <summary>Reads the numbers that were typed, and marks each that can't be saved.</summary>
+    private (decimal? Buy, decimal? Get, decimal? Price, decimal? Repeats) ReadTerms(CatalogItemDto reward)
+    {
         decimal? buy = Units.Read(BuyQuantity), get = Units.Read(GetQuantity), price = null, repeats = null;
         if (buy is not { } toBuy || !Quantities.IsBreak(toBuy, UnitToBuy == Units.Each))
             ModelState.AddModelError(nameof(BuyQuantity), UnitToBuy == Units.Each
@@ -149,15 +164,7 @@ public sealed class CreatePromotionModel(
                     $"Enter a whole number from 1 to {PromotionRules.MaxRepeats}, or leave it empty.");
         }
 
-        if (!ModelState.IsValid)
-            return page;
-
-        ApiCallResult<AddedPromotionDto> result = await ReadAccessAsync(Api.AddPromotionAsync(
-            new NewPromotionDto(
-                Name!, BuyProductId, BuyRangeId, buy!.Value, UnitToBuy, rewardId, get!.Value, reward.Measure.Unit, price,
-                (int?)repeats, Reach.ToDto(), AcceptedOverlaps),
-            cancellationToken));
-        return await FinishSaveAsync(result, page, cancellationToken, UnitChangedMessage);
+        return (buy, get, price, repeats);
     }
 
     private protected override async Task<IActionResult> LoadOfferAsync(CancellationToken cancellationToken)

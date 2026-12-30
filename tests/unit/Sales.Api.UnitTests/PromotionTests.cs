@@ -14,15 +14,13 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class PromotionTests : IAsyncLifetime
+public sealed class PromotionTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const LocationOrderState Pending = LocationOrderState.Pending;
     private static readonly DateTimeOffset Start = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
     private readonly FakeTimeProvider _clock = new(Start);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private DraftOrderStore _store = null!;
     private PromotionStore _promotions = null!;
     private int _customer;
@@ -31,14 +29,11 @@ public sealed class PromotionTests : IAsyncLifetime
     private Guid _spf50;
     private Guid _aftersun;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         _customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(_customer, "Murphy's Pharmacy", town)).Location!.Id;
@@ -55,12 +50,6 @@ public sealed class PromotionTests : IAsyncLifetime
             _db, coverage, new RepProductStore(_db, _clock), TestCutOff.At(17, _clock), _clock);
         await new RepAllowanceStore(_db, new RepStore(_db))
             .SetAsync(new StaffMember(Colm, "Colm", null), new Allowances(20m, 0));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -1161,6 +1150,31 @@ public sealed class PromotionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_CheckTheRewardsUnitBeforeAndAfter_When_ItsLineInAnotherUnitIsRemoved()
+    {
+        // The pair saves 1, and the offer that is added once the order is submitted is worth 16.
+        await SellByKilogramAsync(_aftersun);
+        Assert.Equal(AddPromotionStatus.Added, (await _promotions.AddBundleAsync("Pair", 19m,
+            [new(_spf50, 1m, UnitOfMeasure.Each), new(_aftersun, 1m, UnitOfMeasure.Kilogram)])).Status);
+        int order = await StartAsync(10m);
+        await SetAsync(order, _spf50, 1m);
+        Assert.Equal(DraftOrderStatus.Done, (await _store.SetLineAsync(new SetLineRequest(
+            _shop, Colm, order, new OrderEntry(_aftersun, 1m, UnitOfMeasure.Kilogram)))).Status);
+        await SubmitAsync(order);
+        await SellByAsync(_aftersun, UnitOfMeasure.Each);
+        await AddAsync();
+
+        DraftOrderResult result = await _store.RemoveLineAsync(_shop, Colm, order, _aftersun, Pending);
+
+        // The kilogram kept the free reward off the order until now, so that is a gain that makes up for the pair.
+        Assert.Equal(DraftOrderStatus.Done, result.Status);
+        Assert.Null(result.LostOffers);
+        Assert.Equal(
+            new[] { (_spf30, 10m, false), (_spf50, 1m, false), (_aftersun, 2m, true) }.ToHashSet(),
+            (await ReadStoredAsync(order)).ToHashSet());
+    }
+
+    [Fact]
     public async Task Should_NotNameALostOffer_When_TheRepMayNoLongerSeeItsProduct()
     {
         await AddBundleAsync();
@@ -1179,8 +1193,10 @@ public sealed class PromotionTests : IAsyncLifetime
     private async Task<ListedPromotion> ReadOnlyAsync(PromotionStatus status = PromotionStatus.Live) =>
         Assert.Single((await _promotions.ListAsync(status)).Items);
 
-    private Task SellByKilogramAsync(Guid product) => _db.CatalogItems.Where(item => item.Id == product)
-        .ExecuteUpdateAsync(item => item.SetProperty(i => i.Unit, UnitOfMeasure.Kilogram));
+    private Task SellByKilogramAsync(Guid product) => SellByAsync(product, UnitOfMeasure.Kilogram);
+
+    private Task SellByAsync(Guid product, UnitOfMeasure unit) => _db.CatalogItems.Where(item => item.Id == product)
+        .ExecuteUpdateAsync(item => item.SetProperty(i => i.Unit, unit));
 
     /// <summary>Adds an offer that an order of 10 SPF30 and 1 Aftersun earns.</summary>
     private async Task<int> AddShapeAsync(string shape, string name, NewReach reach) => (shape switch

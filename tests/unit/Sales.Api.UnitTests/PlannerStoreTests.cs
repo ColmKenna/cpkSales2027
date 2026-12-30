@@ -1,20 +1,17 @@
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class PlannerStoreTests : IAsyncLifetime
+public sealed class PlannerStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
 
     // Wednesday, in the week from 12 to 18 October.
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 14, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private PlannerStore _store = null!;
     private int _county;
@@ -22,10 +19,9 @@ public sealed class PlannerStoreTests : IAsyncLifetime
     private int _customer;
     private int _shop;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
         _county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
@@ -37,12 +33,6 @@ public sealed class PlannerStoreTests : IAsyncLifetime
         _store = new PlannerStore(
             _db, new LocationSetupStore(_db), new RepWorkingDayStore(_db, new RepStore(_db)),
             new BusinessCalendar(_clock));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

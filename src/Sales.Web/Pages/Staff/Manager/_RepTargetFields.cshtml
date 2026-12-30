@@ -1,0 +1,70 @@
+@using System.Globalization
+@model RepTargetFields
+@{
+    string currencySymbol = CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol;
+    Dictionary<string, int> rowIndexes = new(StringComparer.Ordinal);
+    for (int i = 0; i < Model.Posted.Count; i++)
+        rowIndexes[Model.Posted[i].RepId] = i;
+}
+<ul class="products" role="list">
+    @for (int i = 0; i < Model.Reps.Length; i++)
+    {
+        RepTargetRowDto rep = Model.Reps[i];
+        string valueText = rowIndexes.TryGetValue(rep.RepId, out int postedIndex)
+            ? Model.Posted[postedIndex].Value ?? string.Empty
+            : rep.ValueTarget is { } v ? TargetFormRows.FormatMoneyInput(v) : string.Empty;
+        string unitsText = rowIndexes.TryGetValue(rep.RepId, out int postedUnitsIndex)
+            ? Model.Posted[postedUnitsIndex].Units ?? string.Empty
+            : rep.UnitsTarget is { } u ? Units.Format(u) : string.Empty;
+        int errorIndex = rowIndexes.TryGetValue(rep.RepId, out int idx) ? idx : i;
+        string valueKey = $"Rows[{errorIndex}].Value";
+        string unitsKey = $"Rows[{errorIndex}].Units";
+        <li>
+            <div class="tier-product">
+                <strong>@rep.Name</strong>
+                @if (rep.Email is { } email)
+                {
+                    <div class="source">@email</div>
+                }
+                <div class="source">@(rep.ValueTarget is not null || rep.UnitsTarget is not null ? "Target set" : Model.NoTarget)</div>
+                @if (rep.PriorSummaryText is { } priorText && Model.PreviousTitle is not null)
+                {
+                    <div class="source">@Model.PreviousTitle: @priorText</div>
+                }
+                else if (Model.PreviousTitle is not null)
+                {
+                    <div class="source">@Model.PreviousTitle: No target</div>
+                }
+            </div>
+            <div class="form-row">
+                <input type="hidden" name="Rows[@i].RepId" value="@rep.RepId" />
+                <div class="field">
+                    <label for="value-@i">Value target (@currencySymbol)<span class="sr-only"> for @rep.Name</span></label>
+                    <input id="value-@i"
+                           name="Rows[@i].Value"
+                           value="@valueText"
+                           type="text"
+                           inputmode="decimal"
+                           autocomplete="off"
+                           data-value-input
+                           aria-describedby="value-error-@i"
+                           asp-error-key="@valueKey" />
+                    <span id="value-error-@i">@Html.ValidationMessage(valueKey)</span>
+                </div>
+                <div class="field">
+                    <label for="units-@i">Units target<span class="sr-only"> for @rep.Name</span></label>
+                    <input id="units-@i"
+                           name="Rows[@i].Units"
+                           value="@unitsText"
+                           type="text"
+                           inputmode="decimal"
+                           autocomplete="off"
+                           data-units-input
+                           aria-describedby="units-error-@i"
+                           asp-error-key="@unitsKey" />
+                    <span id="units-error-@i">@Html.ValidationMessage(unitsKey)</span>
+                </div>
+            </div>
+        </li>
+    }
+</ul>

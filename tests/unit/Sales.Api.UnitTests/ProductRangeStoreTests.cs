@@ -1,35 +1,25 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class ProductRangeStoreTests : IAsyncLifetime
+public sealed class ProductRangeStoreTests : OrderingTestBase
 {
     private const string Colm = "colm";
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private ProductRangeStore _ranges = null!;
     private Guid _lotion;
     private Guid _spray;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _ranges = new ProductRangeStore(_db);
         var catalog = new CatalogStore(_db, TimeProvider.System);
         _lotion = (await catalog.TryAddAsync("SUN-1", "Lotion", 12m)).Item!.Id;
         _spray = (await catalog.TryAddAsync("SUN-2", "Spray", 9m)).Item!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

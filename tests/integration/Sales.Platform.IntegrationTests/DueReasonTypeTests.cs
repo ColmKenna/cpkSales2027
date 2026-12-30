@@ -1,8 +1,5 @@
-using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Sales.Api.Auth;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
@@ -35,8 +32,11 @@ public sealed class DueReasonTypeTests(StaffSite site) : IClassFixture<StaffSite
         }
 
         Assert.Contains("Enter a name of up to 50 characters.", await AskedAsync(" ", "Star", "Red"));
-        Assert.Contains("Choose an icon.", await AskedAsync("Other", "Skull", "Red"));
-        Assert.Contains("Choose a colour.", await AskedAsync("Other", "Star", ""));
+        string noIcon = await AskedAsync("Other", "Skull", "Red"), noColour = await AskedAsync("Other", "Star", "");
+        Assert.Contains("Choose an icon.", noIcon);
+        AssertInvalid("Icon", noIcon);
+        Assert.Contains("Choose a colour.", noColour);
+        AssertInvalid("Colour", noColour);
         string taken = await AskedAsync("every STAR", "Star", "Red");
         Assert.Contains("Another type already has this name. It may be archived.", taken);
         Assert.Contains(@"value=""every STAR""", taken);
@@ -141,8 +141,6 @@ public sealed class DueReasonTypeTests(StaffSite site) : IClassFixture<StaffSite
         // There is no way to delete one.
         await AssertStatusAsync(HttpStatusCode.MethodNotAllowed, api.DeleteAsync($"{Endpoint}/1"));
     }
-
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static Task<HttpResponseMessage> SaveAsync(
         HttpClient browser, string html, string name, string icon, string colour, int? id = null) =>

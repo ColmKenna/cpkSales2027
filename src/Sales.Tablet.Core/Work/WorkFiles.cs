@@ -59,7 +59,8 @@ public sealed class WorkFiles<T>(TabletSettings settings, string name, JsonTypeI
         return unsent;
     }
 
-    public Task WriteAsync(T item, byte[] content) => DeviceFile.WriteAsync(PathOf(item), content);
+    // Flushing to the disk blocks its thread, which must not be the one that draws the page or that other files wait for.
+    public Task WriteAsync(T item, byte[] content) => Task.Run(() => DeviceFile.WriteAsync(PathOf(item), content));
 
     public void Delete(T item) => File.Delete(PathOf(item));
 

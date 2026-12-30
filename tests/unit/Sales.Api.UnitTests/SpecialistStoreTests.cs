@@ -1,8 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
-using Sales.Api.Features;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -10,15 +8,13 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class SpecialistStoreTests : IAsyncLifetime
+public sealed class SpecialistStoreTests : OrderingTestBase
 {
     private static readonly StaffMember _colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember _brian = new("rep-brian", "Brian", null);
     private static readonly ScopeGroupEntry _nothing = new(null, null, null, null, []);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 25, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private GeographyStore _geography = null!;
     private CoverageStore _coverage = null!;
     private RepProductStore _products = null!;
@@ -35,10 +31,9 @@ public sealed class SpecialistStoreTests : IAsyncLifetime
     private int _byrneRathdrum;
 
     // Colm owns Leinster. Murphy has a large shop in Rathdrum and one in Naas, and Byrne a large one in Rathdrum.
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         var customers = new CustomerStore(_db);
@@ -79,12 +74,6 @@ public sealed class SpecialistStoreTests : IAsyncLifetime
 
         async Task<PlaceKey> AddCountyAsync(string name) =>
             new(CoverageLevel.County, (await _geography.AddAsync(name, _leinster.Id, null)).Place!.Id);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

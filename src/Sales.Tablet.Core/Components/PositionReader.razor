@@ -3,7 +3,7 @@
 @inject ITabletDevice Device
 
 <div class="actions">
-    <button type="button" class="btn btn-secondary" disabled="@_isReading" @onclick="ReadAsync">@Text</button>
+    <button type="button" class="btn btn-secondary" aria-disabled="@(_isReading ? "true" : null)" @onclick="ReadAsync">@Text</button>
     @ChildContent
 </div>
 <p role="status">@(_isReading ? "Finding your position… This can take a minute without a connection." : _problem ?? Hint)</p>
@@ -29,6 +29,9 @@
 
     private async Task ReadAsync()
     {
+        if (_isReading)
+            return;
+
         (_isReading, _problem) = (true, null);
         PositionResult result = await Device.ReadPositionAsync();
         _isReading = false;

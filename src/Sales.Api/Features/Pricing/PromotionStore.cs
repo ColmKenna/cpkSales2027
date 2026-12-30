@@ -152,14 +152,23 @@ internal static class PromotionQueries
     public static IQueryable<Promotion> LiveFor(this OrderingDbContext db, int locationId, DateOnly today)
     {
         IQueryable<int> customer = db.Locations.Where(l => l.Id == locationId).Select(l => l.CustomerId);
-        return db.Promotions
-            .NotOver(today)
-            .Where(p => p.StartsOn <= today)
+        return db.LiveOn(today)
             .Where(p => (!p.PriceTiers.Any() && !p.Customers.Any()) ||
                 p.Customers.Any(chosen => customer.Contains(chosen.CustomerId)) ||
                 p.PriceTiers.Any(chosen => db.CustomerPriceTiers.Any(
                     link => link.TierId == chosen.TierId && customer.Contains(link.CustomerId))));
     }
+
+    /// <summary>Finds live promotions when the customer is already known for a group of locations.</summary>
+    public static IQueryable<Promotion> LiveForCustomer(this OrderingDbContext db, int customerId, DateOnly today) =>
+        db.LiveOn(today)
+            .Where(p => (!p.PriceTiers.Any() && !p.Customers.Any()) ||
+                p.Customers.Any(chosen => chosen.CustomerId == customerId) ||
+                p.PriceTiers.Any(chosen => db.CustomerPriceTiers.Any(
+                    link => link.TierId == chosen.TierId && link.CustomerId == customerId)));
+
+    private static IQueryable<Promotion> LiveOn(this OrderingDbContext db, DateOnly today) =>
+        db.Promotions.NotOver(today).Where(p => p.StartsOn <= today);
 
     /// <summary>Finds the promotions that are live or scheduled.</summary>
     public static IQueryable<Promotion> NotOver(this IQueryable<Promotion> promotions, DateOnly today) =>

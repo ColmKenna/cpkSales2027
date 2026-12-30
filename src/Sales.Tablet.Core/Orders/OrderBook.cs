@@ -1,6 +1,5 @@
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
-using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Orders;

@@ -45,6 +45,57 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_KeepTheBranchesOpen_When_OneHasAProblem()
+    {
+        await SignInAsync();
+        await StartAsync();
+        await ClickAsync("Choose products");
+        await AddAsync(Days.Cream);
+        AssertToggle("Adjust branches", isOpen: false, isDisabled: false);
+        await ClickAsync("Adjust branches");
+        await EnterAsync("x");
+
+        // Coming back to the page finds the problem without the rep opening the list.
+        CapturedBranchOrder order = Assert.Single(Orders.All);
+        await GoAsync("");
+        await GoAsync(order.Page);
+        AssertToggle("Close branches", isOpen: true, isDisabled: true);
+        await ClickAsync("Close branches");
+        AssertToggle("Close branches", isOpen: true, isDisabled: true);
+
+        await EnterAsync("6");
+        AssertToggle("Close branches", isOpen: true, isDisabled: false);
+        await ClickAsync("Close branches");
+        AssertToggle("Adjust branches", isOpen: false, isDisabled: false);
+
+        Task EnterAsync(string quantity) => _screen.Find($"#{Days.Cream.Id}-branch-12".Escape()).InputAsync(quantity);
+
+        void AssertToggle(string text, bool isOpen, bool isDisabled)
+        {
+            IElement toggle = _screen.Find($"#line-{Days.Cream.Id} button[aria-expanded]");
+            Assert.Equal(text, toggle.TextContent);
+            Assert.Equal(isOpen ? "true" : "false", toggle.GetAttribute("aria-expanded"));
+            Assert.Equal(isDisabled ? "true" : null, toggle.GetAttribute("aria-disabled"));
+            Names.AssertStartWithTheirText(_screen);
+            Assert.Equal(isOpen, _screen.FindAll(".branch-quantities").Count == 1);
+        }
+    }
+
+    [Fact]
+    public async Task Should_LinkTheProblemToTheBranches_When_NoneIsChosen()
+    {
+        await SignInAsync();
+        await StartAsync();
+        Assert.False(_screen.Find("#branches fieldset").HasAttribute("aria-describedby"));
+
+        foreach (ChainBranchDto branch in new[] { Quay, Square, Station })
+            await _screen.Find($"#branch-{branch.Id}").ChangeAsync(false);
+
+        Assert.Equal("branches-error", _screen.Find("#branches fieldset").GetAttribute("aria-describedby"));
+        Assert.Equal("Choose at least one branch.", Text("#branches-error"));
+    }
+
+    [Fact]
     public async Task Should_HandTheOrderOverToTheWebsite_When_TheRepBuiltItWithoutAConnection()
     {
         await SignInAsync();

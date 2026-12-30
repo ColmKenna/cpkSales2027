@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Sales.Api.Features.Catalog;
 
@@ -74,13 +75,14 @@ internal static class CallEndpoints
                 Results.StatusCode(StatusCodes.Status412PreconditionFailed),
             SaveCallStatus.NotInSnapshot => ValidationProblems.SingleField(
                 nameof(SaveCall.Captured), "Name a snapshot of yours that has the location."),
-            _ => Results.Ok(submission.Captured is null
+            SaveCallStatus.Saved => Results.Ok(submission.Captured is null
                 ? new SavedCall(result.CallId!.Value, submission.Channel)
                 : new SentCall(
                     result.CallId!.Value,
                     submission.Channel,
                     await store.ReadChangesAsync(
-                        result.CallId.Value, user.FindFirstValue("sub")!, cancellationToken)))
+                        result.CallId.Value, user.FindFirstValue("sub")!, cancellationToken))),
+            _ => throw new UnreachableException($"Unexpected {nameof(SaveCallStatus)}: {result.Status}.")
         };
     }
 
@@ -133,7 +135,8 @@ internal static class CallEndpoints
                 nameof(CorrectCall.Stock), "Record what you want to add on a follow-up call."),
             CorrectCallStatus.NothingLeft => ValidationProblems.SingleField(
                 nameof(CorrectCall.Stock), "Keep at least one thing from the call."),
-            _ => Results.Ok(new SavedCall(callId, request.Channel))
+            CorrectCallStatus.Corrected => Results.Ok(new SavedCall(callId, request.Channel)),
+            _ => throw new UnreachableException($"Unexpected {nameof(CorrectCallStatus)}: {status}.")
         };
     }
 

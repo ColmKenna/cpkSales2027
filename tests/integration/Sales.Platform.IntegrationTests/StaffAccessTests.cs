@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 using Sales.Web.Services;
+using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
@@ -95,9 +96,6 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
 
     [GeneratedRegex(@"@media\s*\(\s*max-width\s*:\s*46rem\s*\)\s*\{[\s\S]*?\.places\s+div\s*>\s*span\s*\+\s*\*[^\{]*\{(?<declarations>[^}]*)\}")]
     private static partial Regex NarrowViewportPlacesSiblingRule();
-
-    [GeneratedRegex(@"href=""([^""]+)"">Next page</a>")]
-    private static partial Regex NextPageLink();
 
     [GeneratedRegex(@"action=""(/head-office/geography[^""]*)""")]
     private static partial Regex GeographyFormAction();
@@ -307,7 +305,7 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
         Assert.Contains("County 01", first);
         Assert.Contains("County 50", first);
         Assert.DoesNotContain("County 51", first);
-        string next = NextPageLink().Match(first).Groups[1].Value;
+        string next = NextPageLink(first);
         Assert.NotEmpty(next);
         string last = await browser.GetStringAsync(WebUtility.HtmlDecode(next));
         Assert.Contains("Counties in Paging region", last);

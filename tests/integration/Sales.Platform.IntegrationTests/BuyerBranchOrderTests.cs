@@ -1,17 +1,21 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Pricing;
+using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed partial class BuyerBranchOrderTests(StaffSite site) : IClassFixture<StaffSite>
+public sealed partial class BuyerBranchOrderTests(StaffSite site, ITestOutputHelper output) : IClassFixture<StaffSite>
 {
     [GeneratedRegex("name=\"BranchIds\"[^>]* checked")]
     private static partial Regex CheckedBranchesPattern();
@@ -21,6 +25,167 @@ public sealed partial class BuyerBranchOrderTests(StaffSite site) : IClassFixtur
 
     [GeneratedRegex(@"<input type=""hidden"" name=""(orderId|seen)"" value=""([^""]*)""")]
     private static partial Regex ReviewField();
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Should_KeepReviewAndPlacementReadsConstant_When_TheChainGrows(bool withPromotions)
+    {
+        (_, int master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        string key = Key();
+        int[] branches = await AddBranchesAsync(db, master, [.. Enumerable.Range(1, 30).Select(i => $"{key} shop {i}")]);
+        CustomerAccess buyer = await AddBuyerAsync(db, master);
+        Guid[] items = await site.AddProductsAsync($"{key} soap", $"{key} gel", $"{key} cream", $"{key} gift", $"{key} balm");
+        Guid soap = items[0], gel = items[1], cream = items[2], gift = items[3], balm = items[4];
+        if (withPromotions)
+        {
+            int range = await AgreeAsync(db, master, $"{key} range", 1, soap);
+            var categories = new CategoryStore(db);
+            int parent = (await categories.AddAsync($"{key} care", null)).Category!.Id;
+            int child = (await categories.AddAsync($"{key} skin", parent)).Category!.Id;
+            await db.CatalogItems.Where(item => item.Id == cream)
+                .ExecuteUpdateAsync(item => item.SetProperty(i => i.CategoryId, child));
+            var reach = new NewReach(null, null, [], [buyer.Contact.CustomerId]);
+            var promotions = scope.ServiceProvider.GetRequiredService<PromotionStore>();
+            const UnitOfMeasure each = UnitOfMeasure.Each;
+            await promotions.AddAsync(new NewPromotion($"{key} free", null, range, 2m, each, gift, 1m, each, 0m, null), reach);
+            await promotions.AddBundleAsync($"{key} pair", 1m, [new(gel, 1m, each), new(balm, 1m, each)], reach);
+            await promotions.AddMixAndMatchAsync(new NewMixAndMatch($"{key} mix", 2, 1m, null, parent, []), reach);
+            await promotions.AddSpendThresholdAsync($"{key} spend", 4m, 1m, reach);
+        }
+
+        var sql = new ListQuerySqlCaptureInterceptor();
+        await using var counted = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlite(db.Database.GetConnectionString()).AddInterceptors(sql).Options);
+        TimeProvider clock = TimeProvider.System;
+        var calendar = new BusinessCalendar(clock);
+        var products = new RepProductStore(counted, clock);
+        var coverage = new CoverageStore(counted, new GeographyStore(counted), new RepStore(counted), clock);
+        var orders = new MultiBranchOrderStore(
+            counted, coverage, new ChainStore(counted, coverage, products, calendar), products, calendar, clock);
+        OrderCutOff cutOff = TestCutOff.FarAway();
+        var checkout = new BuyerBranchOrderStore(counted, orders,
+            new DraftOrderStore(counted, coverage, products, cutOff, clock), cutOff, Options.Create(new OnlineOrderOptions()), clock);
+        OrderTaker taker = OrderTaker.From(buyer);
+
+        var five = await CheckoutAsync(5);
+        Assert.Equal(five, await CheckoutAsync(20));
+        Assert.Equal(five, await CheckoutAsync(30));
+
+        // Six reads to split the order, one for sites and three each for master and branch pricing.
+        const int splitAndPricing = 6 + 1 + 3 + 3;
+        int limit = splitAndPricing + (withPromotions ? 10 : 2);
+        Assert.InRange(five.Review, 1, limit);
+        Assert.InRange(five.Placement, 1, limit);
+        if (withPromotions)
+            Assert.True(five.Placement < five.Review, "Placement should skip review-only product visibility.");
+
+        async Task<(int Review, int Placement)> CheckoutAsync(int count)
+        {
+            Assert.Equal(MultiBranchStatus.Done, await orders.SetBranchesAsync(master, taker, branches[..count]));
+            await SetAsync(soap, 2m, [new(branches[0], 1m)]);
+            await SetAsync(gel, 1m, []);
+            await SetAsync(cream, 2m, [new(branches[0], 0m)]);
+
+            sql.Commands.Clear();
+            (MultiBranchStatus status, SplitReview? review) = await checkout.ReviewAsync(master, buyer);
+            Assert.Equal(MultiBranchStatus.Done, status);
+            Assert.NotNull(review);
+            int reviewReads = Reads();
+            Assert.Equal(count, review.Branches.Count);
+            if (withPromotions)
+                AssertBranchOffers(review, gift, balm);
+            else
+                Assert.All(review.Branches, branch => Assert.Empty(branch.Order.Offers));
+
+            sql.Commands.Clear();
+            Assert.Equal(MultiBranchStatus.Done, await checkout.PlaceAsync(master, buyer, review.Id, review.Seen));
+            int placementReads = Reads();
+            output.WriteLine($"{count} branches, {reviewReads} review reads, {placementReads} placement reads");
+            Assert.Equal(withPromotions ? count - 1 : 0, await db.LocationOrders
+                .Where(order => order.OrderedById == master && order.SplitFromId == review.Id)
+                .CountAsync(order => order.Lines.Any(line => line.IsReward && line.ProductId == gift)));
+            return (reviewReads, placementReads);
+        }
+
+        // SQLite also returns rows from writes. Saving the orders necessarily inserts rows per branch.
+        int Reads() => sql.Commands.Count(command => command.Sql.StartsWith("SELECT", StringComparison.Ordinal));
+
+        async Task SetAsync(Guid product, decimal quantity, BranchQuantity[] adjustments) =>
+            Assert.Equal(MultiBranchStatus.Done,
+                await orders.SetLineAsync(master, taker, product, quantity, UnitOfMeasure.Each, adjustments));
+    }
+
+    private static void AssertBranchOffers(SplitReview review, Guid gift, Guid balm)
+    {
+        BuyerOrder first = review.Branches[0].Order;
+        Assert.Empty(first.Offers);
+        Assert.DoesNotContain(first.Lines, line => line.IsReward);
+        Assert.Contains(first.WithinReach, offer => offer.Terms is BuyXGetYTerms);
+        Assert.Contains(first.WithinReach, offer => offer.MoreSpend == 2m);
+        Assert.All(review.Branches, branch =>
+        {
+            DraftOfferWithinReach pair = Assert.Single(branch.Order.WithinReach, offer => offer.Terms is BundleTerms);
+            Assert.Equal(balm, Assert.Single(pair.Missing).Product?.Id);
+        });
+        Assert.All(review.Branches.Skip(1), branch =>
+        {
+            Assert.Equal(gift, Assert.Single(branch.Order.Lines, line => line.IsReward).ProductId);
+            Assert.Collection(branch.Order.Offers,
+                offer => Assert.IsType<BuyXGetYTerms>(offer.Terms),
+                offer => Assert.IsType<MixAndMatchTerms>(offer.Terms),
+                offer => Assert.IsType<SpendThresholdTerms>(offer.Terms));
+        });
+    }
+
+    private async Task<CustomerAccess> AddBuyerAsync(OrderingDbContext db, int master)
+    {
+        using HttpClient browser = site.Browser();
+        int contact = await browser.InviteBuyerAsync(db, master);
+        return await db.CustomerAccesses.AsNoTracking().Include(a => a.Contact).SingleAsync(a => a.ContactId == contact);
+    }
+
+    [Fact]
+    public async Task Should_KeepBundleSuggestionsLocal_When_AnotherBranchOrdersTheMissingProduct()
+    {
+        (_, int master) = await site.AddRepAsync();
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        string key = Key();
+        int[] branches = await AddBranchesAsync(db, master, $"{key} Arklow", $"{key} Bray");
+        CustomerAccess buyer = await AddBuyerAsync(db, master);
+        Guid[] items = await site.AddProductsAsync($"{key} gel", $"{key} balm", $"{key} gift", $"{key} restricted");
+        await site.RestrictAsync(items[3]);
+        int tier = (await new PriceTierStore(db).AddAsync($"{key} tier", 0m))!.Id;
+        db.CustomerPriceTiers.Add(new CustomerPriceTier { CustomerId = buyer.Contact.CustomerId, TierId = tier });
+        await db.SaveChangesAsync();
+        var reach = new NewReach(null, null, [tier], []);
+        var promotions = scope.ServiceProvider.GetRequiredService<PromotionStore>();
+        const UnitOfMeasure each = UnitOfMeasure.Each;
+        await promotions.AddBundleAsync($"{key} pair", 1.5m, [new(items[0], 1m, each), new(items[1], 1m, each)], reach);
+        await promotions.AddAsync(new NewPromotion($"{key} free", items[1], null, 1m, each, items[2], 1m, each, 0m, null), reach);
+        await promotions.AddMixAndMatchAsync(new NewMixAndMatch($"{key} mix", 2, 1.75m, null, null, [items[0], items[3]]), reach);
+
+        var orders = scope.ServiceProvider.GetRequiredService<MultiBranchOrderStore>();
+        var checkout = scope.ServiceProvider.GetRequiredService<BuyerBranchOrderStore>();
+        OrderTaker taker = OrderTaker.From(buyer);
+        Assert.Equal(MultiBranchStatus.Done, await orders.SetBranchesAsync(master, taker, branches));
+        Assert.Equal(MultiBranchStatus.Done, await orders.SetLineAsync(master, taker, items[0], 0m, each, [new(branches[0], 1m)]));
+        Assert.Equal(MultiBranchStatus.Done, await orders.SetLineAsync(master, taker, items[1], 0m, each, [new(branches[1], 1m)]));
+
+        // Trying the missing balm for Arklow must not bring in Bray's more valuable free gift.
+        SplitReview review = (await checkout.ReviewAsync(master, buyer)).Review!;
+        BuyerOrder arklow = review.Branches[0].Order;
+        Assert.Empty(arklow.Offers);
+        DraftOfferWithinReach pair = Assert.Single(arklow.WithinReach, offer => offer.Terms is BundleTerms);
+        Assert.Equal(items[1], Assert.Single(pair.Missing).Product?.Id);
+        MixAndMatchTerms mix = Assert.Single(arklow.WithinReach.Select(offer => offer.Terms).OfType<MixAndMatchTerms>());
+        Assert.Equal([$"{key} gel"], mix.ProductNames);
+        Assert.IsType<BuyXGetYTerms>(Assert.Single(review.Branches[1].Order.Offers).Terms);
+        Assert.Equal(MultiBranchStatus.Done, await checkout.PlaceAsync(master, buyer, review.Id, review.Seen));
+    }
 
     [Fact]
     public async Task Should_PlaceAnOrderForEachBranch_When_TheBuyerOrdersForSeveral()
@@ -36,7 +201,7 @@ public sealed partial class BuyerBranchOrderTests(StaffSite site) : IClassFixtur
         using HttpClient buyer = site.Browser();
         int mary = await buyer.InviteBuyerAsync(db, master, $"Mary {key}");
 
-        Assert.Contains("Order for multiple branches", await ReadAsync(buyer, "/customer"));
+        Assert.Matches(@"Order for multiple branches<span class=""sr-only""> of [^<]+</span></a>", await ReadAsync(buyer, "/customer"));
         string page = await ReadAsync(buyer, Page(master));
         Assert.Equal(3, CheckedBranchesPattern().Count(page));
         Assert.DoesNotContain("No rep yet", page);

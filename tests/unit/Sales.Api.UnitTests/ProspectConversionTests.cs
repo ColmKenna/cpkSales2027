@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -13,15 +12,13 @@ using Sales.Platform.IntegrationTests;
 namespace Sales.Api.UnitTests;
 
 /// <summary>Colm takes orders at prospects in Arklow, which is Aoife's town. It is 10:00 in Ireland on 9 October 2026.</summary>
-public sealed class ProspectConversionTests : IAsyncLifetime
+public sealed class ProspectConversionTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
     private const string Office = "office";
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 9, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private CustomerStore _customers = null!;
     private RepLocationStore _hub = null!;
@@ -31,10 +28,9 @@ public sealed class ProspectConversionTests : IAsyncLifetime
     private int _arklow;
     private int _pharmacy;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         var products = new RepProductStore(_db, _clock);
@@ -48,20 +44,12 @@ public sealed class ProspectConversionTests : IAsyncLifetime
             _db, _clock, new LeadStore(_db, _clock, Options.Create(new LeadOptions())), geography, products);
         _locations = new ProspectLocationStore(_db, _coverage, reps);
         _duplicates = new DuplicateStore(_db, _clock, _coverage, _prospects);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        _arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        _arklow = await geography.AddTownAsync("Arklow");
         await _coverage.AssignAsync(new PlaceKey(CoverageLevel.Town, _arklow), new StaffMember(Aoife, "Aoife", null), "manager", []);
         var type = new LocationType { Name = "Pharmacy", NormalizedName = "PHARMACY" };
         _db.LocationTypes.Add(type);
         await _db.SaveChangesAsync();
         _pharmacy = type.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

@@ -17,6 +17,8 @@ public sealed class MemorySecurityStampCache : ISecurityStampCache, ISecuritySta
     private readonly IMemoryCache _memoryCache;
     private readonly IdentityServerCachingOptions _cachingOptions;
     private readonly TimeProvider _timeProvider;
+    private readonly Lock _publicationLock = new();
+    private long _revision;
 
     public MemorySecurityStampCache(
         IMemoryCache memoryCache,
@@ -41,6 +43,7 @@ public sealed class MemorySecurityStampCache : ISecurityStampCache, ISecuritySta
         if (string.IsNullOrEmpty(userId))
             return null;
 
+        long revision = Volatile.Read(ref _revision);
         string key = CacheKey(userId);
         DateTimeOffset now = _timeProvider.GetUtcNow();
 
@@ -54,21 +57,30 @@ public sealed class MemorySecurityStampCache : ISecurityStampCache, ISecuritySta
 
         string? stamp = await fetchAsync(cancellationToken);
 
-        if (string.IsNullOrEmpty(stamp))
+        // Serialize publication with eviction, never the fetch. An invalidation can cost an unrelated
+        // in-flight miss one extra fetch, but leaves cached users alone and needs no per-user counters.
+        lock (_publicationLock)
         {
-            // Never cache missing/deleted users or null stamps as valid.
-            _memoryCache.Remove(key);
-            return stamp;
-        }
+            if (_revision != revision)
+                return stamp;
 
-        TimeSpan ttl = TimeSpan.FromSeconds(_cachingOptions.SecurityStampExpirationSeconds);
-        if (ttl > TimeSpan.Zero)
-        {
-            DateTimeOffset expiresAtUtc = _timeProvider.GetUtcNow().Add(ttl);
-            _memoryCache.Set(
-                key,
-                new CachedSecurityStamp(stamp, expiresAtUtc),
-                new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl });
+            if (string.IsNullOrEmpty(stamp))
+            {
+                // Never cache missing/deleted users or null stamps as valid.
+                _memoryCache.Remove(key);
+            }
+            else
+            {
+                TimeSpan ttl = TimeSpan.FromSeconds(_cachingOptions.SecurityStampExpirationSeconds);
+                if (ttl > TimeSpan.Zero)
+                {
+                    DateTimeOffset expiresAtUtc = _timeProvider.GetUtcNow().Add(ttl);
+                    _memoryCache.Set(
+                        key,
+                        new CachedSecurityStamp(stamp, expiresAtUtc),
+                        new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl });
+                }
+            }
         }
 
         return stamp;
@@ -79,7 +91,12 @@ public sealed class MemorySecurityStampCache : ISecurityStampCache, ISecuritySta
         if (string.IsNullOrEmpty(userId))
             return Task.CompletedTask;
 
-        _memoryCache.Remove(CacheKey(userId));
+        lock (_publicationLock)
+        {
+            _revision++;
+            _memoryCache.Remove(CacheKey(userId));
+        }
+
         return Task.CompletedTask;
     }
 

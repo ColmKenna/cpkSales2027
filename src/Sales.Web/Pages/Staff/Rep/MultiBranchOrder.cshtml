@@ -73,9 +73,6 @@
             </nav>
         }
     }
-
-    private static string CountProducts(int count, string? next, bool hasCursor) =>
-        hasCursor || next is not null ? $"Showing {count} products" : count == 1 ? "1 product" : $"{count} products";
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -183,36 +180,7 @@ else if (Model.Found is { } found)
         }
         <form method="get" role="search" class="form-row" asp-page="./MultiBranchOrder" asp-route-locationId="@location.Id">
             <input type="hidden" name="step" value="@MultiBranchOrderModel.ProductsStep" />
-            <div class="field">
-                <label asp-for="Search">Product name or code</label>
-                <input asp-for="Search" name="search" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
-            </div>
-            @if (Model.Categories.Length > 0)
-            {
-                <div class="field">
-                    <label asp-for="CategoryId">Category</label>
-                    <select asp-for="CategoryId" name="categoryId">
-                        <option value="">All categories</option>
-                        @foreach (RepCategoryDto category in Model.Categories)
-                        {
-                            <option value="@category.Id">@string.Join(" > ", category.Path)</option>
-                        }
-                    </select>
-                </div>
-            }
-            @if (Model.Ranges.Length > 0)
-            {
-                <div class="field">
-                    <label asp-for="RangeId">Range</label>
-                    <select asp-for="RangeId" name="rangeId">
-                        <option value="">All products</option>
-                        @foreach (RepRangeDto range in Model.Ranges)
-                        {
-                            <option value="@range.Id">@range.Name</option>
-                        }
-                    </select>
-                </div>
-            }
+            <partial name="_ProductFilters" model="new ProductFilters(Model.Search, Model.CategoryId, Model.RangeId, Model.Categories, Model.Ranges)" />
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
         @* A wide screen has the grid, and any other has one product at a time. staff.css shows one of the two. *@
@@ -223,7 +191,7 @@ else if (Model.Found is { } found)
                 <details class="agreed-products" id="agreed-@range.RangeId" open>
                     <summary>
                         <h3>@range.Name</h3>
-                        <span>Agreed Range · @CountProducts(range.Items.Length, range.Next, Model.Cursor is not null)</span>
+                        <span>Agreed Range · @ProductSearch.CountProducts(range.Items.Length, range.Next, Model.Cursor is not null)</span>
                     </summary>
                     @if (range.Items.Length == 0)
                     {
@@ -239,9 +207,7 @@ else if (Model.Found is { } found)
             {
                 <h3>Other products</h3>
             }
-            <p role="status">@(found.Items.Length > 0 ? CountProducts(found.Items.Length, found.Next, Model.Cursor is not null)
-                : Model.AgreedSections.Length > 0 ? Model.IsNarrowed ? "No other products match" : "There are no other products"
-                : string.IsNullOrWhiteSpace(Model.Search) ? "There are no products here" : $"No products match '{Model.Search}'")</p>
+            <p role="status">@ProductSearch.DescribeFound(found, Model.Cursor, Model.Search, Model.AgreedSections.Length > 0, Model.IsNarrowed)</p>
             @{ await WriteProductsAsync(found.Items, found.Next, "found"); }
         </div>
     </section>

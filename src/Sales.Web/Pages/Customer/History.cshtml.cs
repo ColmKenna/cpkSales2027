@@ -25,15 +25,21 @@ public sealed class HistoryModel(BuyerClient api) : BuyerPageModel(api)
     {
         if (!ModelState.IsValid)
             return BadRequest();
-        if (await Api.SendAsync<BuyerAccount>(HttpContext, "account") is not { } account)
-            return RedirectToPage("./SignIn");
-        Locations = account.Locations;
 
-        BuyerReply<OrderHistory> reply = await Api.CallAsync<OrderHistory>(
+        var accountTask = Api.SendAsync<BuyerAccount>(HttpContext, "account");
+        var historyTask = Api.CallAsync<OrderHistory>(
             HttpContext, QueryHelpers.AddQueryString("orders", new Dictionary<string, string?>
             {
                 ["locationId"] = LocationId?.ToString(), ["after"] = After?.ToString()
             }));
+        await Task.WhenAll(accountTask, historyTask).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        HttpContext.RequestAborted.ThrowIfCancellationRequested();
+
+        if (await accountTask is not { } account)
+            return RedirectToPage("./SignIn");
+        Locations = account.Locations;
+
+        BuyerReply<OrderHistory> reply = await historyTask;
         if (reply.Value is not { } history)
             return reply.Status == HttpStatusCode.Unauthorized ? RedirectToPage("./SignIn") : NotFound();
         History = history;

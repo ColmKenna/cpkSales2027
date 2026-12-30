@@ -17,9 +17,18 @@ internal sealed record WorkingDay(int Minutes, int TravelMinutes)
 internal sealed class RepWorkingDayStore(OrderingDbContext db, RepStore reps)
 {
     /// <summary>Returns the Working Day of every rep for whom a manager has set one, by rep id.</summary>
-    public async Task<IReadOnlyDictionary<string, WorkingDay>> ListAsync(CancellationToken cancellationToken = default) =>
-        await db.Reps.AsNoTracking()
+    public Task<IReadOnlyDictionary<string, WorkingDay>> ListAsync(CancellationToken cancellationToken = default) =>
+        ReadDaysAsync(db.Reps, cancellationToken);
+
+    public Task<IReadOnlyDictionary<string, WorkingDay>> ListForAsync(
+        string[] repIds, CancellationToken cancellationToken) =>
+        ReadDaysAsync(db.Reps.Where(rep => repIds.Contains(rep.Id)), cancellationToken);
+
+    private static async Task<IReadOnlyDictionary<string, WorkingDay>> ReadDaysAsync(
+        IQueryable<Rep> reps, CancellationToken cancellationToken) =>
+        await reps.AsNoTracking()
             .Where(rep => rep.WorkingDayMinutes != null && rep.TravelMinutes != null)
+            .Select(rep => new { rep.Id, rep.WorkingDayMinutes, rep.TravelMinutes })
             .ToDictionaryAsync(
                 rep => rep.Id,
                 rep => new WorkingDay(rep.WorkingDayMinutes!.Value, rep.TravelMinutes!.Value),

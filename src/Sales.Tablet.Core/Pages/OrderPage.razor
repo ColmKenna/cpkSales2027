@@ -4,7 +4,7 @@
 
 @if (Day.Orders.Find(Id) is not { } order)
 {
-    <h1 tabindex="-1">Order not on this tablet</h1>
+    <ScreenHeading Text="Order not on this tablet" />
     <p>An Order stays here for a week after it was sent. <a href="sync">See your unsent work</a></p>
 }
 else
@@ -17,7 +17,7 @@ else
         <a href="@($"locations/{order.LocationId}")">@order.Location</a>
         <span aria-current="page">@(order.State == WorkState.InProgress ? "Take an Order" : order.Title)</span>
     </nav>
-    <h1 tabindex="-1" @ref="_heading">@(order.State != WorkState.InProgress ? order.Title : _isChecking ? "Check your Order" : "Take an Order")</h1>
+    <ScreenHeading @ref="_heading" Text="@(order.State != WorkState.InProgress ? order.Title : _isChecking ? "Check your Order" : "Take an Order")" />
     <p>@order.Location, @order.Place</p>
     @if (order.CallId is { } callId && Day.Calls.Find(callId) is { } call)
     {
@@ -141,7 +141,7 @@ else
 }
 
 @code {
-    private ElementReference _heading;
+    private ScreenHeading _heading = null!;
     private Quote _quote = new();
     private LocationPrices? _prices;
     private Guid _shown;

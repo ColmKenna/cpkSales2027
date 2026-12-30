@@ -13,7 +13,7 @@
     }
     @Outcome
     <div class="actions">
-        <button type="button" class="btn btn-secondary" disabled="@(!Device.HasConnection)"
+        <button type="button" class="btn btn-secondary" aria-disabled="@(Device.HasConnection ? null : "true")"
                 aria-describedby="@(Device.HasConnection ? null : "needs-connection")" @onclick="OpenAsync">Open on website</button>
         @if (Work is LocationWork { LocationId: var locationId } && Day.Snapshot!.FindLocation(locationId) is { Match.IsClosed: false } location)
         {
@@ -85,5 +85,7 @@ else
         base.Dispose();
     }
 
-    private Task OpenAsync() => Device.OpenAsync(new Uri(Settings.Website, Work.WebsitePage));
+    private Task OpenAsync() => Device.HasConnection
+        ? Device.OpenAsync(new Uri(Settings.Website, Work.WebsitePage))
+        : Task.CompletedTask;
 }

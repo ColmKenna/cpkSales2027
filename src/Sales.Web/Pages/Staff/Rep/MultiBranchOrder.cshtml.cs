@@ -3,6 +3,7 @@ using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
+using static Sales.Web.Services.BranchQuantityProblems;
 
 namespace Sales.Web.Pages.Staff.Rep;
 
@@ -264,15 +265,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
     /// <summary>The route values for a specific page cursor on the current search.</summary>
     internal Dictionary<string, string> HereAt(string? cursor, Guid? productId = null)
     {
-        Dictionary<string, string> values = AtStep(Step ?? ProductsStep);
-        if (!string.IsNullOrWhiteSpace(Search))
-            values["search"] = Search;
-        if (CategoryId is { } categoryId)
-            values["categoryId"] = categoryId.ToString(CultureInfo.InvariantCulture);
-        if (RangeId is { } rangeId)
-            values["rangeId"] = rangeId.ToString(CultureInfo.InvariantCulture);
-        if (!string.IsNullOrEmpty(cursor))
-            values["cursor"] = cursor;
+        Dictionary<string, string> values = AtStep(Step ?? ProductsStep).WithSearch(Search, CategoryId, RangeId, cursor);
         if (productId is { } id)
             values["productId"] = id.ToString();
         return values;
@@ -302,9 +295,6 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
             ? $"An Order can have up to {CallLimits.MaxOrderLines} products."
             : "Nothing was saved, because how the product is sold changed after this page opened. Check it now, then try again.";
 
-    private static JsonResult RowProblem(HttpStatusCode? status, string problem, bool canRetry = false) =>
-        new(new { problem, canRetry }) { StatusCode = (int?)status };
-
     /// <summary>Says what is wrong with the quantities of a row, and in which column.</summary>
     private async Task<JsonResult> RefuseRowAsync(CancellationToken cancellationToken)
     {
@@ -314,7 +304,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         if (page is null)
             return RowProblem(HttpStatusCode.BadRequest, Product is null ? NotOrderable : DescribeRefusedLine());
 
-        return RowProblem(HttpStatusCode.BadRequest, BranchQuantityProblems.DescribeProblems(ModelState, Order.ChosenBranches));
+        return RowProblem(HttpStatusCode.BadRequest, DescribeProblems(ModelState, Order.ChosenBranches));
     }
 
     /// <summary>
@@ -364,8 +354,24 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         if (Search?.Length > CatalogLimits.MaxNameLength)
             return BadRequest();
 
-        ApiCallResult<MultiBranchOrderDto> order = await ReadAccessAsync(
-            api.GetMultiBranchOrderAsync(LocationId, cancellationToken));
+        var orderTask = api.GetMultiBranchOrderAsync(LocationId, cancellationToken);
+        Task<ApiCallResult<RepProductDto[]>>? productTask = null;
+        CatalogueReads? catalogue = null;
+        if (Step is not (BranchesStep or ReviewStep))
+        {
+            if (ProductId is { } productId)
+            {
+                productTask = api.GetRepProductsAsync(LocationId, [productId], cancellationToken);
+                await Task.WhenAll(orderTask, productTask);
+            }
+            else
+            {
+                catalogue = StartCatalogueReads(cancellationToken);
+                await Task.WhenAll(orderTask, catalogue.Categories, catalogue.Ranges, catalogue.Found);
+            }
+        }
+
+        ApiCallResult<MultiBranchOrderDto> order = RecordAccess(await orderTask);
         if (order.StatusCode == HttpStatusCode.Conflict)
             return Leave("You can't order for the branches here, because this Location is closed for good.");
         if (order.Value is null)
@@ -373,38 +379,37 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         Order = order.Value;
 
         // Products need branches to go to.
-        if (Order.ChosenIds.Length == 0)
+        if (Order.ChosenIds.Length == 0 || Step == BranchesStep)
+        {
             Step = BranchesStep;
-        else if (Step is not (BranchesStep or ReviewStep))
-            Step = ProductsStep;
-
-        if (Step == BranchesStep && HttpMethods.IsGet(Request.Method))
-            BranchIds = Order.IsStarted ? Order.ChosenIds : [.. Order.Branches.Select(branch => branch.Id)];
-        if (Step != ProductsStep)
+            if (HttpMethods.IsGet(Request.Method))
+                BranchIds = Order.IsStarted ? Order.ChosenIds : [.. Order.Branches.Select(branch => branch.Id)];
+            return Page();
+        }
+        if (Step == ReviewStep)
             return Page();
 
-        if (ProductId is { } productId)
+        Step = ProductsStep;
+        if (productTask is not null)
         {
-            ApiCallResult<RepProductDto[]> products = await api.GetRepProductsAsync(LocationId, [productId], cancellationToken);
+            ApiCallResult<RepProductDto[]> products = await productTask;
             if (products.Value is null)
                 return StaffAccessFilter.Failure(products.StatusCode);
             Product = products.Value.SingleOrDefault(product => product.IsOrderable);
+            if (Product is not null)
+                return Page();
         }
 
-        if (Product is not null)
-            return Page();
+        // A missing or unavailable product returns the rep to the list.
+        if (catalogue is null)
+        {
+            catalogue = StartCatalogueReads(cancellationToken);
+            await Task.WhenAll(catalogue.Categories, catalogue.Ranges, catalogue.Found);
+        }
 
-        ApiCallResult<RepCategoryDto[]> categories = await api.GetRepCategoriesAsync(cancellationToken);
-        ApiCallResult<RepRangeDto[]> ranges = await api.GetRepRangesAsync(cancellationToken);
-        ApiCallResult<RepProductMatchesDto> found = await api.FindRepProductsAsync(
-            LocationId,
-            Search,
-            CategoryId,
-            RangeId,
-            Cursor,
-            cancellationToken,
-            excludeUnavailable: string.IsNullOrWhiteSpace(Search),
-            separateAgreed: true);
+        ApiCallResult<RepCategoryDto[]> categories = await catalogue.Categories;
+        ApiCallResult<RepRangeDto[]> ranges = await catalogue.Ranges;
+        ApiCallResult<RepProductMatchesDto> found = await catalogue.Found;
         if (categories.Value is null)
             return StaffAccessFilter.Failure(categories.StatusCode);
         if (ranges.Value is null)
@@ -414,4 +419,15 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         (Categories, Ranges, Found) = (categories.Value, ranges.Value, found.Value);
         return Page();
     }
+
+    private sealed record CatalogueReads(
+        Task<ApiCallResult<RepCategoryDto[]>> Categories,
+        Task<ApiCallResult<RepRangeDto[]>> Ranges,
+        Task<ApiCallResult<RepProductMatchesDto>> Found);
+
+    private CatalogueReads StartCatalogueReads(CancellationToken cancellationToken) => new(
+        api.GetRepCategoriesAsync(cancellationToken),
+        api.GetRepRangesAsync(cancellationToken),
+        api.FindRepProductsAsync(LocationId, Search, CategoryId, RangeId, Cursor, cancellationToken,
+            excludeUnavailable: string.IsNullOrWhiteSpace(Search), separateAgreed: true));
 }

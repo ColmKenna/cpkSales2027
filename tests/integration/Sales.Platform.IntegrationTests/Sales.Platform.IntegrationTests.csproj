@@ -21,6 +21,8 @@
 
     <ItemGroup>
         <Using Include="Xunit" />
+        <Using Include="Tests.Shared" />
+        <Compile Include="..\..\shared\BeforeSaveInterceptor.cs" Link="Shared\BeforeSaveInterceptor.cs" />
         <Compile Include="..\..\unit\Sales.Api.UnitTests\AssignmentSetup.cs" Link="Shared\AssignmentSetup.cs" />
         <Compile Include="..\..\unit\Sales.Api.UnitTests\TestCutOff.cs" Link="Shared\TestCutOff.cs" />
         <Compile Include="..\IdentityServerProject.Admin.IntegrationTests\Infrastructure\CompressionTestHelpers.cs" Link="Shared\CompressionTestHelpers.cs" />

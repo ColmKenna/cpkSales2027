@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -119,8 +118,6 @@ public sealed class TemporaryClosureTests(StaffSite site) : IClassFixture<StaffS
         using HttpClient current = site.Browser(other);
         Assert.Contains("by Rep", await ReadAsync(current, $"/rep/locations/{location}"));
     }
-
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static string Show(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 

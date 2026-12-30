@@ -98,7 +98,7 @@ internal sealed partial class DraftOrderStore
 
         bool canEdit = CanEditOrder(order, state, taker, canDraft);
         DescribedOffers described = await EvaluateOrderOffersAsync(
-            order, state, repId, canEdit, visible, cancellationToken);
+            order, state, repId, canEdit, visible, branch, cancellationToken);
         lines = [.. lines, .. described.RewardLines];
         Dictionary<(Guid, UnitOfMeasure), decimal> usual = isAssigned
             ? await ReadUsualQuantitiesAsync(
@@ -192,9 +192,10 @@ internal sealed partial class DraftOrderStore
         string? repId,
         bool canEdit,
         Dictionary<Guid, RepProduct> visible,
+        BuyerBranch? branch,
         CancellationToken cancellationToken)
     {
-        OfferInput? input = order is null ? null : await ReadOfferInputAsync(order, visible, cancellationToken);
+        OfferInput? input = order is null ? null : branch?.Input ?? await ReadOfferInputAsync(order, visible, cancellationToken);
         // Use the same allocation for earned offers, remaining quantities and qualifying spend.
         OrderOffers.Matches? matches = input is not null && (state == LocationOrderState.Draft || canEdit)
             ? OrderOffers.Share(input.Lines, input.Candidates)
@@ -203,15 +204,17 @@ internal sealed partial class DraftOrderStore
             ? input!.WithThreshold(matches.Offers)
             : [];
         IReadOnlyList<DraftOfferWithinReach> withinReach = matches is not null && canEdit
-            ? await FindWithinReachAsync(order!, input!, matches, visible, cancellationToken)
+            ? await FindWithinReachAsync(order!, input!, matches, visible, branch, cancellationToken)
             : [];
         ILookup<Guid, LineOffer> lineOffers = BuildLineOffersLookup(order, input, state, earned);
         foreach (RepProduct reward in
                  earned.Select(offer => (offer.Candidate as BuyXGetYCandidate)?.Reward).OfType<RepProduct>())
             visible.TryAdd(reward.Id, reward);
-        IReadOnlyList<DraftOrderOffer> offers = order is { Offers.Count: > 0 }
-            ? await DescribeOffersAsync(order, repId, visible, cancellationToken)
-            : await DescribeOffersAsync(earned, repId, cancellationToken);
+        IReadOnlyList<DraftOrderOffer> offers = branch is not null
+            ? DescribeOffers(earned, branch.Visible)
+            : order is { Offers.Count: > 0 }
+                ? await DescribeOffersAsync(order, repId, visible, cancellationToken)
+                : await DescribeOffersAsync(earned, repId, cancellationToken);
         return new DescribedOffers(offers, withinReach, lineOffers, [.. RewardLinesOf(earned)]);
     }
 

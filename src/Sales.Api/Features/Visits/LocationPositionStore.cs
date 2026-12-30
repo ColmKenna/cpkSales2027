@@ -74,15 +74,17 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
     public async Task<IReadOnlyDictionary<int, RepPosition>> ReadLatestAsync(
         IReadOnlyCollection<int> locationIds, string repId, CancellationToken cancellationToken = default)
     {
-        var positions = await LatestFirst(db.LocationPositions.AsNoTracking()
-                .Where(p => locationIds.Contains(p.LocationId) && p.RevertedAtUtc == null))
+        IQueryable<LocationPosition> standing = LatestFirst(db.LocationPositions.AsNoTracking()
+            .Where(p => p.RevertedAtUtc == null));
+        var positions = await db.Locations.Where(l => locationIds.Contains(l.Id))
+            .SelectMany(l => standing.Where(p => p.LocationId == l.Id).Take(1))
             .Select(p => new
             {
                 p.LocationId, p.Id, p.Latitude, p.Longitude, p.AccuracyMetres, p.RepId, RepName = p.Rep!.Name,
                 p.CapturedAtUtc
             })
             .ToListAsync(cancellationToken);
-        return positions.DistinctBy(p => p.LocationId).ToDictionary(p => p.LocationId, p => new RepPosition(
+        return positions.ToDictionary(p => p.LocationId, p => new RepPosition(
             p.Id,
             p.Latitude,
             p.Longitude,

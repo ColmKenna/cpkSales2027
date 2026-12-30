@@ -1,32 +1,22 @@
 using Microsoft.EntityFrameworkCore;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class ProductSearchStoreTests : IAsyncLifetime
+public sealed class ProductSearchStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CatalogStore _catalog = null!;
     private CategoryStore _categories = null!;
     private ProductListStore _lists = null!;
     private ProductSearchStore _products = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _catalog = new CatalogStore(_db, TimeProvider.System);
         _categories = new CategoryStore(_db);
         _lists = new ProductListStore(_db);
         _products = new ProductSearchStore(_db);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

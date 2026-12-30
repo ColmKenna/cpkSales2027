@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -5,19 +6,17 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Orders;
-using Sales.Api.Features.SelfService;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Visits;
 using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class DraftOrderStoreTests : IAsyncLifetime
+public sealed class DraftOrderStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private DraftOrderStore _store = null!;
     private int _shop;
@@ -25,14 +24,11 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private Guid _plasters;
     private Guid _gauze;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
@@ -44,12 +40,6 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         _plasters = (await catalog.TryAddAsync("PLA-1", "Fabric Plasters", 2m)).Item!.Id;
         _gauze = (await catalog.TryAddAsync("GAU-1", "Gauze", 3.5m)).Item!.Id;
         _store = StoreOn(_db);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -759,6 +749,82 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         Assert.Equal(DraftOrderStatus.Done, (await _store.SetFlagAsync(new OrderFlagRequest(_shop, Colm, order, false, null))).Status);
         Assert.Equal(initialRevision, (await ReadStoredAsync(order)).Revision);
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Should_ReadPromotionsOnce_When_APaidLineChanges(bool isSubmitted, bool isRemoved)
+    {
+        LocationOrderState state = isSubmitted ? LocationOrderState.Pending : LocationOrderState.Draft;
+        int order = await StartWithPromotionsAsync(isSubmitted);
+
+        // A submitted order keeps its last line, so it needs another one for the Plasters to go.
+        Assert.Equal(DraftOrderStatus.Done, isSubmitted
+            ? await SetPendingAsync(order, _gauze, 1, 3.5m)
+            : await SetAsync(order, _gauze, 1));
+        var sql = new SqlCaptureInterceptor();
+        await using OrderingDbContext db = _database.CreateContext(sql);
+
+        DraftOrderResult result = isRemoved
+            ? await StoreOn(db).RemoveLineAsync(_shop, Colm, order, _plasters, state)
+            : await StoreOn(db).SetLineAsync(
+                new SetLineRequest(_shop, Colm, order, new OrderEntry(_plasters, 1), state));
+
+        // What the order had before the change still counts, although its promotions are read after it.
+        Assert.Equal(DraftOrderStatus.Done, result.Status);
+        Assert.Equal(["Spend 10", "Two for one"], result.LostOffers!.Select(offer => offer.Terms!.Name).Order());
+
+        // One read is for the promotions that use lines, and the other for the spend thresholds.
+        Assert.Equal((2, 1), (CountReads(sql, "Promotions"), CountReads(sql, "RangeProducts")));
+    }
+
+    [Fact]
+    public async Task Should_NotReadPromotions_When_AnEditIsRefusedOrChangesNothing()
+    {
+        int order = await StartWithPromotionsAsync(isSubmitted: true);
+        await MakeUnavailableAsync(_gauze);
+        int revision = (await ReadStoredAsync(order)).Revision;
+        var sql = new SqlCaptureInterceptor();
+        await using OrderingDbContext db = _database.CreateContext(sql);
+        DraftOrderStore store = StoreOn(db);
+
+        Assert.Equal(DraftOrderStatus.ProductUnavailable, await SetAsync(_gauze, 1));
+        Assert.Equal(DraftOrderStatus.LastLine, await RemoveAsync(_plasters));
+        Assert.Equal(DraftOrderStatus.Done, await SetAsync(_plasters, 6));
+        Assert.Equal(DraftOrderStatus.Done, await RemoveAsync(_gauze));
+
+        Assert.Equal((0, 0), (CountReads(sql, "Promotions"), CountReads(sql, "RangeProducts")));
+        Assert.Equal(revision, (await ReadStoredAsync(order)).Revision);
+
+        async Task<DraftOrderStatus> SetAsync(Guid product, int quantity) => (await store.SetLineAsync(new SetLineRequest(
+            _shop, Colm, order, new OrderEntry(product, quantity), LocationOrderState.Pending))).Status;
+
+        async Task<DraftOrderStatus> RemoveAsync(Guid product) =>
+            (await store.RemoveLineAsync(_shop, Colm, order, product, LocationOrderState.Pending)).Status;
+    }
+
+    /// <summary>Starts an order of 6 Plasters that earns an offer on a range and a spend threshold.</summary>
+    private async Task<int> StartWithPromotionsAsync(bool isSubmitted)
+    {
+        int order = isSubmitted
+            ? await SubmitPlastersAsync()
+            : await StartAsync(Guid.NewGuid(), _plasters, 6);
+        int range = (await new ProductRangeStore(_db).CreateAsync("First aid", new HashSet<Guid> { _plasters })).Range!.Id;
+        var promotions = new PromotionStore(_db, TimeProvider.System);
+        Assert.Equal(AddPromotionStatus.Added, (await promotions.AddAsync(new NewPromotion(
+            "Two for one", null, range, 2m, UnitOfMeasure.Each, _gauze, 1m, UnitOfMeasure.Each, 0m, null))).Status);
+        Assert.Equal(AddPromotionStatus.Added, (await promotions.AddSpendThresholdAsync("Spend 10", 10m, 1m)).Status);
+        return order;
+    }
+
+    /// <summary>
+    ///     Counts the queries that read a table's own rows. The extra commands of a split query select those of another table,
+    ///     so they don't count.
+    /// </summary>
+    private static int CountReads(SqlCaptureInterceptor sql, string table) => sql.Commands.Count(command =>
+        Regex.IsMatch(command, $"""^SELECT "(\w+)"\.[^\n]*\nFROM "{table}" AS "\1"\s"""));
 
     private Task SetPriceAsync(Guid product, decimal price) => _db.CatalogItems.Where(item => item.Id == product)
         .ExecuteUpdateAsync(item => item.SetProperty(i => i.UnitPrice, price));

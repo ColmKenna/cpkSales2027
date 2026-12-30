@@ -3,7 +3,7 @@
 
 @if (Day.Moves.Find(Id) is not { } move)
 {
-    <h1 tabindex="-1">Visit move not on this tablet</h1>
+    <ScreenHeading Text="Visit move not on this tablet" />
     <p>A move stays here for a week after it was sent. <a href="planner">See your planner</a></p>
 }
 else
@@ -13,7 +13,7 @@ else
         <a href="planner">Planner</a>
         <span aria-current="page">@move.About</span>
     </nav>
-    <h1 tabindex="-1">@move.Title</h1>
+    <ScreenHeading Text="@move.Title" />
     <p><LocationLink Id="move.LocationId" Name="@move.About" />, @move.Place</p>
     <WorkActions @key="move.Id" Work="move">
         <Outcome>

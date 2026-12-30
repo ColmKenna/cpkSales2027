@@ -308,28 +308,52 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
     public async Task<IReadOnlyList<AppliedThreshold>> ReadThresholdsAsync(
         int locationId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default)
     {
-        var asked = await ApplyingThresholds(locationId)
-            .Where(threshold => productIds.Contains(threshold.ProductId))
-            .OrderBy(threshold => threshold.Profile.NormalizedName)
-            .Select(threshold => new
-            {
-                threshold.ProductId, threshold.Unit, Profile = threshold.Profile.Name, threshold.Threshold
-            })
-            .ToListAsync(cancellationToken);
-        return
-        [
-            .. asked.GroupBy(row => (row.ProductId, row.Unit)).Select(rows => new AppliedThreshold(
-                rows.Key.ProductId,
-                rows.Key.Unit,
-                MostDemanding.Resolve(
-                    [.. rows.Select(row => (row.Profile, (decimal?)row.Threshold))], MostDemanding.Threshold)!))
-        ];
+        return ResolveThresholds(await ReadThresholdRowsAsync(ApplyingThresholds(locationId), productIds, cancellationToken));
     }
 
+    public async Task<IReadOnlyList<IReadOnlyList<AppliedThreshold>>> ReadThresholdsByGroupAsync(
+        IReadOnlyList<int[]> groups, Guid[] productIds, CancellationToken cancellationToken)
+    {
+        if (groups.Count == 0)
+            return [];
+
+        ILookup<int, int> groupsOf = groups.SelectMany((profiles, index) =>
+            profiles.Select(profile => (profile, index))).ToLookup(link => link.profile, link => link.index);
+        int[] profileIds = [.. groupsOf.Select(group => group.Key)];
+        List<ThresholdRow> rows = await ReadThresholdRowsAsync(
+            CurrentThresholds().Where(t => profileIds.Contains(t.ProfileId)), productIds, cancellationToken);
+
+        // Distribute in profile name order, just as when reading a single location.
+        ILookup<int, ThresholdRow> byGroup = rows.SelectMany(row => groupsOf[row.ProfileId],
+            (row, index) => (row, index)).ToLookup(pair => pair.index, pair => pair.row);
+        return [.. groups.Select((_, index) => ResolveThresholds(byGroup[index]))];
+    }
+
+    private sealed record ThresholdRow(int ProfileId, Guid ProductId, UnitOfMeasure Unit, string Profile, decimal Threshold);
+
+    private static Task<List<ThresholdRow>> ReadThresholdRowsAsync(
+        IQueryable<LocationProfileThreshold> thresholds, IReadOnlyCollection<Guid> productIds,
+        CancellationToken cancellationToken) =>
+        thresholds.Where(threshold => productIds.Contains(threshold.ProductId))
+            .OrderBy(threshold => threshold.Profile.NormalizedName)
+            .Select(t => new ThresholdRow(t.ProfileId, t.ProductId, t.Unit, t.Profile.Name, t.Threshold))
+            .ToListAsync(cancellationToken);
+
+    private static IReadOnlyList<AppliedThreshold> ResolveThresholds(IEnumerable<ThresholdRow> asked) =>
+    [
+        .. asked.GroupBy(row => (row.ProductId, row.Unit)).Select(rows => new AppliedThreshold(
+            rows.Key.ProductId,
+            rows.Key.Unit,
+            MostDemanding.Resolve(
+                [.. rows.Select(row => (row.Profile, (decimal?)row.Threshold))], MostDemanding.Threshold)!))
+    ];
+
     // A threshold in a unit that the product no longer has does not apply.
+    private IQueryable<LocationProfileThreshold> CurrentThresholds() =>
+        db.LocationProfileThresholds.AsNoTracking().Where(threshold => threshold.Unit == threshold.Product.Unit);
+
     private IQueryable<LocationProfileThreshold> ApplyingThresholds(int locationId) =>
-        db.LocationProfileThresholds.AsNoTracking()
-            .Where(threshold => threshold.Unit == threshold.Product.Unit)
+        CurrentThresholds()
             .Where(threshold => db.LocationProfileLinks.Any(
                 link => link.LocationId == locationId && link.ProfileId == threshold.ProfileId));
 

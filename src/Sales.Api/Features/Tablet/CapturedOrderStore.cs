@@ -80,7 +80,8 @@ internal sealed class CapturedOrderStore(
     RepProductStore products,
     DraftOrderStore orders,
     OrderCutOff cutOff,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    SnapshotReader snapshots)
 {
     private const int MaxAttempts = 5;
 
@@ -102,14 +103,13 @@ internal sealed class CapturedOrderStore(
     private async Task<(CapturedOrderResult? Failure, OrderSaveContext? Context)> TryLoadSaveContextAsync(
         int locationId, string repId, CapturedOrder submission, CancellationToken cancellationToken)
     {
-        RepSnapshot? snapshot = await db.RepSnapshots.AsNoTracking()
-            .SingleOrDefaultAsync(s => s.Id == submission.Captured.SnapshotId && s.RepId == repId, cancellationToken);
-        if (snapshot?.Prices is not { } packed)
+        SnapshotEntry? snapshot = await snapshots.ReadAsync(db, submission.Captured.SnapshotId, repId, cancellationToken);
+        if (snapshot?.Facts is not { } facts)
             return (new CapturedOrderResult(CapturedOrderStatus.NotInSnapshot), null);
 
-        // The promotions are those of the day that the tablet's own clock showed, even when it was wrong.
-        var facts = SnapshotFacts.Unpack(packed);
-        DateOnly day = DateOnly.FromDateTime(submission.Captured.At.DateTime);
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        DateTimeOffset capturedAt = submission.Captured.Clamp(snapshot.TakenAtUtc, now);
+        DateOnly day = BusinessCalendar.DayOf(capturedAt);
         if (facts.PricesAt(locationId, day) is not { } prices)
             return (new CapturedOrderResult(CapturedOrderStatus.NotInSnapshot), null);
 
@@ -134,7 +134,7 @@ internal sealed class CapturedOrderStore(
                 .SingleOrDefaultAsync(cancellationToken)
             : null;
         return (null, new OrderSaveContext(
-            locationId, repId, submission, snapshot, facts, prices, day, sold, visible, callId));
+            locationId, repId, submission, facts, prices, capturedAt, day, sold, visible, callId));
     }
 
     private async Task<CapturedOrderResult> SaveWithRetryAsync(
@@ -144,7 +144,7 @@ internal sealed class CapturedOrderStore(
         {
             db.ChangeTracker.Clear();
             DateTimeOffset now = timeProvider.GetUtcNow();
-            LocationOrder order = BuildOrder(context, now);
+            LocationOrder order = BuildOrder(context);
             IEnumerable<BoughtLine> bought = context.Submission.Lines
                 .Where(line => !line.IsFree)
                 .Select(line => new BoughtLine(line.ProductId, line.Quantity, line.Unit, line.Override?.Price));
@@ -179,15 +179,15 @@ internal sealed class CapturedOrderStore(
         }
     }
 
-    private static LocationOrder BuildOrder(OrderSaveContext context, DateTimeOffset now) => new()
+    private static LocationOrder BuildOrder(OrderSaveContext context) => new()
     {
         SubmissionId = context.Submission.SubmissionId,
-        SnapshotId = context.Snapshot.Id,
+        SnapshotId = context.Submission.Captured.SnapshotId,
         LocationId = context.LocationId,
         RepId = context.RepId,
         CallId = context.CallId,
         State = LocationOrderState.Draft,
-        CapturedAtUtc = ClampCapturedAt(context.Submission.Captured.At, context.Snapshot.TakenAtUtc, now),
+        CapturedAtUtc = context.CapturedAtUtc,
         IsFlagged = context.Submission.IsFlagged,
         FlagNote = context.Submission.FlagNote,
         Lines =
@@ -213,12 +213,6 @@ internal sealed class CapturedOrderStore(
                 })
         ]
     };
-
-    // The tablet's clock can be wrong, but the rep finished it after the snapshot and before now.
-    private static DateTimeOffset ClampCapturedAt(DateTimeOffset capturedAt, DateTimeOffset takenAtUtc, DateTimeOffset now) =>
-        capturedAt < takenAtUtc ? takenAtUtc
-        : capturedAt > now ? now
-        : capturedAt.ToUniversalTime();
 
     private static bool IsAgreed(
         CapturedOrder submission, IReadOnlyList<ReviewedLine> lines, IReadOnlyList<ReviewedOffer> offers) =>
@@ -289,9 +283,9 @@ internal sealed class CapturedOrderStore(
         int LocationId,
         string RepId,
         CapturedOrder Submission,
-        RepSnapshot Snapshot,
         SnapshotFacts Facts,
         SnapshotPrices Prices,
+        DateTimeOffset CapturedAtUtc,
         DateOnly Day,
         Dictionary<Guid, RepProduct> Sold,
         HashSet<Guid> VisibleReplaced,

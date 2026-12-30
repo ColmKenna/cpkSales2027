@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
+using Sales.Api.Features.Directory;
 
 namespace Sales.Api.Features.Visits;
 
@@ -98,22 +99,35 @@ internal sealed class PlannedAbsenceStore(
     }
 
     /// <summary>Lists the visits that <see cref="ListAsync" /> counts as undecided, those of the first absence first.</summary>
-    public async Task<IReadOnlyList<UndecidedVisit>> ListUndecidedAsync(CancellationToken cancellationToken = default) =>
-    [
-        .. (await ReadAsync(cancellationToken)).SelectMany(row => row.Visits
-            .Where(visit => visit.NeedsDecision)
-            .Select(visit => new UndecidedVisit(row.Absence.Id, row.RepId, visit)))
-    ];
+    public Task<IReadOnlyList<UndecidedVisit>> ListUndecidedAsync(CancellationToken cancellationToken = default) =>
+        ListUndecidedAsync(null, null, cancellationToken);
+
+    /// <summary>Restricts decisions by the visit's location and the absent rep, independently of who covers it.</summary>
+    public Task<IReadOnlyList<UndecidedVisit>> ListUndecidedAsync(
+        IQueryable<Location>? area, string? repId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<PlannedAbsence> wholeDays = Listable().Where(absence => absence.MinutesOff == null);
+        if (repId is not null)
+            wholeDays = wholeDays.Where(absence => absence.RepId == repId);
+        IQueryable<VisitDue> dues = db.VisitDues.AsNoTracking();
+        if (area is not null)
+            dues = dues.Where(due => area.Any(location => location.Id == due.LocationId));
+        return visits.ListUndecidedAsync(wholeDays, dues, cancellationToken);
+    }
+
+    private IQueryable<PlannedAbsence> Listable()
+    {
+        DateOnly today = Today, earliest = today.AddDays(-DaysToDecide);
+        IQueryable<VisitCover> covers = db.CoversNow(today);
+        return db.PlannedAbsences.AsNoTracking().Where(absence => absence.EndsOn >= earliest ||
+            covers.Any(cover => cover.AbsenceId == absence.Id && cover.IsOpen));
+    }
 
     /// <summary>Reads the absences that <see cref="ListAsync" /> can list, with the visits that they affect.</summary>
     private async Task<IReadOnlyList<(RepAbsence Absence, string RepId, IReadOnlyList<AffectedVisit> Visits)>> ReadAsync(
         CancellationToken cancellationToken)
     {
-        DateOnly today = Today, earliest = today.AddDays(-DaysToDecide);
-        IQueryable<VisitCover> covers = db.CoversNow(today);
-        var absences = await db.PlannedAbsences.AsNoTracking()
-            .Where(absence => absence.EndsOn >= earliest ||
-                covers.Any(cover => cover.AbsenceId == absence.Id && cover.IsOpen))
+        var absences = await Listable()
             .OrderBy(absence => absence.StartsOn).ThenBy(absence => absence.Rep.Name).ThenBy(absence => absence.Id)
             .Select(absence => new
             {

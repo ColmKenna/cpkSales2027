@@ -9,7 +9,7 @@
     <a href="">Home</a>
     <span aria-current="page">Planner</span>
 </nav>
-<h1 tabindex="-1" @ref="_heading">Planner</h1>
+<ScreenHeading @ref="_heading" Text="Planner" />
 @if (_message is not null && _announcedOn == Day.Snapshot)
 {
     <div class="alert alert-success" role="status">@_message @(Day.Moves.Unsent.Any() ? "It is saved on this tablet, and goes at your next Sync." : null)</div>
@@ -92,7 +92,7 @@
 </section>
 
 @code {
-    private ElementReference _heading;
+    private ScreenHeading _heading = null!;
     private string? _message;
 
     /// <summary>The snapshot when the message was true. After a Sync, the office can have another version.</summary>

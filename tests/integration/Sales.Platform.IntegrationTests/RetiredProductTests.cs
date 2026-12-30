@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -152,10 +151,4 @@ public sealed class RetiredProductTests(StaffSite site) : IClassFixture<StaffSit
 
     private sealed record CreatedRange(int Id);
 
-    private static async Task<string> RedirectAsync(Task<HttpResponseMessage> request)
-    {
-        using HttpResponseMessage response = await request;
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        return response.Headers.Location!.OriginalString;
-    }
 }

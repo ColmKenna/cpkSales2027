@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
@@ -12,7 +13,7 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RepPerformanceStoreTests : IAsyncLifetime
+public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Colm = new("rep-colm", "Colm", "colm@example.com");
@@ -20,8 +21,6 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
 
     // 26 Nov 2026 -> 36 days inclusive left in Q4 2026 -> "5 weeks left".
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 26, 10, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private OrderAcceptanceStore _acceptance = null!;
     private RepPerformanceStore _store = null!;
@@ -29,10 +28,9 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
     private int _summerRange, _restrictedRange;
     private int _shopLow, _shopMid, _shopHigh, _shopUntargeted, _aoifeBranch;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         await reps.SaveAsync(Colm);
@@ -80,9 +78,7 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
         _summerRange = summer.Id;
         _restrictedRange = rxRange.Id;
 
-        int leinster = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int wicklow = (await geography.AddAsync("Wicklow", leinster, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", leinster, wicklow)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shopLow = (await customers.AddLocationAsync(customer, "Low Shop", town)).Location!.Id;
@@ -94,12 +90,6 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
         foreach (int loc in new[] { _shopLow, _shopMid, _shopHigh, _shopUntargeted })
             await _coverage.AssignAsync(new PlaceKey(CoverageLevel.Location, loc), Colm, Fiona, [new ExpectedMove(null, 1)]);
         await _coverage.AssignAsync(new PlaceKey(CoverageLevel.Location, _aoifeBranch), Aoife, Fiona, [new ExpectedMove(null, 1)]);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]
@@ -269,6 +259,98 @@ public sealed class RepPerformanceStoreTests : IAsyncLifetime
         Assert.Equal(Aoife.Id, Assert.Single(team.Actuals).RepId);
         var order = Assert.Single(team.Captures);
         Assert.Equal((Colm.Id, "Specialist", 300m, 3m), (order.RepId, order.Role, order.Value, order.Units));
+    }
+
+    [Fact]
+    public async Task Should_ReadFiftyOrdersAcrossMonthsWithRoundedPriorYearTotals()
+    {
+        var first = new DateOnly(2026, 8, 1);
+        List<int> ids = [];
+        for (int i = 0; i < 50; i++)
+        {
+            DateOnly month = first.AddMonths(i % 10);
+            ids.Add(await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Pending,
+                BusinessCalendar.StartOf(month), (_generalProduct, 3, 10, false)));
+        }
+        for (int i = 0; i < 10; i++)
+        {
+            DateOnly prior = first.AddMonths(i).AddYears(-1);
+            for (int j = 0; j < 10; j++)
+                await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Accepted,
+                    BusinessCalendar.StartOf(prior).AddMinutes(j), (_generalProduct, 1.005m + i, 1, false));
+            await AddOrderAsync(_shopHigh, Colm.Id, LocationOrderState.Accepted,
+                BusinessCalendar.StartOf(prior.AddMonths(1)).AddSeconds(-1), (_generalProduct, 0.004m, 1, false));
+        }
+
+        var counter = new CommandCounter();
+        var sql = new SqlCaptureInterceptor();
+        await using OrderingDbContext db = _database.CreateContext(counter, sql);
+        var store = new LargeBaselineStore(db);
+        int[] page = [.. ids];
+        await store.ReadAsync(page);
+        int before = counter.Count;
+        sql.Commands.Clear();
+        var watch = Stopwatch.StartNew();
+        Dictionary<int, LargeBaseline> results = await store.ReadAsync(page);
+        watch.Stop();
+        output.WriteLine($"50 orders, 10 months, 110 historical lines: {counter.Count - before} commands in {watch.Elapsed.TotalMilliseconds:F2} ms");
+        Assert.InRange(counter.Count - before, 1, 5);
+        string history = Assert.Single(sql.Commands, command => command.Contains("LocationOrderLines") &&
+            command.Contains("GROUP BY", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("sum(", history, StringComparison.OrdinalIgnoreCase);
+        for (int i = 0; i < ids.Count; i++)
+        {
+            int offset = i % 10;
+            Assert.Equal(new LargeBaseline(first.AddMonths(offset), 10 * (1.01m + offset), 30, BaselineSource.PriorYear),
+                results[ids[i]]);
+        }
+    }
+
+    [Fact]
+    public async Task Should_KeepOneHistoryQuery_When_EveryOrderHasADifferentMonth()
+    {
+        List<int> ids = [];
+        var first = new DateOnly(2022, 1, 1);
+        for (int i = 0; i < 50; i++)
+            ids.Add(await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Pending,
+                BusinessCalendar.StartOf(first.AddMonths(i)), (_generalProduct, 1, 10, false)));
+        await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Accepted,
+            BusinessCalendar.StartOf(first.AddMonths(49).AddYears(-1)), (_generalProduct, 1.005m, 1, false));
+        var counter = new CommandCounter();
+        await using OrderingDbContext db = _database.CreateContext(counter);
+        var result = await new LargeBaselineStore(db).ReadAsync([.. ids]);
+        Assert.Equal(ids[^1], Assert.Single(result).Key);
+        Assert.Equal(1.01m, result[ids[^1]].Expected);
+        Assert.InRange(counter.Count, 1, 5);
+    }
+
+    [Fact]
+    public async Task Should_SeparateYearsAndSkipPresentOwners_When_AttributionIsFrozen()
+    {
+        DateTimeOffset at = BusinessCalendar.StartOf(new DateOnly(2026, 10, 1));
+        _db.LocationTargets.Add(new LocationTarget
+        {
+            LocationId = _shopLow, Year = 2026, PeriodNumber = 10, PeriodKind = TargetPeriodKind.Month,
+            ValueTarget = 100, UpdatedById = Fiona, UpdatedAtUtc = at
+        });
+        _db.RepRangeTargets.Add(new RepRangeTarget
+        {
+            RepId = Colm.Id, RangeId = _summerRange, Year = 2027, PeriodNumber = 4,
+            PeriodKind = TargetPeriodKind.Quarter, ValueTarget = 900, UpdatedById = Fiona, UpdatedAtUtc = at
+        });
+        await _db.SaveChangesAsync();
+        int direct = await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Pending, at, (_sunProduct, 1, 25, false));
+        int frozen = await AddOrderAsync(_shopLow, Aoife.Id, LocationOrderState.Accepted, at.AddYears(1),
+            (_sunProduct, 1, 25, false), attributedTo: Colm.Id);
+        int nobody = await AddOrderAsync(_shopMid, Colm.Id, LocationOrderState.Accepted, at.AddYears(1),
+            (_sunProduct, 1, 25, false));
+        var sql = new SqlCaptureInterceptor();
+        await using OrderingDbContext db = _database.CreateContext(sql);
+        var results = await new LargeBaselineStore(db).ReadAsync([direct, frozen, nobody]);
+        Assert.Equal((BaselineSource.Location, 100m), (results[direct].Source, results[direct].Expected));
+        Assert.Equal((BaselineSource.Range, 300m), (results[frozen].Source, results[frozen].Expected));
+        Assert.DoesNotContain(nobody, results.Keys);
+        Assert.DoesNotContain(sql.Commands, command => command.Contains("TerritoryAssignments"));
     }
 
     [Fact]

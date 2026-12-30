@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Tablet;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Invitations;
@@ -48,7 +49,15 @@ public sealed record RepSnapshot(
     PlannerDto Planner,
     TimeOnly LateFrom)
 {
-    private Dictionary<Guid, SnapshotProduct> ProductsById => field ??= Products.ToDictionary(product => product.Id);
+    // A record copy can replace an array after the original has already built its index.
+    private SnapshotIndex<int, SnapshotLocation> LocationsById =>
+        field?.Source == Locations ? field : field = new(Locations, location => location.Match.Id);
+
+    private SnapshotIndex<Guid, SnapshotProduct> ProductsById =>
+        field?.Source == Products ? field : field = new(Products, product => product.Id);
+
+    private Dictionary<LowStockLevelDto[], SnapshotIndex<(Guid, string), LowStockLevelDto>> LevelsByGroup =>
+        field ??= [];
 
     private ILookup<Guid, Guid> ReplacementsOf =>
         field ??= Replacements.ToLookup(link => link.ProductId, link => link.ReplacementId);
@@ -62,10 +71,10 @@ public sealed record RepSnapshot(
         return Locations.Where(location => words.All(location.SearchText.Contains));
     }
 
-    public SnapshotLocation? FindLocation(int id) => Array.Find(Locations, location => location.Match.Id == id);
+    public SnapshotLocation? FindLocation(int id) => LocationsById.Find(id);
 
     /// <summary>Returns null when the rep may not see the product any more.</summary>
-    public SnapshotProduct? FindProduct(Guid id) => ProductsById.GetValueOrDefault(id);
+    public SnapshotProduct? FindProduct(Guid id) => ProductsById.Find(id);
 
     /// <summary>Lists what replaces a product directly, by name. Empty while it is Active.</summary>
     public IEnumerable<SnapshotProduct> FindReplacements(Guid id) => ReplacementsOf[id].Select(FindProduct)
@@ -112,10 +121,16 @@ public sealed record RepSnapshot(
     }
 
     /// <summary>The count at or below which a location is low on a product, or null when it has none in that unit.</summary>
-    public LowStockLevelDto? FindLowStockLevel(int locationId, Guid productId, string unit) =>
-        FindLocation(locationId)?.LowStock is { } index
-            ? Array.Find(LowStockLevels[index], level => level.ProductId == productId && level.Unit == unit)
-            : null;
+    public LowStockLevelDto? FindLowStockLevel(int locationId, Guid productId, string unit)
+    {
+        if (FindLocation(locationId)?.LowStock is not { } index)
+            return null;
+
+        LowStockLevelDto[] group = LowStockLevels[index];
+        if (!LevelsByGroup.TryGetValue(group, out var levels))
+            LevelsByGroup[group] = levels = new(group, level => (level.ProductId, level.Unit));
+        return levels.Find((productId, unit));
+    }
 }
 
 /// <param name="VisitsDue">The visits that it was waiting for, first deadline first.</param>
@@ -168,9 +183,12 @@ public sealed record SnapshotLocation(
             : null;
     }
 
+    private SnapshotIndex<(Guid, string), UsualQuantity> UsualByProduct =>
+        field?.Source == Usual ? field : field = new(Usual, row => (row.ProductId, row.Unit));
+
     /// <summary>What it usually orders of a product, or null when this is not a lot more. The rule is the website's.</summary>
     public decimal? FindExceeded(Guid productId, string unit, decimal quantity) =>
-        Array.Find(Usual, usual => usual.ProductId == productId && usual.Unit == unit)?.Quantity is { } usual &&
+        UsualByProduct.Find((productId, unit))?.Quantity is { } usual &&
         quantity > 2m * usual
             ? usual
             : null;

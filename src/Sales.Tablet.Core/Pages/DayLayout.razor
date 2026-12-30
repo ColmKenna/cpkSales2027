@@ -4,6 +4,7 @@
 
 @{
     int unsent = Day.Unsent.Length;
+    string? isBusy = Day.Progress is null ? null : "true";
 }
 
 <a class="skip-link" href="@SkipLink">Skip to main content</a>
@@ -19,8 +20,8 @@
         </nav>
         <div class="auth-controls">
             <span class="user-badge">@Day.Session?.RepName</span>
-            <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="Day.SyncAsync">Sync</button>
-            <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="SignOutAsync">Sign out</button>
+            <button type="button" class="btn btn-secondary" aria-disabled="@isBusy" @onclick="Day.SyncAsync">Sync</button>
+            <button type="button" class="btn btn-secondary" aria-disabled="@isBusy" @onclick="SignOutAsync">Sign out</button>
         </div>
     </div>
 </header>
@@ -59,12 +60,18 @@
 
     private Task SignOutAsync()
     {
+        if (Day.Progress is not null)
+            return Task.CompletedTask;
+
         _isSigningOut = SignOutQuestion.IsNeeded(Day, Device);
         return _isSigningOut ? Task.CompletedTask : LeaveAsync();
     }
 
     private Task LeaveAsync()
     {
+        if (Day.Progress is not null)
+            return Task.CompletedTask;
+
         // Whoever signs in next starts at Home.
         Navigation.NavigateTo("", replace: true);
         return Day.SignOutAsync();

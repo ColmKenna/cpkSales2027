@@ -1,23 +1,27 @@
-# Duende IdentityServer with Admin Console
+# Field Sales
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A sign-in server for your applications, with a web console to manage it. It runs **Duende IdentityServer 8** and **ASP.NET Core Identity** on .NET 11, stores its data in SQL Server, and starts locally with one command through .NET Aspire.
+A sales system for a company whose reps visit shops and take orders. It covers the whole job, from planning a visit to despatching the order:
 
-You get:
+| Who | What they do | Where |
+|---|---|---|
+| Field salespeople | Plan visits, record calls and stock checks, take orders and follow up leads | The website, or an Android tablet app that works without a connection |
+| Sales managers | Decide which rep covers each location, run visit campaigns and set targets | The website |
+| Head Office | Look after customers, products, prices and promotions, allocate stock and process orders | The website |
+| Customers | Order online, see their past orders and repeat them | The website, by invitation |
 
-- sign-in, registration, password reset, two-factor sign-in and external providers;
-- an admin console at `/Admin` for clients, APIs, scopes, users, roles, sessions and audit logs;
-- unit, integration and browser tests.
+To see it working, [run it locally](#run-it-locally) and then [try the main features](#5-try-the-field-sales-mvp). The full specifications are in [plandocs](plandocs/00_online_first_spec_pack_index.md).
 
-<!-- template:begin -->
-**This repository is a template.** Copy it, run one script to give it your project's name, and build on the result. Begin with [Start a new project](#start-a-new-project).
+It is built with .NET 11 and SQL Server, and .NET Aspire starts the servers on your machine with one command. The main parts are:
 
-<!-- template:end -->
-<!-- samples:begin -->
-It also includes sample applications that sign in through the server: a Web API (`Sales.Api`), a Razor Pages web app (`Sales.Web`), and a React app behind a Backend-for-Frontend (`Sales.Spa.Bff`). You can [remove them](#remove-the-sample-applications).
-<!-- samples:end -->
+- **Website** (`Sales.Web`): Razor Pages for staff and customers.
+- **API** (`Sales.Api`): the sales rules and data, used by the website and the tablet app.
+- **Tablet app** (`Sales.Tablet`): a .NET MAUI app for the reps.
+- **Identity server** (`IdentityServerProject`): staff sign-in with **Duende IdentityServer 8**, and an admin console at `/Admin` for users, roles and clients.
+
+There is also a small React app (`Sales.Spa.Bff`). It isn't part of the product, but shows how a browser app can sign in and call the API.
 
 > [!IMPORTANT]
 > Duende IdentityServer is a commercial product. It is free for development and testing, but production use usually needs a paid license. See [License](#license).
@@ -25,13 +29,9 @@ It also includes sample applications that sign in through the server: a Web API 
 ## Contents
 
 - [Prerequisites](#prerequisites)
-  <!-- template:begin -->
-- [Start a new project](#start-a-new-project)
-  <!-- template:end -->
 - [Run it locally](#run-it-locally)
 - [Make it yours](#make-it-yours)
 - [Connect your own application](#connect-your-own-application)
-- [Remove the sample applications](#remove-the-sample-applications) <!-- samples:line -->
 - [Change the database](#change-the-database)
 - [Deploy](#deploy)
 - [Test](#test)
@@ -51,10 +51,8 @@ It also includes sample applications that sign in through the server: a Web API 
 | [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) (`pwsh`) | The scripts in `scripts/` |
 | Node.js 24.24.0 | Front-end and browser tests |
 
-<!-- samples:begin -->
 The React sample needs Node.js to run too.
 
-<!-- samples:end -->
 The commands below are written for PowerShell and run from the repository root.
 
 Trust the local HTTPS certificate once on each machine:
@@ -65,76 +63,6 @@ dotnet dev-certs https --trust
 
 ---
 
-<!-- template:begin -->
-## Start a new project
-
-Do this before you write any code of your own. The examples create a project called `MyCompany.Identity`.
-
-### Step 1: Copy the template
-
-If this repository's GitHub page has a **Use this template** button, use it to create your repository, then clone that one. Otherwise, clone this repository and point it at an empty one of your own:
-
-```pwsh
-git clone <this-repository-url> MyCompany.Identity
-cd MyCompany.Identity
-git remote set-url origin <your-repository-url>
-```
-
-<!-- samples:begin -->
-### Step 2: Remove the sample applications, if you don't want them
-
-Keep them if you want a working example of an API, a web app or a React app that signs in. Otherwise:
-
-```pwsh
-pwsh -File ./scripts/remove-samples.ps1
-git add -A
-git commit -m "Remove the sample applications"
-```
-
-You can also do this later.
-
-<!-- samples:end -->
-### Step 3: Rename the projects
-
-See what would change, then apply it:
-
-```pwsh
-pwsh -File ./scripts/rename-template.ps1 -NewPrefix "MyCompany.Identity" -Preview
-pwsh -File ./scripts/rename-template.ps1 -NewPrefix "MyCompany.Identity"
-git add -A
-git commit -m "Rename the projects"
-```
-
-- The name must be a valid C# namespace: letters, digits, underscores and dots, but no hyphens.
-- You can run the script only once on each copy.
-- Both scripts stop if you have uncommitted changes, so commit after each one.
-
-The script:
-
-| Changes | To |
-|---|---|
-| Projects, namespaces, folders, solution file and CI | `MyCompany.Identity`, `MyCompany.Identity.Admin.Services` and so on |
-| Name shown on pages and in emails | "MyCompany Identity" |
-| User secrets and the local SQL Server data volume | New ones, so projects made from this template don't share secrets or data |
-| Sample applications, if you kept them | `MyCompany.Identity.Api`, with client IDs such as `mycompany-identity-web` <!-- samples:line --> |
-| This README and the CI workflow | Your project's names. Parts that apply only to the template are removed, including this section |
-
-`AppHost`, `ServiceDefaults` and the database names stay the same. The existing database migrations are kept.
-
-**To run two projects at the same time**, give one of them different ports. Add `-HttpsPort 7301` to move the identity server and everything that refers to it. Change the other ports by hand: the mail server (8025) and any sample applications (7202 to 7204) in `src/AppHost/AppHost.cs`, and the ones in each `Properties/launchSettings.json`, which include the Aspire dashboard.
-
-### Step 4: Check that it works
-
-```pwsh
-dotnet build MyCompany.Identity.slnx
-dotnet test MyCompany.Identity.slnx
-```
-
-Then continue with [Run it locally](#run-it-locally).
-
----
-
-<!-- template:end -->
 ## Run it locally
 
 ### 1. Set the passwords
@@ -148,7 +76,6 @@ dotnet user-secrets set "Parameters:seed-sysadmin-password" "<administrator pass
 
 Use at least 8 characters with upper-case and lower-case letters, a digit and a symbol. SQL Server and the identity server both reject weaker ones.
 
-<!-- samples:begin -->
 The sample applications need three more:
 
 ```pwsh
@@ -159,7 +86,6 @@ dotnet user-secrets set "Parameters:seed-test-user-password" "<test user's passw
 
 To start without the samples, skip these and add `-- --Samples:Enabled=false` to the command in the next step. To make that permanent, set `Samples:Enabled` to `false` in the same user secrets.
 
-<!-- samples:end -->
 ### 2. Start it
 
 ```pwsh
@@ -178,9 +104,9 @@ Press Ctrl+C to stop. SQL Server takes about 15 seconds to shut down. Wait for t
 |---|---|
 | Admin console | `https://localhost:7201/Admin` |
 | OpenID Connect discovery document | `https://localhost:7201/.well-known/openid-configuration` |
-| Sample API | `https://localhost:7202/api/v1/catalog/items` <!-- samples:line --> |
-| Sample web app | `https://localhost:7203` <!-- samples:line --> |
-| Sample React app | `https://localhost:7204` <!-- samples:line --> |
+| Sample API | `https://localhost:7202/api/v1/catalog/items` |
+| Sample web app | `https://localhost:7203` |
+| Sample React app | `https://localhost:7204` |
 | Mailbox: every email the server sends arrives here, and none are delivered | `http://localhost:8025` |
 | Aspire dashboard | `https://localhost:17256` (use the link from the console, which signs you in) |
 
@@ -189,11 +115,10 @@ Press Ctrl+C to stop. SQL Server takes about 15 seconds to shut down. Wait for t
 | Account | User name | Password |
 |---|---|---|
 | Administrator | `admin@example.com` | Your `seed-sysadmin-password` |
-| Test user, with no special rights | `testuser@example.com` | Your `seed-test-user-password` <!-- samples:line --> |
+| Test user, with no special rights | `testuser@example.com` | Your `seed-test-user-password` |
 
 These accounts are created only in Development, and only if they don't exist yet. Changing a password in user secrets later doesn't change an existing account.
 
-<!-- samples:begin -->
 ### 5. Try the field sales MVP
 
 Open [Roles](https://localhost:7201/Admin/Roles) as the administrator and create the roles below using their exact names. In **Users**, open a confirmed account, select **Roles** and assign one or more roles. Use a separate browser profile to sign in at [Staff](https://localhost:7203/staff) with that account.
@@ -485,7 +410,6 @@ adb reverse tcp:7203 tcp:7203
 The browser on the tablet warns about the development certificate when you sign in. Choose **Advanced**, then **Proceed to localhost**. If `adb install` refuses the update because of its signature, remove the earlier app from the tablet first. To build the app yourself, run `dotnet workload install maui-android` and `dotnet build src/Sales.Tablet`, with the Android SDK installed. For other servers, add `-p:IdentityServerAddress=https://…/ -p:SalesApiAddress=https://…/ -p:WebsiteAddress=https://…/`. The app is not in the solution, because it needs that SDK. Everything in it that is not Android's is in `src/Sales.Tablet.Core`, which is.
 
 Most of the manager page is a landing page. Team schedules belong to later stories.
-<!-- samples:end -->
 
 ---
 
@@ -560,33 +484,17 @@ A TV or a command-line tool can let its user sign in on a phone or computer inst
 3. The device shows the code and the address, or the link as a QR code. The user opens it, signs in, and chooses **Allow** or **Deny**.
 4. Meanwhile, the device asks `/connect/token` for its tokens every 5 seconds. The code works for 5 minutes.
 
-<!-- samples:begin -->
 ### Learn from the samples
 
 | To see how to | Look at |
 |---|---|
 | Sign in from a server-rendered app and call an API as the user | `src/Sales.Web`, `src/Shared/OidcClientAuthenticationExtensions.cs` |
-| Keep tokens out of the browser for a React app | `src/Sales.Tablet`, `src/Sales.Tablet.Core` | Sample Android app, and its screens and rules <!-- samples:line --> |
-| `src/Sales.Spa.Bff`, `src/Sales.Spa.Client` |
+| Keep tokens out of the browser for a React app | `src/Sales.Spa.Bff`, `src/Sales.Spa.Client` |
 | Protect an API with scopes and roles | `src/Sales.Api/Program.cs`, `src/Sales.Api/Auth` |
 | Give an API its own database | `src/Sales.Api/Data`, and `AddSalesSample` in `src/AppHost/AppHost.cs` |
 | Page through results and handle duplicates | `CatalogStore.cs` and `OrderStore.cs` in `src/Sales.Api/Features` |
 | Test an API on SQLite and SQL Server | `tests/unit/Sales.Api.UnitTests`, `tests/integration/Sales.Platform.IntegrationTests` |
 
----
-
-## Remove the sample applications
-
-This deletes the sample projects with their tests, settings and documentation. It works before or after the rename. Commit your work first:
-
-```pwsh
-pwsh -File ./scripts/remove-samples.ps1 -Preview
-pwsh -File ./scripts/remove-samples.ps1
-```
-
-If you have already run the samples locally, their clients and test user stay in your development database. Delete them in the admin console.
-
-<!-- samples:end -->
 ---
 
 ## Change the database
@@ -607,14 +515,12 @@ dotnet ef migrations add <Name> --project src/IdentityServerProject --context Ap
 
 Duende owns the last two, so they usually change only when you upgrade Duende.
 
-<!-- samples:begin -->
 The sample API has a single context, so its command is shorter:
 
 ```pwsh
 dotnet ef migrations add <Name> --project src/Sales.Api
 ```
 
-<!-- samples:end -->
 > [!NOTE]
 > **The database has to be SQL Server.** The registrations, the migrations and the local container are all specific to it. To use another database, you would change all three registrations and recreate every migration. Decide this before you build on the project.
 
@@ -656,10 +562,8 @@ pwsh -File ./scripts/Create-MigrationBundles.ps1
 ./artifacts/migrations/operational   --connection "<IdentityOperationalDb connection string>"
 ```
 
-<!-- samples:begin -->
 If you deploy the sample API, also run `./artifacts/migrations/ordering` with the `OrderingDb` connection string.
 
-<!-- samples:end -->
 - They run on the kind of system that built them. To build them for another kind, name it, for example `-RuntimeIdentifier linux-x64`.
 - For Windows, their names end in `.exe`.
 - The machine that runs them needs the .NET 11 runtime.
@@ -732,7 +636,6 @@ npm run test:admin-ui
 
 The console uses two components in `wwwroot/lib` that contain local accessibility fixes. If you upgrade one, keep the changes listed at the top of its file and run these tests.
 
-<!-- samples:begin -->
 **Sample applications:**
 
 ```pwsh
@@ -747,30 +650,10 @@ npm test
 npm run build
 ```
 
-<!-- samples:end -->
 **Browser tests** run against the started application. See [tests/e2e](tests/e2e/README.md).
 
 CI runs all of these on each pull request, and also checks colour contrast. If a browser test fails, the run's **browser-tests** download contains a recording to open with `npx playwright show-trace`.
 
-<!-- template:begin -->
-### Test the template itself
-
-Two scripts check that a new project made from the template works. Both use temporary copies of your latest commit, so commit your changes first.
-
-```pwsh
-# Renames copies, removes the samples and builds the results. CI runs this too.
-pwsh -File scripts/tests/test-rename.ps1 -SkipTests
-
-# Renames a copy, starts it and runs the browser tests.
-pwsh -File scripts/tests/test-first-run.ps1
-```
-
-`test-first-run.ps1` also needs PowerShell 7.3 or later, Node.js, the default ports free, and the Aspire CLI 17.0.1 or later on your `PATH`. If yours is older, run `aspire update --self`.
-<!-- samples:begin -->
-Add `-IdentityOnly` to run it without the sample applications.
-<!-- samples:end -->
-
-<!-- template:end -->
 ---
 
 ## Settings
@@ -832,7 +715,6 @@ The AppHost also reads `SqlServer:Port`, which gives the local SQL Server a fixe
 
 ## How it is built
 
-<!-- samples:begin -->
 ```text
                       +----------------------------------------+
                       |              .NET Aspire               |
@@ -857,18 +739,17 @@ The AppHost also reads `SqlServer:Port`, which gives the local SQL Server a fixe
                                     [ OrderingDb ]
 ```
 
-<!-- samples:end -->
 | Path | Contents |
 |---|---|
 | `src/IdentityServerProject` | The server: IdentityServer, the account pages and the admin console |
 | `src/IdentityServerProject.Admin.Services` | The rules behind the admin console: validation, changes and audit. It doesn't reference the server's database context or user type; the server supplies adapters |
 | `src/AppHost` | Starts everything locally with .NET Aspire |
 | `src/ServiceDefaults` | Shared telemetry, health checks and security headers |
-| `src/Sales.Api` | Sample API, with a folder for each feature: `Catalog` and `Orders` <!-- samples:line --> |
-| `src/Sales.Web` | Sample Razor Pages app <!-- samples:line --> |
-| `src/Sales.Tablet`, `src/Sales.Tablet.Core` | Sample Android app, and its screens and rules <!-- samples:line --> |
-| `src/Sales.Spa.Bff`, `src/Sales.Spa.Client` | Sample React app and its backend <!-- samples:line --> |
-| `src/Shared` | Sign-in setup shared by the sample apps <!-- samples:line --> |
+| `src/Sales.Api` | Sample API, with a folder for each feature: `Catalog` and `Orders` |
+| `src/Sales.Web` | Sample Razor Pages app |
+| `src/Sales.Tablet`, `src/Sales.Tablet.Core` | Sample Android app, and its screens and rules |
+| `src/Sales.Spa.Bff`, `src/Sales.Spa.Client` | Sample React app and its backend |
+| `src/Shared` | Sign-in setup shared by the sample apps |
 | `tests/unit` | Tests that need no web server or database server |
 | `tests/integration` | Tests that start the server or use SQL Server |
 | `tests/e2e` | Browser tests |

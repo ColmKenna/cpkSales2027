@@ -67,14 +67,7 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
         if (VisitIds.Length == 0 || seenStart is not { } start || seenEnd is not { } end)
             return BadRequest();
 
-        string? missing = Decision switch
-        {
-            "Extend" when visitId is not null && ExtendTo is null => "Enter the new due date.",
-            "Cover" when string.IsNullOrEmpty(CoveringRepId) => "Choose who covers.",
-            "Extend" or "Keep" or "Cover" => null,
-            _ => "Choose what happens."
-        };
-        if (missing is not null)
+        if (FindMissing(visitId) is { } missing)
             return await ExplainAsync(visitId, _ => missing, cancellationToken);
 
         DateOnly? extendTo = Decision == "Extend" && visitId is not null ? ExtendTo : null;
@@ -105,16 +98,27 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
         if (result.Value is not { } decided)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = decided.Count == 0
-            ? "Nothing was saved, because these visits don't need a decision any more."
-            : $"Saved for {CountVisits(decided.Count)}: " + Decision switch
-            {
-                "Extend" => "a later due date.",
-                "Cover" => "another rep covers, and can see it now.",
-                _ => "the due date stays."
-            } + (decided.Skipped > 0 ? $" {CountVisits(decided.Skipped)} left unchanged." : "");
+        StatusMessage = Describe(decided);
         return RedirectToPage(new { Id });
     }
+
+    /// <summary>Asks for what the decision still needs, or returns null when it has everything.</summary>
+    private string? FindMissing(int? visitId) => Decision switch
+    {
+        "Extend" when visitId is not null && ExtendTo is null => "Enter the new due date.",
+        "Cover" when string.IsNullOrEmpty(CoveringRepId) => "Choose who covers.",
+        "Extend" or "Keep" or "Cover" => null,
+        _ => "Choose what happens."
+    };
+
+    private string Describe(DecidedVisitsDto decided) => decided.Count == 0
+        ? "Nothing was saved, because these visits don't need a decision any more."
+        : $"Saved for {CountVisits(decided.Count)}: " + Decision switch
+        {
+            "Extend" => "a later due date.",
+            "Cover" => "another rep covers, and can see it now.",
+            _ => "the due date stays."
+        } + (decided.Skipped > 0 ? $" {CountVisits(decided.Skipped)} left unchanged." : "");
 
     /// <summary>Says why the chosen rep can't cover, or null when nothing on the page explains it.</summary>
     private string? FindCoverProblem(AbsenceVisitPageDto data, int? visitId, bool onlyUndecided)

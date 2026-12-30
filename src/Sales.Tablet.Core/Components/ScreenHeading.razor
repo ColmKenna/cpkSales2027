@@ -1,0 +1,11 @@
+@* The heading of a screen, which is also the title that a screen reader says when the screen opens. *@
+<PageTitle>@($"{Text} - Field Sales")</PageTitle>
+<h1 tabindex="-1" @ref="_heading">@Text</h1>
+
+@code {
+    private ElementReference _heading;
+
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    public ValueTask FocusAsync() => _heading.FocusAsync();
+}

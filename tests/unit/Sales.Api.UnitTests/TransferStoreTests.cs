@@ -1,21 +1,18 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class TransferStoreTests : IAsyncLifetime
+public sealed class TransferStoreTests : OrderingTestBase
 {
     private static readonly StaffMember _colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember _aoife = new("rep-aoife", "Aoife", null);
     private static readonly StaffMember _brian = new("rep-brian", "Brian", null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 25, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private TransferStore _store = null!;
     private PlaceKey _leinster;
@@ -28,10 +25,9 @@ public sealed class TransferStoreTests : IAsyncLifetime
     private int _customerId;
 
     // Leinster has Wicklow, with Rathdrum (3 locations) and Arklow (2), and Kildare, with Naas (1).
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _coverage = new CoverageStore(_db, new GeographyStore(_db), new RepStore(_db), _clock);
         _store = new TransferStore(_db, _coverage, new RepStore(_db), _clock);
         _leinster = await AddAsync(CoverageLevel.Region, "Leinster");
@@ -45,12 +41,6 @@ public sealed class TransferStoreTests : IAsyncLifetime
         await AddShopAsync(_arklow);
         await AddShopAsync(_arklow);
         await AddShopAsync(_naas);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

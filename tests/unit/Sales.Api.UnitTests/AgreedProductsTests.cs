@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -8,30 +7,21 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class AgreedProductsTests : IAsyncLifetime
+public sealed class AgreedProductsTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private RepProductStore _products = null!;
     private int _master;
     private int _branch;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _products = new RepProductStore(_db, TimeProvider.System);
         await _db.CatalogItems.ExecuteDeleteAsync();
         await new RepStore(_db).SaveAsync(new StaffMember(Colm, "Colm", null));
         (_master, _branch) = await AddChainAsync("Murphy");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

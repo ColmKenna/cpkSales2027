@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Sales.Api.Auth;
 using Sales.Api.Features.Coverage;
@@ -94,7 +95,8 @@ internal static class ProspectEndpoints
             CompleteProspectStatus.TypeNotAvailable => ValidationProblems.SingleField(
                 nameof(request.LocationTypeId), "Choose another Location Type."),
             CompleteProspectStatus.DetailsChanged or CompleteProspectStatus.Closed => Results.Conflict(),
-            _ => Results.Ok(result.Progress)
+            CompleteProspectStatus.Saved => Results.Ok(result.Progress),
+            _ => throw new UnreachableException($"Unexpected {nameof(CompleteProspectStatus)}: {result.Status}.")
         };
     }
 
@@ -190,9 +192,10 @@ internal static class ProspectEndpoints
             CreateProspectStatus.TownNotFound => ValidationProblems.SingleField(nameof(request.TownId), "Choose a town."),
             CreateProspectStatus.ProductUnavailable => Results.UnprocessableEntity(),
             CreateProspectStatus.Refused => Results.Conflict(),
-            _ when request.Captured is not null => Results.Ok(new SavedCapture(
+            CreateProspectStatus.Created when request.Captured is not null => Results.Ok(new SavedCapture(
                 result.Prospect!.Id, result.IsWithoutLead ? [CaptureChange.LeadSettled] : [])),
-            _ => Results.Ok(result.Prospect)
+            CreateProspectStatus.Created => Results.Ok(result.Prospect),
+            _ => throw new UnreachableException($"Unexpected {nameof(CreateProspectStatus)}: {result.Status}.")
         };
     }
 

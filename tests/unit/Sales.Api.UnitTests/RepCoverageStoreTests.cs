@@ -1,22 +1,18 @@
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
-using static Sales.Api.Features.Coverage.CoverageChangeKind;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RepCoverageStoreTests : IAsyncLifetime
+public sealed class RepCoverageStoreTests : OrderingTestBase
 {
     private static readonly StaffMember _colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember _aoife = new("rep-aoife", "Aoife", null);
     private static readonly StaffMember _brian = new("rep-brian", "Brian", null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 7, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private GeographyStore _geography = null!;
     private CoverageStore _coverage = null!;
     private BatchStore _batches = null!;
@@ -25,10 +21,9 @@ public sealed class RepCoverageStoreTests : IAsyncLifetime
     private PlaceKey _leinster, _wicklow, _wexford, _rathdrum, _arklow;
     private int _customer;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var reps = new RepStore(_db);
         _geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, _geography, reps, _clock);
@@ -41,12 +36,6 @@ public sealed class RepCoverageStoreTests : IAsyncLifetime
         _rathdrum = await AddTownAsync("Rathdrum", _wicklow);
         _arklow = await AddTownAsync("Arklow", _wicklow);
         _customer = (await new CustomerStore(_db).AddAsync("Murphy Group"))!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

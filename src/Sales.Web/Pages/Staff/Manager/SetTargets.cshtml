@@ -1,6 +1,5 @@
 @page "/manager/targets"
 @using System.Globalization
-@using Microsoft.AspNetCore.Mvc.ModelBinding
 @model Sales.Web.Pages.Staff.Manager.SetTargetsModel
 @{
     RepTargetSheetDto sheet = Model.Sheet;
@@ -8,13 +7,6 @@
     bool hasArea = sheet.Area.Length > 0;
     string? everywhere = sheet.Everywhere ? "true" : null;
     string currencySymbol = CultureInfo.CurrentCulture.NumberFormat.CurrencySymbol;
-    Dictionary<string, int> rowIndexes = new(StringComparer.Ordinal);
-    for (int i = 0; i < Model.Rows.Count; i++)
-        rowIndexes[Model.Rows[i].RepId] = i;
-
-    string? InvalidField(string key) =>
-        ViewData.ModelState.GetFieldValidationState(key) == ModelValidationState.Invalid ? "true" : null;
-
     ViewData["Title"] = $"Set targets — {period.Title}";
 }
 
@@ -39,48 +31,7 @@
     <div class="alert alert-error" role="alert">@Model.ProblemMessage</div>
 }
 
-<section class="card" id="target-period">
-    <h2>@period.Title</h2>
-    <p>@period.RangeText</p>
-    <nav class="tabs" aria-label="Period length">
-        <a asp-page="./SetTargets"
-           asp-route-period="@(period.IsQuarter ? period.Code : period.AlternateModeCode)"
-           asp-route-everywhere="@everywhere"
-           aria-current="@(period.IsQuarter ? "page" : null)">Quarters</a>
-        <a asp-page="./SetTargets"
-           asp-route-period="@(period.IsQuarter ? period.AlternateModeCode : period.Code)"
-           asp-route-everywhere="@everywhere"
-           aria-current="@(period.IsQuarter ? null : "page")">Months</a>
-    </nav>
-    <div class="actions">
-        @if (period.PreviousCode is { } prevCode)
-        {
-            <a class="btn btn-secondary"
-               asp-page="./SetTargets"
-               asp-route-period="@prevCode"
-               asp-route-everywhere="@everywhere">Previous: @period.PreviousTitle</a>
-        }
-        @if (period.NextCode is { } nextCode)
-        {
-            <a class="btn btn-secondary"
-               asp-page="./SetTargets"
-               asp-route-period="@nextCode"
-               asp-route-everywhere="@everywhere">Next: @period.NextTitle</a>
-        }
-    </div>
-    @if (hasArea)
-    {
-        <p>Your area: <strong>@string.Join("; ", sheet.Area.Select(area => area.FullName))</strong>. <a asp-page="./MyArea">Change your area</a></p>
-        <nav class="tabs" aria-label="Area">
-            <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="" aria-current="@(sheet.Everywhere ? null : "page")">My area</a>
-            <a asp-page="./SetTargets" asp-route-period="@period.Code" asp-route-everywhere="true" aria-current="@(sheet.Everywhere ? "page" : null)">Everywhere</a>
-        </nav>
-    }
-    else
-    {
-        <p>You have not chosen your area, so all reps are shown. <a asp-page="./MyArea">Choose your area</a></p>
-    }
-</section>
+<partial name="_TargetPeriod" model="@(new TargetPeriodView("./SetTargets", period, sheet.Everywhere) { Area = sheet.Area })" />
 
 <section class="card" id="running-totals" aria-live="polite">
     <h2>Running total</h2>
@@ -149,68 +100,7 @@
               data-currency-decimals="@CultureInfo.CurrentCulture.NumberFormat.CurrencyDecimalDigits">
             <input type="hidden" name="Period" value="@period.Code" />
             <input type="hidden" name="Everywhere" value="@(sheet.Everywhere ? "true" : "false")" />
-            <ul class="products" role="list">
-                @for (int i = 0; i < sheet.Reps.Length; i++)
-                {
-                    RepTargetRowDto rep = sheet.Reps[i];
-                    string valueText = rowIndexes.TryGetValue(rep.RepId, out int postedIndex)
-                        ? Model.Rows[postedIndex].Value ?? string.Empty
-                        : rep.ValueTarget is { } v ? TargetFormRows.FormatMoneyInput(v) : string.Empty;
-                    string unitsText = rowIndexes.TryGetValue(rep.RepId, out int postedUnitsIndex)
-                        ? Model.Rows[postedUnitsIndex].Units ?? string.Empty
-                        : rep.UnitsTarget is { } u ? Units.Format(u) : string.Empty;
-                    int errorIndex = rowIndexes.TryGetValue(rep.RepId, out int idx) ? idx : i;
-                    string valueKey = $"Rows[{errorIndex}].Value";
-                    string unitsKey = $"Rows[{errorIndex}].Units";
-                    <li>
-                        <div class="tier-product">
-                            <strong>@rep.Name</strong>
-                            @if (rep.Email is { } email)
-                            {
-                                <div class="source">@email</div>
-                            }
-                            <div class="source">@(rep.ValueTarget is not null || rep.UnitsTarget is not null ? "Target set" : "No target set")</div>
-                            @if (rep.PriorSummaryText is { } priorText && period.PreviousTitle is not null)
-                            {
-                                <div class="source">@period.PreviousTitle: @priorText</div>
-                            }
-                            else if (period.PreviousTitle is not null)
-                            {
-                                <div class="source">@period.PreviousTitle: No target</div>
-                            }
-                        </div>
-                        <div class="form-row">
-                            <input type="hidden" name="Rows[@i].RepId" value="@rep.RepId" />
-                            <div class="field">
-                                <label for="value-@i">Value target (@currencySymbol)<span class="sr-only"> for @rep.Name</span></label>
-                                <input id="value-@i"
-                                       name="Rows[@i].Value"
-                                       value="@valueText"
-                                       type="text"
-                                       inputmode="decimal"
-                                       autocomplete="off"
-                                       data-value-input
-                                       aria-describedby="value-error-@i"
-                                       aria-invalid="@InvalidField(valueKey)" />
-                                <span id="value-error-@i">@Html.ValidationMessage(valueKey)</span>
-                            </div>
-                            <div class="field">
-                                <label for="units-@i">Units target<span class="sr-only"> for @rep.Name</span></label>
-                                <input id="units-@i"
-                                       name="Rows[@i].Units"
-                                       value="@unitsText"
-                                       type="text"
-                                       inputmode="decimal"
-                                       autocomplete="off"
-                                       data-units-input
-                                       aria-describedby="units-error-@i"
-                                       aria-invalid="@InvalidField(unitsKey)" />
-                                <span id="units-error-@i">@Html.ValidationMessage(unitsKey)</span>
-                            </div>
-                        </div>
-                    </li>
-                }
-            </ul>
+            <partial name="_RepTargetFields" model="@(new RepTargetFields(sheet.Reps, Model.Rows, period.PreviousTitle, "No target set"))" />
             <div class="actions">
                 <button class="btn btn-primary" type="submit">Save targets</button>
             </div>

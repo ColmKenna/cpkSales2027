@@ -1,20 +1,17 @@
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
-using Sales.Api.Data;
 using Sales.Api.Features;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class UnassignedLocationStoreTests : IAsyncLifetime
+public sealed class UnassignedLocationStoreTests : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 7, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private GeographyStore _geography = null!;
     private CoverageStore _coverage = null!;
     private ManagedAreaStore _areas = null!;
@@ -22,10 +19,9 @@ public sealed class UnassignedLocationStoreTests : IAsyncLifetime
     private int _leinster, _munster, _wicklow, _dublin, _cork, _rathdrum;
     private int _customer;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _geography = new GeographyStore(_db);
         _coverage = new CoverageStore(_db, _geography, new RepStore(_db), _clock);
         _areas = new ManagedAreaStore(_db);
@@ -37,12 +33,6 @@ public sealed class UnassignedLocationStoreTests : IAsyncLifetime
         _cork = (await _geography.AddAsync("Cork", _munster, null)).Place!.Id;
         _rathdrum = await AddTownAsync("Rathdrum", _leinster, _wicklow);
         _customer = (await new CustomerStore(_db).AddAsync("Murphy Group"))!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]
