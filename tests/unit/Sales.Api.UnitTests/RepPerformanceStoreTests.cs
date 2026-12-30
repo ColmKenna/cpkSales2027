@@ -314,6 +314,35 @@ public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : IAsyncL
     }
 
     [Fact]
+    public async Task Should_SeparateYearsAndSkipPresentOwners_When_AttributionIsFrozen()
+    {
+        DateTimeOffset at = BusinessCalendar.StartOf(new DateOnly(2026, 10, 1));
+        _db.LocationTargets.Add(new LocationTarget
+        {
+            LocationId = _shopLow, Year = 2026, PeriodNumber = 10, PeriodKind = TargetPeriodKind.Month,
+            ValueTarget = 100, UpdatedById = Fiona, UpdatedAtUtc = at
+        });
+        _db.RepRangeTargets.Add(new RepRangeTarget
+        {
+            RepId = Colm.Id, RangeId = _summerRange, Year = 2027, PeriodNumber = 4,
+            PeriodKind = TargetPeriodKind.Quarter, ValueTarget = 900, UpdatedById = Fiona, UpdatedAtUtc = at
+        });
+        await _db.SaveChangesAsync();
+        int direct = await AddOrderAsync(_shopLow, Colm.Id, LocationOrderState.Pending, at, (_sunProduct, 1, 25, false));
+        int frozen = await AddOrderAsync(_shopLow, Aoife.Id, LocationOrderState.Accepted, at.AddYears(1),
+            (_sunProduct, 1, 25, false), attributedTo: Colm.Id);
+        int nobody = await AddOrderAsync(_shopMid, Colm.Id, LocationOrderState.Accepted, at.AddYears(1),
+            (_sunProduct, 1, 25, false));
+        var sql = new SqlCaptureInterceptor();
+        await using OrderingDbContext db = _database.CreateContext(sql);
+        var results = await new LargeBaselineStore(db).ReadAsync([direct, frozen, nobody]);
+        Assert.Equal((BaselineSource.Location, 100m), (results[direct].Source, results[direct].Expected));
+        Assert.Equal((BaselineSource.Range, 300m), (results[frozen].Source, results[frozen].Expected));
+        Assert.DoesNotContain(nobody, results.Keys);
+        Assert.DoesNotContain(sql.Commands, command => command.Contains("TerritoryAssignments"));
+    }
+
+    [Fact]
     public async Task BaselinesPreferLocationThenOwnerRangeThenSameLocationLastYear()
     {
         var at = new DateTimeOffset(2026, 9, 30, 23, 30, 0, TimeSpan.Zero);
