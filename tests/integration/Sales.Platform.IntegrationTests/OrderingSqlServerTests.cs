@@ -23,7 +23,8 @@ using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.SelfService;
 using Sales.Api.Features.Tablet;
-using LargeBaselineStore = Sales.Api.Features.Targets.LargeBaselineStore;
+using CapturedOrder = Sales.Api.Features.Tablet.CapturedOrder;
+using Sales.Api.Features.Targets;
 using Sales.Api.Features.Visits;
 using Testcontainers.MsSql;
 
@@ -155,6 +156,77 @@ public sealed class OrderingSqlServerTests(OrderingSqlServerFixture sqlServer)
                 LocationId = shop, RepId = "rep", State = LocationOrderState.Accepted,
                 CapturedAtUtc = at, SubmittedAtUtc = at, AcceptedAtUtc = at, Revision = 1,
                 Lines = [new LocationOrderLine { ProductId = product, Quantity = quantity, UnitPrice = 1m }]
+            };
+            db.LocationOrders.Add(order);
+            return order;
+        }
+    }
+
+    [Fact]
+    public async Task Should_AddUpTheTeamInSql_When_ReadingPerformance()
+    {
+        await MigrateAsync();
+        var sql = new SqlCommandRecorder();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString).AddInterceptors(sql).Options);
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Main Shop", town)).Location!.Id;
+        int large = (await customers.AddLocationAsync(customer, "Large Shop", town)).Location!.Id;
+        await new RepStore(db).SaveRangeAsync([new("rep-a", "Aoife", null), new("REP-A", "Brian", null)]);
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("TEST", "Item", 1m)).Item!.Id;
+        var profile = new LocationProfile { Name = "Large", NormalizedName = "LARGE" };
+        db.Add(profile);
+        await db.SaveChangesAsync();
+        db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = large, ProfileId = profile.Id });
+        db.SpecialistAssignments.Add(new SpecialistAssignment
+        {
+            RepId = "rep-a", AssignedById = "manager", AssignedAtUtc = FixedUtcNow.AddDays(-1),
+            Groups =
+            [
+                new SpecialistScopeGroup
+                {
+                    CountyId = county, Profiles = [new SpecialistScopeProfile { ProfileId = profile.Id }]
+                }
+            ]
+        });
+        LocationOrder first = Add(shop, 1.005m, 1m), second = Add(large, 2.675m, 1m), third = Add(large, 0.004m, 1m);
+        await db.SaveChangesAsync();
+        var calendar = new BusinessCalendar(new FakeTimeProvider(FixedUtcNow));
+        RepTargetRow[] reps =
+        [
+            new("rep-a", "Aoife", null, null, null, null, null), new("REP-A", "Brian", null, null, null, null, null)
+        ];
+        var period = TargetPeriodInfo.From(new TargetPeriod(TargetPeriodKind.Quarter, 2026, 4), calendar.Today);
+        sql.Commands.Clear();
+
+        TeamPerformance team = await new TeamPerformanceStore(db, calendar)
+            .ReadAsync(new RepTargetSheet(period, [], true, reps, false, 0, 0), captured: true);
+
+        // The ids differ only by case. The free line of each order counts towards neither total.
+        Assert.Equal(new TeamActual("REP-A", 3.69m, 3.684m), Assert.Single(team.Actuals));
+        Assert.Equal(
+            [(third.Id, 0m, 0.004m, "Specialist"), (second.Id, 2.68m, 2.675m, "Specialist"), (first.Id, 1.01m, 1.005m, "Other")],
+            team.Captures.Select(order => (order.Id, order.Value, order.Units, order.Role)));
+        Assert.Contains("SUM(ROUND(", Assert.Single(sql.Commands, command => command.Contains("GROUP BY")));
+        Assert.DoesNotContain("SpecialistScopeGroups", Assert.Single(sql.Commands, command => command.Contains("ORDER BY") &&
+            command.Contains("[CapturedAtUtc] DESC")));
+
+        LocationOrder Add(int location, decimal quantity, decimal price)
+        {
+            var order = new LocationOrder
+            {
+                LocationId = location, RepId = "rep-a", AttributedRepId = "REP-A", State = LocationOrderState.Accepted,
+                CapturedAtUtc = FixedUtcNow, SubmittedAtUtc = FixedUtcNow, AcceptedAtUtc = FixedUtcNow, Revision = 1,
+                Lines =
+                [
+                    new LocationOrderLine { ProductId = product, Quantity = quantity, UnitPrice = price },
+                    new LocationOrderLine { ProductId = product, Quantity = 4m, UnitPrice = 0m, IsFree = true }
+                ]
             };
             db.LocationOrders.Add(order);
             return order;
