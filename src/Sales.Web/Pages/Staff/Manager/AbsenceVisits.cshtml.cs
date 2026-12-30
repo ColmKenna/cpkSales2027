@@ -1,6 +1,4 @@
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Manager;
@@ -53,7 +51,9 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
     /// <param name="includeDecided">Whether to replace the decisions that were already made.</param>
     public Task<IActionResult> OnPostAllAsync(
         DateOnly? seenStart, DateOnly? seenEnd, bool includeDecided, CancellationToken cancellationToken) =>
-        DecideAsync(seenStart, seenEnd, visitId: null, !includeDecided, cancellationToken);
+        VisitIds.Length > 0
+            ? DecideAsync(seenStart, seenEnd, visitId: null, !includeDecided, cancellationToken)
+            : Task.FromResult<IActionResult>(BadRequest());
 
     /// <summary>Such as "1 visit" or "6 visits".</summary>
     public static string CountVisits(int count) => count == 1 ? "1 visit" : $"{count} visits";
@@ -64,42 +64,36 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
     private async Task<IActionResult> DecideAsync(
         DateOnly? seenStart, DateOnly? seenEnd, int? visitId, bool onlyUndecided, CancellationToken cancellationToken)
     {
-        if (VisitIds.Length == 0 || seenStart is not { } start || seenEnd is not { } end)
+        if (seenStart is not { } start || seenEnd is not { } end)
             return BadRequest();
-
         if (FindMissing(visitId) is { } missing)
-            return await ExplainAsync(visitId, _ => missing, cancellationToken);
+            return await ReloadAndExplainAsync(() => (Problem, ProblemVisitId) = (missing, visitId), cancellationToken);
 
         DateOnly? extendTo = Decision == "Extend" && visitId is not null ? ExtendTo : null;
-        ApiCallResult<DecidedVisitsDto> result = await ReadAccessAsync(api.DecideAbsenceVisitsAsync(
-            Id,
-            new AbsentDaysDto(start, end, null),
-            VisitIds,
-            Decision!,
-            extendTo,
-            Decision == "Cover" ? CoveringRepId : null,
-            onlyUndecided,
-            cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            ChangedMessage = "This absence was changed while you had this page open, so nothing was saved. " +
-                "This is what is recorded now.";
-            return await LoadAsync(cancellationToken);
-        }
+        return await FinishPostAsync(
+            api.DecideAbsenceVisitsAsync(
+                Id, new AbsentDaysDto(start, end, null), VisitIds, Decision!, extendTo,
+                Decision == "Cover" ? CoveringRepId : null, onlyUndecided, cancellationToken),
+            Describe,
+            _ => RedirectToPage(new { Id }),
+            onConflictLoaded: () => ChangedMessage =
+                "This absence was changed while you had this page open, so nothing was saved. " +
+                "This is what is recorded now.",
+            onBadRequestLoaded: () => (Problem, ProblemVisitId) =
+                (FindBadRequestProblem(extendTo, visitId, end, onlyUndecided), visitId),
+            cancellationToken);
+    }
 
-        if (result.StatusCode == HttpStatusCode.BadRequest)
-            return await ExplainAsync(
-                visitId,
-                data => (extendTo is { } date && data.Absence.Visits.FirstOrDefault(v => v.Id == visitId) is { } visit
-                    ? AbsenceRules.FindExtensionProblem(date, visit.EndsOn, end, data.Absence.Today)
-                    : Decision == "Cover" ? FindCoverProblem(data, visitId, onlyUndecided)
-                    : null) ?? "This could not be saved. Check it and try again.",
-                cancellationToken);
-        if (result.Value is not { } decided)
-            return StaffAccessFilter.Failure(result.StatusCode);
+    private string FindBadRequestProblem(DateOnly? extendTo, int? visitId, DateOnly end, bool onlyUndecided)
+    {
+        const string fallback = "This could not be saved. Check it and try again.";
+        if (extendTo is { } date && Data.Absence.Visits.FirstOrDefault(v => v.Id == visitId) is { } visit)
+            return AbsenceRules.FindExtensionProblem(date, visit.EndsOn, end, Data.Absence.Today) ?? fallback;
 
-        StatusMessage = Describe(decided);
-        return RedirectToPage(new { Id });
+        if (Decision == "Cover" && FindCoverProblem(Data, visitId, onlyUndecided) is { } coverProblem)
+            return coverProblem;
+
+        return fallback;
     }
 
     /// <summary>Asks for what the decision still needs, or returns null when it has everything.</summary>
@@ -138,24 +132,6 @@ public sealed class AbsenceVisitsModel(ManagerClient api) : StaffDataPageModel
         return null;
     }
 
-    /// <param name="describe">Says what was wrong, once the page is loaded.</param>
-    private async Task<IActionResult> ExplainAsync(
-        int? visitId, Func<AbsenceVisitPageDto, string> describe, CancellationToken cancellationToken)
-    {
-        IActionResult page = await LoadAsync(cancellationToken);
-        if (page is PageResult)
-            (Problem, ProblemVisitId) = (describe(Data), visitId);
-        return page;
-    }
-
-    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
-    {
-        ApiCallResult<AbsenceVisitPageDto> result =
-            await ReadAccessAsync(api.GetAbsenceVisitsAsync(Id, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        Data = result.Value;
-        return Page();
-    }
+    private protected override Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+        LoadPageAsync(api.GetAbsenceVisitsAsync(Id, cancellationToken), data => Data = data);
 }

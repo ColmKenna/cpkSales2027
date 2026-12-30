@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Sales.Web.Services;
 
@@ -55,8 +54,7 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         // What the reader entered can be corrected. The rest of the form is the site's own.
-        if (Key == Guid.Empty || ModelState.Any(field => field.Value?.Errors.Count > 0 &&
-                field.Key is not (nameof(StartsOn) or nameof(EndsOn) or nameof(SuggestedOn))))
+        if (Key == Guid.Empty || HasUnexpectedBindingErrors())
             return BadRequest();
         if (await LoadFormAsync(cancellationToken) is { } failure)
             return failure;
@@ -66,36 +64,32 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
         if (!ModelState.IsValid)
             return Page();
 
-        ApiCallResult<SavedOneOffDto> result = await ReadAccessAsync(api.CreateOneOffAsync(
-            Id,
-            new NewOneOffDto(
-                Key,
-                RepId!,
-                string.IsNullOrEmpty(SeenOwnerId) ? null : SeenOwnerId,
-                StartsOn!.Value,
-                EndsOn!.Value,
-                Reason,
-                ReasonTypeId,
-                SuggestedOn,
-                minutes),
-            cancellationToken));
-        if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest)
-        {
-            if (await LoadFormAsync(cancellationToken) is { } gone)
-                return gone;
-
-            if (result.StatusCode == HttpStatusCode.Conflict)
-                ShowOwner();
-            ErrorMessage = "Nothing was saved, because this Location has changed. Check who makes the visit and save it again.";
-            return Page();
-        }
-
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = $"The one-off visit is added. {Array.Find(Form.Reps, rep => rep.Id == RepId)!.Name} can see it now.";
-        return RedirectToPage("./LocationCoverage", new { Id });
+        const string changed =
+            "Nothing was saved, because this Location has changed. Check who makes the visit and save it again.";
+        return await FinishPostAsync(
+            api.CreateOneOffAsync(Id, BuildRequest(minutes), cancellationToken),
+            _ => $"The one-off visit is added. {Array.Find(Form.Reps, rep => rep.Id == RepId)!.Name} can see it now.",
+            _ => RedirectToPage("./LocationCoverage", new { Id }),
+            onConflictLoaded: () => { ShowOwner(); ErrorMessage = changed; },
+            onBadRequestLoaded: () => ErrorMessage = changed,
+            cancellationToken);
     }
+
+    private bool HasUnexpectedBindingErrors() =>
+        ModelState.Any(field => field.Value?.Errors.Count > 0 &&
+            field.Key is not (nameof(StartsOn) or nameof(EndsOn) or nameof(SuggestedOn)));
+
+    private NewOneOffDto BuildRequest(int? minutes) =>
+        new(
+            Key,
+            RepId!,
+            string.IsNullOrEmpty(SeenOwnerId) ? null : SeenOwnerId,
+            StartsOn!.Value,
+            EndsOn!.Value,
+            Reason,
+            ReasonTypeId,
+            SuggestedOn,
+            minutes);
 
     /// <summary>Marks each field that can't be saved as it is, compared with the form as it is now.</summary>
     private void CheckEntries()
@@ -122,14 +116,18 @@ public sealed class NewOneOffModel(ManagerClient api) : StaffDataPageModel
         ModelState.Remove(nameof(RepId));
     }
 
+    private protected override Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+        LoadPageAsync(api.GetOneOffFormAsync(Id, cancellationToken), form => Form = form);
+
     /// <summary>Reads the form. Returns what to answer instead of the page when that fails.</summary>
     private async Task<IActionResult?> LoadFormAsync(CancellationToken cancellationToken)
     {
-        ApiCallResult<OneOffFormDto> result = await ReadAccessAsync(api.GetOneOffFormAsync(Id, cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
+        (OneOffFormDto? form, IActionResult? failure) = await ReadOrFailAsync(
+            api.GetOneOffFormAsync(Id, cancellationToken));
+        if (failure is not null)
+            return failure;
 
-        Form = result.Value;
+        Form = form!;
         return null;
     }
 }
