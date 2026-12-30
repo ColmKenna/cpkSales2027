@@ -482,7 +482,10 @@ public sealed class OfflineCallTests : IAsyncLifetime
         await ClickAsync("Open on website");
         Assert.Equal(["https://website.test/rep/locations/1/calls/700"], _tablet.Opened);
         await _screen.InvokeAsync(() => _tablet.IsOnline = false);
-        Assert.True(Button("Open on website").HasAttribute("disabled"));
+        Assert.Equal("true", Button("Open on website").GetAttribute("aria-disabled"));
+        int opened = _tablet.Opened.Count;
+        await ClickAsync("Open on website");
+        Assert.Equal(opened, _tablet.Opened.Count);
         Assert.Contains("Needs a connection", _screen.Markup);
 
         await ClickAsync("Record follow-up call");

@@ -16,7 +16,7 @@
         }
         <section class="card">
             <p>Signing in downloads your day to this tablet. You can then open it without a connection for 24 hours.</p>
-            <button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="Day.SignInAsync">Sign in</button>
+            <button type="button" class="btn btn-primary" aria-disabled="@IsBusy" @onclick="Day.SignInAsync">Sign in</button>
         </section>
     }
     else
@@ -30,8 +30,8 @@
         <section class="card">
             <p>You are signed in as @Day.Session?.RepName. Your day is not on this tablet yet.</p>
             <div class="actions">
-                <button type="button" class="btn btn-primary" disabled="@(Day.Progress is not null)" @onclick="Day.SyncAsync">Download</button>
-                <button type="button" class="btn btn-secondary" disabled="@(Day.Progress is not null)" @onclick="SignOutAsync">Sign out</button>
+                <button type="button" class="btn btn-primary" aria-disabled="@IsBusy" @onclick="Day.SyncAsync">Download</button>
+                <button type="button" class="btn btn-secondary" aria-disabled="@IsBusy" @onclick="SignOutAsync">Sign out</button>
             </div>
         </section>
     }
@@ -42,12 +42,18 @@
 
     private Task SignOutAsync()
     {
+        if (Day.Progress is not null)
+            return Task.CompletedTask;
+
         _isSigningOut = SignOutQuestion.IsNeeded(Day, Device);
         return _isSigningOut ? Task.CompletedTask : LeaveAsync();
     }
 
     private Task LeaveAsync()
     {
+        if (Day.Progress is not null)
+            return Task.CompletedTask;
+
         _isSigningOut = false;
         return Day.SignOutAsync();
     }

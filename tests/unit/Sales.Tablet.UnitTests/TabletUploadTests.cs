@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
+using AngleSharp.Dom;
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
@@ -238,6 +239,31 @@ public sealed class TabletUploadTests : IAsyncLifetime
             Assert.False(saved.GetProperty("mayHaveArrived").GetBoolean());
             Assert.Equal("Sent", saved.GetProperty("state").GetString());
         }
+    }
+
+    /// <summary>The buttons stay enabled for the browser, so that the one that was pressed keeps the focus.</summary>
+    [Fact]
+    public async Task Should_KeepTheButtonsButIgnoreThem_When_ASyncIsRunning()
+    {
+        await SaveCallsAsync(1);
+        HoldUploads();
+        Task sync = OnScreenAsync(Day.SyncAsync);
+        HeldUpload[] held = await TakeHeldAsync(1);
+
+        IElement[] waiting = [.. _screen.FindAll("header button")];
+        Assert.Equal(["Sync", "Sign out"], waiting.Select(button => button.TextContent));
+        Assert.All(waiting, button => Assert.Equal((false, "true"), (button.HasAttribute("disabled"), button.GetAttribute("aria-disabled"))));
+        foreach (string text in new[] { "Sync", "Sign out" })
+            await _screen.FindAll("header button").Single(button => button.TextContent == text).ClickAsync();
+
+        Assert.Empty(_screen.FindAll("#sign-out"));
+        Assert.Equal(DayState.Open, Day.State);
+        Assert.Empty(_held);
+        _tablet.Uploading = null;
+        held[0].Answer();
+        await sync;
+        Assert.Empty(_screen.FindAll("header button[aria-disabled]"));
+        Assert.Single(_tablet.CallsSent);
     }
 
     [Fact]
