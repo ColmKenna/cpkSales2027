@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.IO.Compression;
 using System.Text.Json;
 using Sales.Api.Features.Pricing;
@@ -19,6 +20,12 @@ internal sealed record SnapshotFacts(
     PromotionFacts[] Promotions,
     PricedLocation[] Locations)
 {
+    // Packing a new snapshot needs neither index. Unpack builds both before publishing the facts.
+    private readonly Lazy<FrozenDictionary<Guid, ProductFacts>> _products =
+        new(() => Products.ToFrozenDictionary(product => product.Id));
+    private readonly Lazy<FrozenDictionary<int, PricedLocation>> _locations =
+        new(() => Locations.ToFrozenDictionary(location => location.Id));
+
     /// <summary>Allowed changes by Master Location. Older snapshots allowed no proposals.</summary>
     public Dictionary<int, RangeChange[]> RangeChanges { get; init; } = [];
 
@@ -60,12 +67,11 @@ internal sealed record SnapshotFacts(
     /// <summary>Works out what things cost at a location on a day, or returns null when the snapshot does not have it.</summary>
     public SnapshotPrices? PricesAt(int locationId, DateOnly day)
     {
-        if (Array.Find(Locations, l => l.Id == locationId) is not { } location)
+        if (!_locations.Value.TryGetValue(locationId, out PricedLocation? location))
             return null;
 
-        Dictionary<Guid, ProductFacts> products = Products.ToDictionary(product => product.Id);
         return new SnapshotPrices(
-            products.GetValueOrDefault,
+            _products.Value.GetValueOrDefault,
             [.. Tiers.Where(tier => location.TierIds.Contains(tier.Id))],
             [.. Promotions.Where(promotion => promotion.CountsFor(location.CustomerId, location.TierIds, day))]);
     }
@@ -82,8 +88,20 @@ internal sealed record SnapshotFacts(
     public static SnapshotFacts Unpack(byte[] packed)
     {
         using var brotli = new BrotliStream(new MemoryStream(packed), CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<SnapshotFacts>(brotli)!;
+        SnapshotFacts facts = JsonSerializer.Deserialize<SnapshotFacts>(brotli)!;
+        _ = facts._products.Value;
+        _ = facts._locations.Value;
+        return facts;
     }
+
+    // Approximate retained bytes including lookup tables, nested arrays and their elements.
+    internal long EstimateBytes() =>
+        512L + Products.Sum(p => 256L + 64L * p.Breaks.Length) +
+        Locations.Sum(l => 128L + 4L * l.TierIds.Length) +
+        Tiers.Sum(t => 128L + 2L * t.Name.Length + 96L * t.Products.Length) +
+        Promotions.Sum(p => 384L + 4L * (p.PriceTierIds.Length + p.CustomerIds.Length) +
+            16L * p.ProductIds.Length + 64L * (p.Bundle?.Items.Length ?? 0)) +
+        RangeChanges.Values.Sum(changes => 96L + 8L * changes.Length);
 
     private static PromotionFacts Describe(SnapshotPromotion promotion)
     {
