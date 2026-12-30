@@ -468,7 +468,8 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         await ClickAsync("Remove", "Remove Plasters");
         await ClickAsync("Remove", "Remove Hand Cream");
         await _screen.Find("#product-search").InputAsync("cream");
-        await ClickAsync("Order Gauze Roll instead (€2.00 per metre)", "Order Gauze Roll instead of Hand Cream");
+        Names.AssertStartWithTheirText(_screen);
+        await ClickAsync("Order Gauze Roll instead (€2.00 per metre)", "Order Gauze Roll instead (€2.00 per metre), for Hand Cream");
         await FinishAsync();
         Assert.Equal([new SnapshotReplacement(Days.Cream.Id, Days.Gauze.Id)], open.Replaced);
 

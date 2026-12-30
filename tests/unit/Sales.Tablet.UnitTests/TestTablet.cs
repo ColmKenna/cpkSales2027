@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Web;
+using AngleSharp.Dom;
 using Bunit;
 using Duende.IdentityModel.OidcClient.Browser;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,6 +11,7 @@ using Sales.Tablet.Core;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Prospecting;
+using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -312,6 +314,20 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         if (disposing && Directory.Exists(_folder))
             Directory.Delete(_folder, recursive: true);
         base.Dispose(disposing);
+    }
+}
+
+internal static class Names
+{
+    /// <summary>
+    ///     A rep who speaks to the tablet says the words on a button. It only finds the button when its name has those words, and
+    ///     best when the name starts with them.
+    /// </summary>
+    public static void AssertStartWithTheirText(IRenderedComponent<App> screen)
+    {
+        IReadOnlyList<IElement> named = screen.FindAll("button[aria-label], a[aria-label]");
+        Assert.NotEmpty(named);
+        Assert.All(named, control => Assert.StartsWith(control.TextContent.Trim(), control.GetAttribute("aria-label")));
     }
 }
 

@@ -10,7 +10,10 @@
     }
     <span id="@($"{AllId}-error")" class="@(Find(null) is null ? null : "field-validation-error")">@Find(null)</span>
 </div>
-<button type="button" class="btn btn-secondary" aria-expanded="@(IsOpen ? "true" : "false")" aria-disabled="@(HasBranchProblem ? "true" : null)" aria-label="@($"Adjust branches: {Line.Name}")" @onclick="Toggle">@(IsOpen ? "Close branches" : "Adjust branches")</button>
+@{
+    string toggle = IsOpen ? "Close branches" : "Adjust branches";
+}
+<button type="button" class="btn btn-secondary" aria-expanded="@(IsOpen ? "true" : "false")" aria-disabled="@(HasBranchProblem ? "true" : null)" aria-label="@toggle: @Line.Name" @onclick="Toggle">@toggle</button>
 @if (IsOpen)
 {
     <p>Leave a branch empty to give it the quantity for every branch. Enter 0 to give it none.</p>

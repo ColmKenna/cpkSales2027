@@ -43,7 +43,7 @@ else
         </form>
         @if (From is not null)
         {
-            <button type="button" class="btn btn-secondary" aria-label="@($"Take {Stop.Name} off this day")" @onclick="() => SaveAsync(null)">Take off this day</button>
+            <button type="button" class="btn btn-secondary" aria-label="Take off this day: @Stop.Name" @onclick="() => SaveAsync(null)">Take off this day</button>
         }
     </div>
 }

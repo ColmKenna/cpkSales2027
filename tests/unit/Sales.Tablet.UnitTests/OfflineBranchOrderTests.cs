@@ -76,6 +76,7 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
             Assert.Equal(text, toggle.TextContent);
             Assert.Equal(isOpen ? "true" : "false", toggle.GetAttribute("aria-expanded"));
             Assert.Equal(isDisabled ? "true" : null, toggle.GetAttribute("aria-disabled"));
+            Names.AssertStartWithTheirText(_screen);
             Assert.Equal(isOpen, _screen.FindAll(".branch-quantities").Count == 1);
         }
     }

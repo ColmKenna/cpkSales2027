@@ -311,7 +311,8 @@
     private RenderFragment Replace(RepProductDto product) =>
         @<text>@foreach (RepProductDto replacement in ListOrderable(product).DistinctBy(found => found.Id).Where(found => Quote.Find(found.Id) is null))
         {
-            <button type="button" class="btn btn-secondary" aria-label="@($"Order {replacement.Name} instead of {product.Name}")" @onclick="() => AddInsteadAsync(product, replacement)">Order @replacement.Name instead (@Units.PriceText(replacement.UnitPrice, replacement.Measure.Unit))</button>
+            string text = $"Order {replacement.Name} instead ({Units.PriceText(replacement.UnitPrice, replacement.Measure.Unit)})";
+            <button type="button" class="btn btn-secondary" aria-label="@text, for @product.Name" @onclick="() => AddInsteadAsync(product, replacement)">@text</button>
         }</text>;
 
     private static IEnumerable<RepProductDto> ListOrderable(RepProductDto product) =>
