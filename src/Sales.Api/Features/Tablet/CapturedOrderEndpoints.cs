@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Visits;
@@ -55,7 +56,8 @@ internal static class CapturedOrderEndpoints
                 nameof(SendOrder.Captured), "Name a snapshot of yours that has the location."),
             CapturedOrderStatus.SavedDifferently => Results.Conflict(),
             CapturedOrderStatus.DoesNotAddUp => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-            _ => Results.Ok(await store.ReadOutcomeAsync(result.OrderId!.Value, repId, cancellationToken))
+            CapturedOrderStatus.Saved => Results.Ok(await store.ReadOutcomeAsync(result.OrderId!.Value, repId, cancellationToken)),
+            _ => throw new UnreachableException($"Unexpected {nameof(CapturedOrderStatus)}: {result.Status}.")
         };
     }
 

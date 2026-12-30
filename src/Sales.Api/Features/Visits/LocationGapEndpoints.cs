@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Sales.Api.Features.Directory;
 
@@ -49,7 +50,8 @@ internal static class LocationGapEndpoints
         {
             EnterPositionStatus.NotFound => Results.NotFound(),
             EnterPositionStatus.HasPosition => Results.Conflict(),
-            _ => Results.Ok(new CapturePositionResult(result.Far))
+            EnterPositionStatus.Saved or EnterPositionStatus.Far => Results.Ok(new CapturePositionResult(result.Far)),
+            _ => throw new UnreachableException($"Unexpected {nameof(EnterPositionStatus)}: {result.Status}.")
         };
     }
 }

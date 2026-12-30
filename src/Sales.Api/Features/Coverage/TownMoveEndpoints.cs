@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 using Sales.Api.Features.Directory;
 
@@ -38,7 +39,8 @@ internal static class TownMoveEndpoints
         {
             MoveTownStatus.NotFound => Results.NotFound(),
             MoveTownStatus.NameTaken or MoveTownStatus.ImpactChanged => Results.Conflict(),
-            _ => Results.Ok(await geography.FindTownAsync(townId, cancellationToken))
+            MoveTownStatus.Moved => Results.Ok(await geography.FindTownAsync(townId, cancellationToken)),
+            _ => throw new UnreachableException($"Unexpected {nameof(MoveTownStatus)}: {status}.")
         };
     }
 }

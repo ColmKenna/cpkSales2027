@@ -1,3 +1,4 @@
+using System.Diagnostics;
 namespace Sales.Api.Features.Directory;
 
 /// <summary>
@@ -59,7 +60,8 @@ internal static class DirectoryTypeEndpoints
         {
             DeleteTypeStatus.NotFound => Results.NotFound(),
             DeleteTypeStatus.InUse => Results.Conflict(),
-            _ => Results.Ok(result.Type)
+            DeleteTypeStatus.Deleted => Results.Ok(result.Type),
+            _ => throw new UnreachableException($"Unexpected {nameof(DeleteTypeStatus)}: {result.Status}.")
         };
     }
 }

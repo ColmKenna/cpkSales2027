@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sales.Api.Auth;
 
@@ -68,7 +69,8 @@ internal static class RestrictionPermissionEndpoints
             {
                 GrantPermissionStatus.GroupNotFound => Results.NotFound(),
                 GrantPermissionStatus.GroupArchived => Results.Conflict(),
-                _ => Results.Ok(new PermissionChange(rep.Name, result.GroupName!))
+                GrantPermissionStatus.Granted => Results.Ok(new PermissionChange(rep.Name, result.GroupName!)),
+                _ => throw new UnreachableException($"Unexpected {nameof(GrantPermissionStatus)}: {result.Status}.")
             };
         });
 

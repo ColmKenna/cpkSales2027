@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Sales.Api.Features.Catalog;
 
 /// <summary>
@@ -60,7 +62,8 @@ internal static class ProductListEndpoints
         {
             DeleteListEntryStatus.NotFound => Results.NotFound(),
             DeleteListEntryStatus.InUse => Results.Conflict(),
-            _ => Results.Ok(result.Entry)
+            DeleteListEntryStatus.Deleted => Results.Ok(result.Entry),
+            _ => throw new UnreachableException($"Unexpected {nameof(DeleteListEntryStatus)}: {result.Status}.")
         };
     }
 }
