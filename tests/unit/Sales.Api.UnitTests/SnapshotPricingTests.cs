@@ -12,14 +12,12 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class SnapshotPricingTests : IAsyncLifetime
+public sealed class SnapshotPricingTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
     private readonly FakeTimeProvider _clock = new(Morning);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private BusinessCalendar _calendar = null!;
     private CatalogStore _catalog = null!;
     private ProductStore _products = null!;
@@ -32,10 +30,9 @@ public sealed class SnapshotPricingTests : IAsyncLifetime
     private Guid _visibleB;
     private Guid _restricted;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _calendar = new BusinessCalendar(_clock);
         _catalog = new CatalogStore(_db, _clock);
         _products = new ProductStore(_db, _clock);
@@ -43,9 +40,7 @@ public sealed class SnapshotPricingTests : IAsyncLifetime
         _promotions = new PromotionStore(_db, _clock);
 
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
         _customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(_customer, "Murphy's", town)).Location!.Id;
@@ -64,12 +59,6 @@ public sealed class SnapshotPricingTests : IAsyncLifetime
 
         var drafts = new DraftOrderStore(_db, coverage, _repProducts, TestCutOff.At(17, _clock), _clock);
         _store = new SnapshotPricingStore(_db, drafts, _calendar);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

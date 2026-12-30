@@ -13,13 +13,11 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class DraftOrderStoreTests : IAsyncLifetime
+public sealed class DraftOrderStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private DraftOrderStore _store = null!;
     private int _shop;
@@ -27,14 +25,11 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
     private Guid _plasters;
     private Guid _gauze;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
@@ -46,12 +41,6 @@ public sealed class DraftOrderStoreTests : IAsyncLifetime
         _plasters = (await catalog.TryAddAsync("PLA-1", "Fabric Plasters", 2m)).Item!.Id;
         _gauze = (await catalog.TryAddAsync("GAU-1", "Gauze", 3.5m)).Item!.Id;
         _store = StoreOn(_db);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

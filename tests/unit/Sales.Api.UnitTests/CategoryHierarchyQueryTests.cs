@@ -158,9 +158,7 @@ public sealed class CategoryHierarchyQueryTests(ITestOutputHelper output) : IAsy
     public async Task Should_AvoidFullCatalogCountSubqueries_When_ReadingSavedCallWithCategoryNotes()
     {
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         int shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;

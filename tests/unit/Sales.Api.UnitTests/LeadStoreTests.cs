@@ -7,26 +7,17 @@ using Sales.Api.Features.Prospecting;
 namespace Sales.Api.UnitTests;
 
 /// <summary>It is half past midnight on Friday 9 October in Ireland, and still Thursday in UTC.</summary>
-public sealed class LeadStoreTests : IAsyncLifetime
+public sealed class LeadStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 23, 30, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private LeadStore _store = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = Store(_db);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

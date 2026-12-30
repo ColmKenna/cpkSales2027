@@ -6,32 +6,27 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class VisitPlanStoreTests : IAsyncLifetime
+public sealed class VisitPlanStoreTests : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly DateOnly Today = new(2026, 10, 1);
     private static readonly DateOnly CycleStart = new(2026, 10, 5);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private LocationProfileStore _profiles = null!;
     private VisitPlanStore _store = null!;
     private int _large;
     private int _customer;
     private int _shop;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _profiles = new LocationProfileStore(_db);
         var setups = new LocationSetupStore(_db);
         _store = new VisitPlanStore(_db, setups, new VisitDueStore(_db, _clock), _clock);
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         _customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(_customer, "Murphy's Rathdrum", town)).Location!.Id;
@@ -39,12 +34,6 @@ public sealed class VisitPlanStoreTests : IAsyncLifetime
         await SetProfileAsync(4, 30);
         await setups.SetAsync(
             _customer, _shop, new LocationSetup(null, [_large], null), new LocationSetup(null, [], null));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

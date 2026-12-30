@@ -12,25 +12,22 @@ using Sales.Web.Services;
 namespace Sales.Api.UnitTests;
 
 /// <summary>Colm saves "Murphy's Pharmacy" in Arklow, where Aoife has the customer Murphy Group. It is 9 October 2026.</summary>
-public sealed class DuplicateStoreTests : IAsyncLifetime
+public sealed class DuplicateStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
     private const string Office = "office";
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 9, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private ProspectStore _prospects = null!;
     private DuplicateStore _store = null!;
     private int _arklow;
     private int _murphy;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         _coverage = new CoverageStore(_db, geography, reps, _clock);
@@ -38,18 +35,10 @@ public sealed class DuplicateStoreTests : IAsyncLifetime
             _db, _clock, new LeadStore(_db, _clock, Options.Create(new LeadOptions())), geography,
             new RepProductStore(_db, _clock));
         _store = new DuplicateStore(_db, _clock, _coverage, _prospects);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        _arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        _arklow = await geography.AddTownAsync("Arklow");
         _murphy = await AddLocationAsync("Murphy Group", "Murphy Chemist");
         await reps.SaveAsync(new StaffMember(Colm, "Colm", null));
         await AssignAsync(_murphy, Aoife, "Aoife", null);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

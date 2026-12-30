@@ -10,14 +10,12 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class PermanentClosureStoreTests : IAsyncLifetime
+public sealed class PermanentClosureStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Office = "office";
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private PermanentClosureStore _store = null!;
     private DraftOrderStore _orders = null!;
@@ -27,14 +25,11 @@ public sealed class PermanentClosureStoreTests : IAsyncLifetime
     private int _shop;
     private Guid _plasters;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        _town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        _town = await geography.AddTownAsync("Rathdrum");
         _customer = (await new CustomerStore(_db).AddAsync("Murphy Group"))!.Id;
         _shop = await AddLocationAsync("Murphy's Rathdrum");
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
@@ -45,12 +40,6 @@ public sealed class PermanentClosureStoreTests : IAsyncLifetime
         _store = new PermanentClosureStore(_db, _clock);
         _orders = OrdersOn(_db);
         _calls = new CallStore(_db, _coverage, new RepProductStore(_db, _clock), _clock);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

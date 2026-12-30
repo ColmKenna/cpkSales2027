@@ -8,26 +8,21 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class VisitScheduleStoreTests : IAsyncLifetime
+public sealed class VisitScheduleStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
 
     // Wednesday.
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 14, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private VisitScheduleStore _store = null!;
     private TemporaryClosureStore _closures = null!;
     private int _shop;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's", town)).Location!.Id;
@@ -37,12 +32,6 @@ public sealed class VisitScheduleStoreTests : IAsyncLifetime
             [new ExpectedMove(null, 1)]));
         _store = new VisitScheduleStore(_db, coverage, _clock);
         _closures = new TemporaryClosureStore(_db, coverage, _clock);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

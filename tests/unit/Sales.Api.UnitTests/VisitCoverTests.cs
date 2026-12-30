@@ -9,7 +9,7 @@ using Sales.Api.Features.Visits;
 namespace Sales.Api.UnitTests;
 
 /// <summary>Colm owns the shop and is off from Monday 12 to Wednesday 14 October. The visit is due by Friday 16.</summary>
-public sealed class VisitCoverTests : IAsyncLifetime
+public sealed class VisitCoverTests : OrderingTestBase
 {
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
@@ -17,8 +17,6 @@ public sealed class VisitCoverTests : IAsyncLifetime
 
     // Thursday.
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private AbsenceVisitStore _decisions = null!;
     private PlannedAbsenceStore _absences = null!;
@@ -31,14 +29,11 @@ public sealed class VisitCoverTests : IAsyncLifetime
     private int _visit;
     private int _absence;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's", town)).Location!.Id;
@@ -65,12 +60,6 @@ public sealed class VisitCoverTests : IAsyncLifetime
         await _db.VisitDues.ExecuteUpdateAsync(due => due.SetProperty(d => d.ScheduledOn, Oct(13)));
         await RecordAsync(Colm, 12, 14);
         Assert.True((await FindAsync()).NeedsDecision);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

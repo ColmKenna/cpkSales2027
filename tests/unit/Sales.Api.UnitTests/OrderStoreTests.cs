@@ -7,26 +7,17 @@ using Sales.Api.Features.Orders;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class OrderStoreTests : IAsyncLifetime
+public sealed class OrderStoreTests : OrderingTestBase
 {
     private static readonly DateTimeOffset StartTime = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
     private readonly FakeTimeProvider _time = new(StartTime);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private OrderStore _store = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new OrderStore(_db, _time);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

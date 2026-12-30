@@ -10,13 +10,11 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class QuantityBreakStoreTests : IAsyncLifetime
+public sealed class QuantityBreakStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private static readonly PriceNotAbove AtBase = new(2.40m);
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private PriceTierStore _tiers = null!;
     private QuantityBreakStore _store = null!;
     private RepProductStore _products = null!;
@@ -26,18 +24,15 @@ public sealed class QuantityBreakStoreTests : IAsyncLifetime
     private Guid _spf30;
     private Guid _balm;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _tiers = new PriceTierStore(_db);
         _store = new QuantityBreakStore(_db);
         _products = new RepProductStore(_db, TimeProvider.System);
 
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         _customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(_customer, "Shop", town)).Location!.Id;
@@ -50,12 +45,6 @@ public sealed class QuantityBreakStoreTests : IAsyncLifetime
         var catalog = new CatalogStore(_db, TimeProvider.System);
         _spf30 = (await catalog.TryAddAsync("SUN-200", "SPF30", 2.40m)).Item!.Id;
         _balm = (await catalog.TryAddAsync("SUN-300", "Balm", 10m)).Item!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Theory]

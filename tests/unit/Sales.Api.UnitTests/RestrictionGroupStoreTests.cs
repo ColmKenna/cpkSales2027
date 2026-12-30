@@ -3,25 +3,16 @@ using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RestrictionGroupStoreTests : IAsyncLifetime
+public sealed class RestrictionGroupStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private RestrictionGroupStore _groups = null!;
     private ProductStore _products = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _groups = new RestrictionGroupStore(_db);
         _products = new ProductStore(_db, TimeProvider.System);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

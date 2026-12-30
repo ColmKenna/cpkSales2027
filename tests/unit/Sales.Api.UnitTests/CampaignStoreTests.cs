@@ -13,7 +13,7 @@ namespace Sales.Api.UnitTests;
 ///     Fiona looks after Leinster, where Aoife owns two shops and a third has no rep. Colm owns one in Munster. It is
 ///     Thursday 8 October, and the campaigns are for visits from Monday 5 to Friday 16 unless a test says otherwise.
 /// </summary>
-public sealed class CampaignStoreTests : IAsyncLifetime
+public sealed class CampaignStoreTests : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
@@ -23,8 +23,6 @@ public sealed class CampaignStoreTests : IAsyncLifetime
     private static readonly CampaignFilter Everywhere = new(null, null, null, null, null, null, null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private ManagedAreaStore _areas = null!;
     private SpecialistStore _specialists = null!;
@@ -39,10 +37,9 @@ public sealed class CampaignStoreTests : IAsyncLifetime
     private CallCorrectionStore _correct = null!;
     private int _customer, _leinster, _wicklow, _rathdrum, _arklow, _nobodys, _cobh, _sunCo, _other;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         var calendar = new BusinessCalendar(_clock);
@@ -83,12 +80,6 @@ public sealed class CampaignStoreTests : IAsyncLifetime
         _db.Brands.AddRange(sunCo, other);
         await _db.SaveChangesAsync();
         (_sunCo, _other) = (sunCo.Id, other.Id);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

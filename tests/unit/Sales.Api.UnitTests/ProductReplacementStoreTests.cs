@@ -5,32 +5,23 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class ProductReplacementStoreTests : IAsyncLifetime
+public sealed class ProductReplacementStoreTests : OrderingTestBase
 {
     private const string Rep = "rep-colm";
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CatalogStore _catalog = null!;
     private ProductReplacementStore _store = null!;
     private Guid _old;
     private Guid _new;
     private Guid _other;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _catalog = new CatalogStore(_db, TimeProvider.System);
         _store = new ProductReplacementStore(_db);
         _old = (await _catalog.TryAddAsync("SUN-1", "SPF30", 12m)).Item!.Id;
         _new = (await _catalog.TryAddAsync("SUN-2", "SPF30 v2 200ml", 14m)).Item!.Id;
         _other = (await _catalog.TryAddAsync("SUN-3", "Kids SPF50", 15m)).Item!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

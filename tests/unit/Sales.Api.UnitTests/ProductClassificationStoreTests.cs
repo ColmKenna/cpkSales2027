@@ -6,28 +6,19 @@ using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class ProductClassificationStoreTests : IAsyncLifetime
+public sealed class ProductClassificationStoreTests : OrderingTestBase
 {
     private static readonly Guid Product = SampleCatalog.StarterPackId;
     private static readonly ProductClassification Nothing = new(null, [], null, [], null);
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private ProductListStore _lists = null!;
     private ProductClassificationStore _classifications = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _lists = new ProductListStore(_db);
         _classifications = new ProductClassificationStore(_db);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

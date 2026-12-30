@@ -33,9 +33,7 @@ public sealed class RepBatchWriteTests(ITestOutputHelper output)
         db.Reps.AddRange(members.Select(m => new Rep { Id = m.Id, Name = m.Name }));
         await db.SaveChangesAsync();
         var geography = new GeographyStore(db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Dublin", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Swords", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Swords", "Dublin");
         var customers = new CustomerStore(db);
         int customer = (await customers.AddAsync("Group"))!.Id;
         List<CampaignVisitEntry> visits = [];

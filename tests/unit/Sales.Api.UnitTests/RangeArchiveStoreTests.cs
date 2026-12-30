@@ -9,29 +9,24 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RangeArchiveStoreTests : IAsyncLifetime
+public sealed class RangeArchiveStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private static readonly DateTimeOffset Now = new(2026, 7, 31, 12, 0, 0, TimeSpan.Zero);
 
     private readonly Dictionary<string, Guid> _products = [];
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private ProductRangeStore _ranges = null!;
     private RangeArchiveStore _store = null!;
     private int _shop;
     private int _otherShop;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _ranges = new ProductRangeStore(_db);
         _store = new RangeArchiveStore(_db, new FakeTimeProvider(Now));
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
@@ -41,12 +36,6 @@ public sealed class RangeArchiveStoreTests : IAsyncLifetime
         foreach (string name in new[] { "Aspirin", "Bandage", "Cream", "Drops" })
             _products[name] = (await catalog.TryAddAsync(name.ToUpperInvariant(), name, 1m)).Item!.Id;
         _db.ChangeTracker.Clear();
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

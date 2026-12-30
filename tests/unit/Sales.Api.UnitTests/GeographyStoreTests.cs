@@ -5,23 +5,14 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class GeographyStoreTests : IAsyncLifetime
+public sealed class GeographyStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private GeographyStore _store = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new GeographyStore(_db);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

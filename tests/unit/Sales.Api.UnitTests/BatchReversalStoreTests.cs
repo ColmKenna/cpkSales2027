@@ -7,7 +7,7 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class BatchReversalStoreTests : IAsyncLifetime
+public sealed class BatchReversalStoreTests : OrderingTestBase
 {
     private static readonly StaffMember _colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember _aoife = new("rep-aoife", "Aoife", null);
@@ -15,8 +15,6 @@ public sealed class BatchReversalStoreTests : IAsyncLifetime
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 25, 9, 0, 0, TimeSpan.Zero));
     private readonly HashSet<string> _reps = [_colm.Id, _aoife.Id, _brian.Id];
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private BatchStore _batches = null!;
     private BatchReversalStore _store = null!;
@@ -27,10 +25,9 @@ public sealed class BatchReversalStoreTests : IAsyncLifetime
     private int _other;
 
     // Colm holds Wicklow, and also has one of its three locations by itself.
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var customers = new CustomerStore(_db);
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
@@ -46,12 +43,6 @@ public sealed class BatchReversalStoreTests : IAsyncLifetime
         await AssignAsync(CoverageLevel.County, _wicklow, _colm);
         await AssignAsync(CoverageLevel.Location, _direct, _colm);
         _clock.Advance(TimeSpan.FromDays(1));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

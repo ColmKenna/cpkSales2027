@@ -9,22 +9,19 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class LocationTargetStoreTests : IAsyncLifetime
+public sealed class LocationTargetStoreTests : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", "aoife@example.com");
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2027, 4, 8, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private LocationTargetStore _store = null!;
     private int _headOffice, _airport, _wholesale, _wholesaleBranch, _prospectLocation;
     private int[] _branches = [];
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         var areas = new ManagedAreaStore(_db);
@@ -75,12 +72,6 @@ public sealed class LocationTargetStoreTests : IAsyncLifetime
 
         await coverage.AssignAsync(new PlaceKey(CoverageLevel.Location, _headOffice), Aoife, Fiona, [new ExpectedMove(null, 1)]);
         Assert.True(await areas.SetAsync(Fiona, [new PlaceKey(CoverageLevel.Region, leinster)]));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

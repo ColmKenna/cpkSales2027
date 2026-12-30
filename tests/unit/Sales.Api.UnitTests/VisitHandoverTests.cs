@@ -12,7 +12,7 @@ namespace Sales.Api.UnitTests;
 ///     Colm holds Wicklow with two shops in Rathdrum. Each has an open visit that is due by Friday 16 October, and Colm
 ///     means to make both on Tuesday 13.
 /// </summary>
-public sealed class VisitHandoverTests : IAsyncLifetime
+public sealed class VisitHandoverTests : OrderingTestBase
 {
     private static readonly StaffMember Colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember Aoife = new("rep-aoife", "Aoife", null);
@@ -20,8 +20,6 @@ public sealed class VisitHandoverTests : IAsyncLifetime
 
     // Thursday.
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private BatchStore _batches = null!;
     private AbsenceVisitStore _decisions = null!;
@@ -38,10 +36,9 @@ public sealed class VisitHandoverTests : IAsyncLifetime
     private int _murphys;
     private int _byrnes;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
         _wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
@@ -71,12 +68,6 @@ public sealed class VisitHandoverTests : IAsyncLifetime
         await AssignAsync(CoverageLevel.County, _wicklow, Colm);
         await AddVisitAsync(_murphys, 5, 16, 13);
         await AddVisitAsync(_byrnes, 5, 16, 13);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

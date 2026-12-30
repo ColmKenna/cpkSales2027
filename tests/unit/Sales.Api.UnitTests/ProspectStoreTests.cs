@@ -10,13 +10,11 @@ using Sales.Api.Features.Visits;
 namespace Sales.Api.UnitTests;
 
 /// <summary>It is half past midnight on Friday 9 October in Ireland, and still Thursday in UTC.</summary>
-public sealed class ProspectStoreTests : IAsyncLifetime
+public sealed class ProspectStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 23, 30, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private GeographyStore _geography = null!;
     private LeadStore _leads = null!;
     private ProspectStore _store = null!;
@@ -24,22 +22,15 @@ public sealed class ProspectStoreTests : IAsyncLifetime
     private int _wicklow;
     private int _arklow;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _geography = new GeographyStore(_db);
         _leads = Leads(_db);
         _store = Prospects(_db);
         _region = (await _geography.AddAsync("Leinster", null, null)).Place!.Id;
         _wicklow = (await _geography.AddAsync("Wicklow", _region, null)).Place!.Id;
         _arklow = await AddTownAsync("Arklow", _wicklow);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

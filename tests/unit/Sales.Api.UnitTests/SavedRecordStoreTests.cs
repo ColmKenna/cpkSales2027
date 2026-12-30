@@ -9,14 +9,12 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class SavedRecordStoreTests : IAsyncLifetime
+public sealed class SavedRecordStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private SavedRecordStore _store = null!;
     private int _shop;
@@ -25,14 +23,11 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
     private Guid _gauze;
     private Guid _codeine;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
@@ -51,12 +46,6 @@ public sealed class SavedRecordStoreTests : IAsyncLifetime
         await _db.CatalogItems.Where(item => item.Id == _codeine)
             .ExecuteUpdateAsync(item => item.SetProperty(i => i.RestrictionGroupId, group.Id));
         _store = new SavedRecordStore(_db, _coverage, new RepProductStore(_db, TimeProvider.System), TestCutOff.At(17, Morning));
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

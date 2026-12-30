@@ -15,38 +15,27 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class OrderAcceptanceTests : IAsyncLifetime
+public sealed class OrderAcceptanceTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private static readonly DateTimeOffset CutOff = new(2026, 12, 23, 17, 0, 0, TimeSpan.Zero);
 
     private readonly TimerCountingClock _clock = new(CutOff.AddHours(-1));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private OrderCutOff _cutOff = null!;
     private int _shop;
     private Guid _product;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _cutOff = TestCutOff.At(17, _clock);
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
         await new RepStore(_db).SaveAsync(new StaffMember(Colm, "Colm", null));
         _product = (await _db.CatalogItems.AsNoTracking().FirstAsync()).Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

@@ -13,7 +13,7 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : IAsyncLifetime
+public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private static readonly StaffMember Colm = new("rep-colm", "Colm", "colm@example.com");
@@ -21,8 +21,6 @@ public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : IAsyncL
 
     // 26 Nov 2026 -> 36 days inclusive left in Q4 2026 -> "5 weeks left".
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 26, 10, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private OrderAcceptanceStore _acceptance = null!;
     private RepPerformanceStore _store = null!;
@@ -30,10 +28,9 @@ public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : IAsyncL
     private int _summerRange, _restrictedRange;
     private int _shopLow, _shopMid, _shopHigh, _shopUntargeted, _aoifeBranch;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         await reps.SaveAsync(Colm);
@@ -81,9 +78,7 @@ public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : IAsyncL
         _summerRange = summer.Id;
         _restrictedRange = rxRange.Id;
 
-        int leinster = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int wicklow = (await geography.AddAsync("Wicklow", leinster, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", leinster, wicklow)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shopLow = (await customers.AddLocationAsync(customer, "Low Shop", town)).Location!.Id;
@@ -95,12 +90,6 @@ public sealed class RepPerformanceStoreTests(ITestOutputHelper output) : IAsyncL
         foreach (int loc in new[] { _shopLow, _shopMid, _shopHigh, _shopUntargeted })
             await _coverage.AssignAsync(new PlaceKey(CoverageLevel.Location, loc), Colm, Fiona, [new ExpectedMove(null, 1)]);
         await _coverage.AssignAsync(new PlaceKey(CoverageLevel.Location, _aoifeBranch), Aoife, Fiona, [new ExpectedMove(null, 1)]);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

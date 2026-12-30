@@ -12,7 +12,7 @@ namespace Sales.Api.UnitTests;
 ///     Fiona looks after Leinster, where Aoife has a shop. Colm has one in Munster and is off from Monday 12 to
 ///     Wednesday 14 October. His visit is due by Friday 16, and Gerard decides who covers it.
 /// </summary>
-public sealed class TeamCoverStoreTests : IAsyncLifetime
+public sealed class TeamCoverStoreTests : OrderingTestBase
 {
     private const string Fiona = "manager-fiona";
     private const string Gerard = "manager-gerard";
@@ -22,18 +22,15 @@ public sealed class TeamCoverStoreTests : IAsyncLifetime
 
     // Thursday.
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 8, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private ManagedAreaStore _areas = null!;
     private AbsenceVisitStore _decisions = null!;
     private TeamCoverStore _store = null!;
     private int _leinster, _munster, _wicklowShop, _corkShop, _visit, _absence;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var reps = new RepStore(_db);
         _coverage = new CoverageStore(_db, geography, reps, _clock);
@@ -66,12 +63,6 @@ public sealed class TeamCoverStoreTests : IAsyncLifetime
             int townId = (await geography.AddAsync(town, regionId, countyId)).Place!.Id;
             return (regionId, (await customers.AddLocationAsync(customer, shop, townId)).Location!.Id);
         }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

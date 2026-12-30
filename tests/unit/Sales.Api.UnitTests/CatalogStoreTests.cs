@@ -5,23 +5,14 @@ using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class CatalogStoreTests : IAsyncLifetime
+public sealed class CatalogStoreTests : OrderingTestBase
 {
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CatalogStore _store = null!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _store = new CatalogStore(_db, TimeProvider.System);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

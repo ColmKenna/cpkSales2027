@@ -8,7 +8,7 @@ using Sales.Api.Features.Directory;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class BatchStoreTests : IAsyncLifetime
+public sealed class BatchStoreTests : OrderingTestBase
 {
     private static readonly StaffMember _colm = new("rep-colm", "Colm", null);
     private static readonly StaffMember _aoife = new("rep-aoife", "Aoife", null);
@@ -16,8 +16,6 @@ public sealed class BatchStoreTests : IAsyncLifetime
     private static readonly LocationFilter _all = new(null, null, null, null, null);
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 25, 9, 0, 0, TimeSpan.Zero));
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private CoverageStore _coverage = null!;
     private BatchStore _store = null!;
     private int _region;
@@ -33,10 +31,9 @@ public sealed class BatchStoreTests : IAsyncLifetime
     private int _murphyNaas;
 
     // Colm holds Leinster, Brian holds Naas, and Colm also has Byrne's in Rathdrum by itself.
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         var customers = new CustomerStore(_db);
         _coverage = new CoverageStore(_db, geography, new RepStore(_db), _clock);
@@ -56,12 +53,6 @@ public sealed class BatchStoreTests : IAsyncLifetime
         await AssignAsync(CoverageLevel.Region, _region, _colm);
         await AssignAsync(CoverageLevel.Town, _naas, _brian);
         await AssignAsync(CoverageLevel.Location, _byrneRathdrum, _colm);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

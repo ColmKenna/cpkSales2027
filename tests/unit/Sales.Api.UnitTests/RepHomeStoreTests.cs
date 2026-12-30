@@ -8,21 +8,18 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class RepHomeStoreTests : IAsyncLifetime
+public sealed class RepHomeStoreTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const string Aoife = "rep-aoife";
     private static readonly DateTimeOffset Morning = Utc(12, 24, 9);
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private int _rathdrum;
     private int _arklow;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
         int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
@@ -35,12 +32,6 @@ public sealed class RepHomeStoreTests : IAsyncLifetime
 
         async Task<int> AddLocationAsync(string town) => (await customers.AddLocationAsync(
             customer, $"Murphy's {town}", (await geography.AddAsync(town, region, county)).Place!.Id)).Location!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

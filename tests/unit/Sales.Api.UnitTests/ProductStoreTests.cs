@@ -5,25 +5,11 @@ using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class ProductStoreTests : IAsyncLifetime
+public sealed class ProductStoreTests : OrderingTestBase
 {
     private static readonly DateTimeOffset Added = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Changed = new(2026, 12, 24, 14, 30, 0, TimeSpan.Zero);
 
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
-
-    public async ValueTask InitializeAsync()
-    {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
-    }
 
     [Fact]
     public async Task Should_ListEveryPriceNewestFirst_When_ThePriceChanges()

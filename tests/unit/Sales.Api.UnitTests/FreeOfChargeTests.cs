@@ -10,7 +10,7 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class FreeOfChargeTests : IAsyncLifetime
+public sealed class FreeOfChargeTests : OrderingTestBase
 {
     private const string Colm = "rep-colm";
     private const LocationOrderState Pending = LocationOrderState.Pending;
@@ -19,21 +19,16 @@ public sealed class FreeOfChargeTests : IAsyncLifetime
     private static readonly DateTimeOffset Start = new(2026, 11, 30, 20, 0, 0, TimeSpan.Zero);
 
     private readonly FakeTimeProvider _clock = new(Start);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private DraftOrderStore _store = null!;
     private int _shop;
     private Guid _spf30;
     private Guid _balm;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Rathdrum");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Murphy Group"))!.Id;
         _shop = (await customers.AddLocationAsync(customer, "Murphy's Pharmacy", town)).Location!.Id;
@@ -48,12 +43,6 @@ public sealed class FreeOfChargeTests : IAsyncLifetime
         _store = new DraftOrderStore(
             _db, coverage, new RepProductStore(_db, _clock), TestCutOff.At(17, _clock), _clock);
         await AllowAsync(12);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]

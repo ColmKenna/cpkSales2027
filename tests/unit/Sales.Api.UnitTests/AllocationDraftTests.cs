@@ -10,12 +10,10 @@ using Sales.Platform.IntegrationTests;
 
 namespace Sales.Api.UnitTests;
 
-public sealed class AllocationDraftTests : IAsyncLifetime
+public sealed class AllocationDraftTests : OrderingTestBase
 {
     private static readonly DateTimeOffset Morning = new(2026, 7, 1, 9, 0, 0, TimeSpan.Zero);
     private readonly FakeTimeProvider _clock = new(Morning);
-    private OrderingTestDatabase _database = null!;
-    private OrderingDbContext _db = null!;
     private ProductStockStore _stock = null!;
     private StockShortfallQueryService _shortfalls = null!;
     private AllocationViewService _views = null!;
@@ -24,10 +22,9 @@ public sealed class AllocationDraftTests : IAsyncLifetime
     private int _location;
     private Guid _spf30;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        _database = await OrderingTestDatabase.CreateAsync();
-        _db = _database.CreateContext();
+        await base.InitializeAsync();
         _stock = new ProductStockStore(_db, _clock);
         _shortfalls = new StockShortfallQueryService(_db);
         _views = new AllocationViewService(_db, _shortfalls);
@@ -35,9 +32,7 @@ public sealed class AllocationDraftTests : IAsyncLifetime
         _releases = new AllocationReleaseStore(_db, _views, _clock);
 
         var geography = new GeographyStore(_db);
-        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
-        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
-        int town = (await geography.AddAsync("Arklow", region, county)).Place!.Id;
+        int town = await geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
         int customer = (await customers.AddAsync("Harbour Group"))!.Id;
         _location = (await customers.AddLocationAsync(customer, "Harbour Vet", town)).Location!.Id;
@@ -45,12 +40,6 @@ public sealed class AllocationDraftTests : IAsyncLifetime
         await _db.SaveChangesAsync();
 
         _spf30 = (await new CatalogStore(_db, _clock).TryAddAsync("SPF-30", "SPF30", 10m)).Item!.Id;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _db.DisposeAsync();
-        await _database.DisposeAsync();
     }
 
     [Fact]
