@@ -106,14 +106,14 @@ public sealed class SyncReminderTests : TabletTestBase
     public async Task Should_RemindAtMostOnceAnHour_When_TheConnectionComesBack()
     {
         await SaveCallAsync(2);
-        ReconnectAfter(TimeSpan.Zero);
+        await ReconnectAfterAsync(TimeSpan.Zero);
         AssertReminder(Connection);
         await ClickAsync("Not now");
 
-        ReconnectAfter(TimeSpan.FromMinutes(59));
+        await ReconnectAfterAsync(TimeSpan.FromMinutes(59));
         AssertNoReminder();
 
-        ReconnectAfter(TimeSpan.FromMinutes(1));
+        await ReconnectAfterAsync(TimeSpan.FromMinutes(1));
         AssertReminder(Connection);
     }
 
@@ -148,7 +148,7 @@ public sealed class SyncReminderTests : TabletTestBase
     public async Task Should_HideThatThereIsAConnection_When_ItIsLostAgain()
     {
         await SaveCallAsync(2);
-        ReconnectAfter(TimeSpan.Zero);
+        await ReconnectAfterAsync(TimeSpan.Zero);
 
         _tablet.IsOnline = false;
         AssertNoReminder();
@@ -182,12 +182,12 @@ public sealed class SyncReminderTests : TabletTestBase
     [Fact]
     public async Task Should_StayQuiet_When_NothingWaitsToBeSent()
     {
-        ReconnectAfter(TimeSpan.Zero);
+        await ReconnectAfterAsync(TimeSpan.Zero);
         AssertNoReminder();
 
         // A Sync would not send it.
         await StartCallAsync(2, "Phone");
-        ReconnectAfter(TimeSpan.Zero);
+        await ReconnectAfterAsync(TimeSpan.Zero);
         AssertNoReminder();
 
         await SaveCallAsync(1);
@@ -202,7 +202,7 @@ public sealed class SyncReminderTests : TabletTestBase
         await ClickAsync("Sync");
         AssertNoReminder();
 
-        ReconnectAfter(TimeSpan.Zero);
+        await ReconnectAfterAsync(TimeSpan.Zero);
 
         AssertReminder(Connection);
         Assert.DoesNotContain(_screen.FindAll("button"), button => button.TextContent == "Sync now");
@@ -223,7 +223,7 @@ public sealed class SyncReminderTests : TabletTestBase
         // Let the next Home timer tick see the following afternoon without replaying the night.
         _tablet.Clock.AdjustTime(_tablet.Clock.GetUtcNow().AddHours(20.5).AddMinutes(-1));
         _tablet.Clock.Advance(TimeSpan.FromMinutes(1));
-        ReconnectAfter(TimeSpan.Zero);
+        await ReconnectAfterAsync(TimeSpan.Zero);
 
         AssertNoReminder();
         _screen.WaitForAssertion(() => Assert.DoesNotContain("alert", Counter.ClassList));
@@ -253,11 +253,12 @@ public sealed class SyncReminderTests : TabletTestBase
 
     private void AssertNoReminder() => _screen.WaitForAssertion(() => Assert.Null(Reminder));
 
-    private void ReconnectAfter(TimeSpan time)
+    // Each step runs on the screen's thread. If that is busy, the app would only look once the connection is back.
+    private async Task ReconnectAfterAsync(TimeSpan time)
     {
-        _tablet.IsOnline = false;
+        await _screen.InvokeAsync(() => _tablet.IsOnline = false);
         _tablet.Clock.Advance(time);
-        _tablet.IsOnline = true;
+        await _screen.InvokeAsync(() => _tablet.IsOnline = true);
     }
 
     private async Task StartCallAsync(int location, string channel)
