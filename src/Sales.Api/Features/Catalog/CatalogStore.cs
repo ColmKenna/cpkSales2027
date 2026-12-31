@@ -87,17 +87,31 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
         ];
     }
 
+    /// <summary>Adds an item together with its place in a range, or nothing at all.</summary>
+    /// <param name="rangeId">
+    ///     The active range to put it in, or null for none. Give one only inside a serializable transaction, which keeps
+    ///     the range from being archived until the item is saved.
+    /// </param>
     public async Task<CatalogCreateResult> TryAddAsync(
         string sku,
         string name,
         decimal unitPrice,
         int? categoryId = null,
         ProductMeasure? measure = null,
+        int? rangeId = null,
         CancellationToken cancellationToken = default)
     {
         string normalizedSku = sku.Trim().ToUpperInvariant();
         var item = CatalogItem.Create(
             Guid.CreateVersion7(), normalizedSku, name.Trim(), unitPrice, categoryId, timeProvider.GetUtcNow(), measure);
+        if (rangeId is { } id)
+        {
+            if (!await db.ProductRanges.AnyAsync(range => range.Id == id && !range.IsArchived, cancellationToken))
+                return CatalogCreateResult.RangeNotActive;
+
+            db.RangeProducts.Add(new RangeProduct { RangeId = id, ProductId = item.Id });
+        }
+
         bool added = await db.TryInsertAsync(
             item,
             () => db.CatalogItems.AnyAsync(existing => existing.Sku == normalizedSku, cancellationToken),
@@ -144,8 +158,12 @@ internal sealed class CatalogStore(OrderingDbContext db, TimeProvider timeProvid
 internal readonly record struct CatalogCreateResult(
     CatalogItemSummary? Item,
     bool IsDuplicateSku,
-    string? ConflictingSku)
+    string? ConflictingSku,
+    bool IsRangeNotActive = false)
 {
+    /// <summary>There is no range with the id, or it is archived.</summary>
+    public static CatalogCreateResult RangeNotActive => new(null, false, null, IsRangeNotActive: true);
+
     public static CatalogCreateResult Created(CatalogItemSummary item) => new(item, false, null);
 
     public static CatalogCreateResult DuplicateSku(string sku) => new(null, true, sku);

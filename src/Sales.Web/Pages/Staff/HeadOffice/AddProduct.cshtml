@@ -3,6 +3,7 @@
 @model Sales.Web.Pages.Staff.HeadOffice.AddProductModel
 @{
     ViewData["Title"] = $"Add a product to {Model.CategoryPath[^1].Name}";
+    string? isRangeRefused = Model.InvalidField(nameof(Model.RangeId));
 }
 
 <nav class="path" aria-label="Breadcrumb">
@@ -17,6 +18,10 @@
 <h1>Add a product to @Model.CategoryPath[^1].Name</h1>
 <section class="card">
     <p>The product goes on sale as soon as you add it. The base price is for one unit: each, or a kg, litre or metre.</p>
+    @if (Model.Ranges.Length > 0)
+    {
+        <p>You can put it in a Range now. On its own page you can add it to more of them, or to a new one.</p>
+    }
     <form method="post" class="form-row" asp-route-categoryId="@Model.CategoryId">
         <div class="field">
             <label asp-for="Code">Product code</label>
@@ -37,6 +42,21 @@
             <span id="price-error" asp-validation-for="BasePrice"></span>
         </div>
         <partial name="_MeasureFields" model="Model.Measure" />
+        @* The last active Range can be archived while the form is open, and the reason must still show. *@
+        @if (Model.Ranges.Length > 0 || isRangeRefused is not null)
+        {
+            <div class="field">
+                <label asp-for="RangeId">Range (optional)</label>
+                <select asp-for="RangeId" aria-describedby="range-error" aria-invalid="@isRangeRefused">
+                    <option value="">None</option>
+                    @foreach (RangeDto range in Model.Ranges)
+                    {
+                        <option value="@range.Id">@range.Name</option>
+                    }
+                </select>
+                <span id="range-error" asp-validation-for="RangeId"></span>
+            </div>
+        }
         <button class="btn btn-primary" type="submit">Add product</button>
     </form>
 </section>

@@ -100,6 +100,48 @@ public sealed class RangeSqlServerTests(OrderingSqlServer sqlServer) : OrderingS
     }
 
     [Fact]
+    public async Task Should_PutNoNewProductInAnArchivedRange_When_ArchivingRacesWithAddingOne()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        int category = (await new CategoryStore(db).AddAsync("Suncare", null)).Category!.Id;
+        Guid first = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-0", "First", 1m)).Item!.Id;
+        var ranges = new ProductRangeStore(db);
+        const int rounds = 5;
+
+        for (int round = 0; round < rounds; round++)
+        {
+            int range = (await ranges.CreateAsync($"Closing {round}", new HashSet<Guid> { first })).Range!.Id;
+            string sku = $"SUN-NEW-{round}";
+            RangeArchiveImpact impact =
+                (await new RangeArchiveStore(db, TimeProvider.System).PreviewAsync(range)).Preview!.Impact;
+
+            Task<ArchiveRangeResult> archive = WithOwnContextAsync(own =>
+                new RangeArchiveStore(own, TimeProvider.System).ArchiveAsync(range, impact));
+            Task<object?> product = WithOwnContextAsync(own => new CategoryStore(own).ChangeIfActiveAsync<object>(
+                category,
+                async (_, cancellation) => await new CatalogStore(own, TimeProvider.System)
+                    .TryAddAsync(sku, "Added", 1m, category, rangeId: range, cancellationToken: cancellation)));
+            await Task.WhenAll(archive, product);
+
+            // Either the range was archived first and refused the product, or the product came first and archiving
+            // was refused, because it would affect more than was expected.
+            bool isArchived = (await archive).Status == ArchiveRangeStatus.Archived;
+            Assert.Equal(isArchived, ((CatalogCreateResult)(await product)!).IsRangeNotActive);
+            Assert.Equal(isArchived ? 1 : 2, (await ranges.FindAsync(range))!.ProductCount);
+            Assert.Equal(!isArchived, await db.CatalogItems.AnyAsync(item => item.Sku == sku));
+        }
+
+        async Task<T> WithOwnContextAsync<T>(Func<OrderingDbContext, Task<T>> act)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await act(own);
+        }
+    }
+
+    [Fact]
     public async Task Should_MakeOneRangeActive_When_RangesWithTheSameNameAreUnarchivedAtOnce()
     {
         await MigrateAsync();

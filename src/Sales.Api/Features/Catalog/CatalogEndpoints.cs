@@ -71,12 +71,13 @@ public static class CatalogEndpoints
         CreateCatalogItemRequest request,
         CatalogStore store,
         CancellationToken cancellationToken) =>
-        CreateItemAsync(request, categoryId: null, store, cancellationToken);
+        CreateItemAsync(request, categoryId: null, rangeId: null, store, cancellationToken);
 
-    /// <summary>Adds an item, in an existing category when one is given.</summary>
+    /// <summary>Adds an item, in an existing category and an active range when they are given.</summary>
     internal static async Task<IResult> CreateItemAsync(
         CreateCatalogItemRequest request,
         int? categoryId,
+        int? rangeId,
         CatalogStore store,
         CancellationToken cancellationToken)
     {
@@ -91,7 +92,10 @@ public static class CatalogEndpoints
             request.UnitPrice,
             categoryId,
             measure,
+            rangeId,
             cancellationToken);
+        if (result.IsRangeNotActive)
+            return ValidationProblems.SingleField("RangeId", "Choose an active range, or none.");
         if (result.IsDuplicateSku)
             return Results.Problem(
                 title: "Duplicate SKU.",

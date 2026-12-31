@@ -61,6 +61,74 @@ public sealed partial class ProductTests(StaffSite site) : IClassFixture<StaffSi
         Assert.Equal("Original", (await FindProductAsync("TAKEN-1"))!.Name);
     }
 
+    [Fact]
+    public async Task Should_ShowTheProductInItsRangeToReps_When_HeadOfficeChoosesOne()
+    {
+        string key = NewKey();
+        int category = await AddCategoryAsync($"Ranged {key}");
+        int summer = await AddRangeAsync($"Summer {key}");
+        int old = await AddRangeAsync($"Old {key}", isArchived: true);
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string form = await browser.GetStringAsync(AddPage(category));
+        Assert.Contains($@"<option value=""{summer}"">Summer {key}</option>", form);
+        Assert.DoesNotContain($@"<option value=""{old}"">", form);
+
+        using HttpResponseMessage added = await PostProductAsync(
+            browser, form, $"SUN-{key}", $"Lotion {key}", "12.00", $"{summer}");
+
+        Assert.Equal(HttpStatusCode.Redirect, added.StatusCode);
+        Assert.Contains(
+            $"Added Lotion {key} (SUN-{key}) and put it in the Range.",
+            await ReadAsync(browser, added.Headers.Location!.OriginalString));
+        Guid product = (await FindProductAsync($"SUN-{key}"))!.Id;
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient repBrowser = site.Browser(rep);
+        Assert.Contains(
+            $"productId={product}", await ReadAsync(repBrowser, $"/rep/locations/{location}/orders?rangeId={summer}"));
+    }
+
+    [Fact]
+    public async Task Should_KeepInputAndSaveNothing_When_TheRangeWasArchivedMeanwhile()
+    {
+        string key = NewKey();
+        int category = await AddCategoryAsync($"Late {key}");
+        int range = await AddRangeAsync($"Closing {key}");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string form = await browser.GetStringAsync(AddPage(category));
+
+        // Without any active Range left, the form still needs the field, because the reason stands beside it.
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().ProductRanges
+                .ExecuteUpdateAsync(r => r.SetProperty(x => x.IsArchived, true));
+        using HttpResponseMessage refused = await PostProductAsync(
+            browser, form, $"SUN-{key}", $"Lotion {key}", "7.50", $"{range}");
+
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        string html = await refused.Content.ReadAsStringAsync();
+        Assert.Contains("That Range is no longer active, so nothing was saved. Choose another one, or None.", html);
+        Assert.Contains(@"aria-invalid=""true""", RangeField().Match(html).Value);
+        foreach (string value in new[] { $"SUN-{key}", $"Lotion {key}", "7.50" })
+            Assert.Contains($@"value=""{value}""", html);
+        Assert.Null(await FindProductAsync($"SUN-{key}"));
+    }
+
+    [Fact]
+    public async Task Should_KeepTheChosenRange_When_TheCodeIsTaken()
+    {
+        string key = NewKey();
+        int category = await AddCategoryAsync($"Kept {key}");
+        int range = await AddRangeAsync($"Kept {key}");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string form = await browser.GetStringAsync(AddPage(category));
+
+        using HttpResponseMessage duplicate = await PostProductAsync(browser, form, "SKU-100", "Copy", "5", $"{range}");
+
+        Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+        string html = await duplicate.Content.ReadAsStringAsync();
+        Assert.Contains("Another product already has this code.", html);
+        Assert.Contains($@"value=""{range}""", SelectedOption().Match(html[RangeField().Match(html).Index..]).Value);
+    }
+
     [Theory]
     [InlineData("", "Name", "1", "Enter a code.")]
     [InlineData("BAD-1", " ", "1", "Enter a name.")]
@@ -115,6 +183,9 @@ public sealed partial class ProductTests(StaffSite site) : IClassFixture<StaffSi
             $"{Categories}/999999/products", new { sku = "DIRECT-1", name = "Item", unitPrice = 1m }));
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
             $"{Categories}/{category}/products", new { sku = "DIRECT-1", name = "Item", unitPrice = 1.005m }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
+            $"{Categories}/{category}/products",
+            new { sku = "DIRECT-1", name = "Item", unitPrice = 1m, rangeId = 999999 }));
         Assert.Null(await FindProductAsync("DIRECT-1"));
         await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync(AddPage(999999)));
     }
@@ -128,22 +199,40 @@ public sealed partial class ProductTests(StaffSite site) : IClassFixture<StaffSi
     [GeneratedRegex(@"<input name=""__Invariant"" type=""hidden"" value=""BasePrice"" />")]
     private static partial Regex InvariantPrice();
 
+    [GeneratedRegex(@"<select[^>]*name=""RangeId""[^>]*>")]
+    private static partial Regex RangeField();
+
+    [GeneratedRegex(@"<option[^>]*selected[^>]*>")]
+    private static partial Regex SelectedOption();
+
+    private static string NewKey() => Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+
     private static string AddPage(int category) => $"/head-office/categories/{category}/products/new";
 
     /// <summary>Sends the form on the page, with the field that says the price does not follow the site's culture.</summary>
     private static Task<HttpResponseMessage> PostProductAsync(
-        HttpClient browser, string html, string code, string name, string price)
+        HttpClient browser, string html, string code, string name, string price, string rangeId = "")
     {
         Assert.Matches(InvariantPrice(), html);
         return PostAsync(
             browser, AddProductForm().Match(html).Groups[1].Value, html,
-            ("Code", code), ("Name", name), ("BasePrice", price), ("__Invariant", "BasePrice"));
+            ("Code", code), ("Name", name), ("BasePrice", price), ("RangeId", rangeId), ("__Invariant", "BasePrice"));
     }
 
     private async Task<int> AddCategoryAsync(string name)
     {
         await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
         return (await scope.ServiceProvider.GetRequiredService<CategoryStore>().AddAsync(name, null)).Category!.Id;
+    }
+
+    private async Task<int> AddRangeAsync(string name, bool isArchived = false)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        var range = new ProductRange { Name = name, NormalizedName = name.ToUpperInvariant(), IsArchived = isArchived };
+        db.ProductRanges.Add(range);
+        await db.SaveChangesAsync();
+        return range.Id;
     }
 
     private async Task<CatalogItem?> FindProductAsync(string sku)
