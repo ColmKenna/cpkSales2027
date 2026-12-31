@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 
 [Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class ConfigurationConcurrencyTests
 {
     private readonly Task02SqlServerFactory _factory;

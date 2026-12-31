@@ -21,9 +21,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 
-[Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
-    Task02SqlServerFactory factory,
+    AdminSqlServer sqlServer,
     ITestOutputHelper output)
 {
     private const string PreDisplayNameIndexMigrationId = "20261218220026_AddClientScopesScopeIndex";
@@ -35,7 +35,7 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
     public async Task Should_ApplyAndRollbackDisplayNameIndexesCleanly_When_MigratingConfigurationDbContext()
     {
         string databaseName = $"DisplayNameIdxMig_{Guid.NewGuid():N}";
-        string connectionString = factory.BuildConnectionString(databaseName);
+        string connectionString = await sqlServer.BuildConnectionStringAsync(databaseName);
 
         using ServiceProvider configurationProvider = new ServiceCollection()
             .AddSingleton(new ConfigurationStoreOptions())
@@ -70,8 +70,8 @@ public sealed class AdminListPrefixSeekSqlServerPerformanceTests(
     {
         string configDbName = $"AdminPrefixPerfCfg_{Guid.NewGuid():N}";
         string identityDbName = $"AdminPrefixPerfId_{Guid.NewGuid():N}";
-        string configConnectionString = factory.BuildConnectionString(configDbName);
-        string identityConnectionString = factory.BuildConnectionString(identityDbName);
+        string configConnectionString = await sqlServer.BuildConnectionStringAsync(configDbName);
+        string identityConnectionString = await sqlServer.BuildConnectionStringAsync(identityDbName);
 
         using ServiceProvider configurationProvider = new ServiceCollection()
             .AddSingleton(new ConfigurationStoreOptions())

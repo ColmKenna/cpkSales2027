@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace IdentityServerProject.Admin.IntegrationTests.Task02;
 
 [Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class SecurityStampValidatorSqlServerTests
 {
     private readonly Task02SqlServerFactory _factory;

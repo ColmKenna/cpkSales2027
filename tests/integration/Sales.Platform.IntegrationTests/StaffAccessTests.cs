@@ -191,10 +191,8 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
     [InlineData(HttpStatusCode.Unauthorized, HttpStatusCode.Redirect)]
     public async Task Should_NotUseCachedRoles_When_IdentityServerRefusesRequest(HttpStatusCode failure, HttpStatusCode status)
     {
-        // Repeated 503s can open the web client's circuit breaker. Keep them out of the shared site.
-        await using var failureSite = new StaffSite();
-        StaffSite.Account user = failureSite.CreateAccount(["Sales Manager"]);
-        using HttpClient browser = failureSite.Browser(user);
+        StaffSite.Account user = site.CreateAccount(["Sales Manager"]);
+        using HttpClient browser = site.Browser(user);
         Assert.Contains("Team visits", await browser.GetStringAsync("/manager/visits"));
         user.Status = failure;
         using HttpResponseMessage response = await browser.GetAsync("/manager/visits");
@@ -369,10 +367,9 @@ public sealed partial class StaffAccessTests(StaffSite site) : IClassFixture<Sta
     [InlineData(HttpStatusCode.Unauthorized, HttpStatusCode.Redirect)]
     public async Task Should_NotShowDataPage_When_RolesCannotBeConfirmed(HttpStatusCode failure, HttpStatusCode status)
     {
-        await using var failureSite = new StaffSite();
-        StaffSite.Account user = failureSite.CreateAccount(["Head Office User"]);
+        StaffSite.Account user = site.CreateAccount(["Head Office User"]);
         user.Status = failure;
-        using HttpClient browser = failureSite.Browser(user);
+        using HttpClient browser = site.Browser(user);
 
         using HttpResponseMessage response = await browser.GetAsync("/head-office/geography");
 

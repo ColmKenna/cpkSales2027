@@ -5,23 +5,40 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sales.Api;
+using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Orders;
 using Sales.Web.Services;
 
 namespace Sales.Platform.IntegrationTests;
 
-public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
+/// <summary>A sample API that signs in whoever a test names.</summary>
+public sealed class SalesApiFixture : IAsyncDisposable
 {
-    private static WebApplicationFactory<SalesApiEntryPoint> CreateAuthenticatedFactory() =>
+    internal WebApplicationFactory<SalesApiEntryPoint> Factory { get; } =
         new WebApplicationFactory<SalesApiEntryPoint>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
             builder.UseSqliteOrderingDatabase();
             builder.UseTestAuthentication();
         });
+
+    public ValueTask DisposeAsync() => Factory.DisposeAsync();
+}
+
+/// <summary>The tests share one sample API, and each has a database of its own.</summary>
+public sealed class SalesApiIntegrationTests(SalesApiFixture api, ITestOutputHelper output)
+    : IClassFixture<SalesApiFixture>, IAsyncLifetime
+{
+    private readonly WebApplicationFactory<SalesApiEntryPoint> _factory = api.Factory;
+
+    public async ValueTask InitializeAsync() =>
+        await _factory.Services.GetRequiredService<SqliteOrderingDatabase>().ResetAsync();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
     public async Task Should_BePubliclyAccessible_When_InfoAndCatalogItems()
@@ -62,8 +79,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_CreateAndListOrder_When_AuthenticatedUserWithApiScope()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient aliceClient = factory.CreateClient();
+        using HttpClient aliceClient = _factory.CreateClient();
         aliceClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
 
         List<CatalogItemSummary>? items = await aliceClient.GetFromJsonAsync<List<CatalogItemSummary>>("/api/v1/catalog/items");
@@ -88,8 +104,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_GetForbiddenOnOrders_When_AuthenticatedUserWithoutApiScope()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|profile");
 
         using HttpResponseMessage response = await client.GetAsync("/api/v1/orders");
@@ -101,12 +116,11 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [InlineData(true, 3)]
     public async Task Should_PaginateOnlyVisibleOrders_When_OrdersEndpoint(bool admin, int limit)
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient aliceClient = factory.CreateClient();
+        using HttpClient aliceClient = _factory.CreateClient();
         aliceClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
-        using HttpClient bobClient = factory.CreateClient();
+        using HttpClient bobClient = _factory.CreateClient();
         bobClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "bob|api");
-        using HttpClient adminClient = factory.CreateClient();
+        using HttpClient adminClient = _factory.CreateClient();
         adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "admin|api|SysAdmin");
 
         List<CatalogItemSummary>? items = await aliceClient.GetFromJsonAsync<List<CatalogItemSummary>>("/api/v1/catalog/items");
@@ -166,8 +180,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [InlineData("/api/v1/orders?cursor=")]
     public async Task Should_ReturnBadRequestForInvalidLimitOrCursor_When_OrdersEndpoint(string requestUrl)
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient aliceClient = factory.CreateClient();
+        using HttpClient aliceClient = _factory.CreateClient();
         aliceClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
 
         using HttpResponseMessage response = await aliceClient.GetAsync(requestUrl);
@@ -177,8 +190,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_RequestBoundedPagesAndFollowNextCursor_When_SalesAuthorizedApiClient()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient httpClient = factory.CreateClient();
+        using HttpClient httpClient = _factory.CreateClient();
         httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
 
         List<CatalogItemSummary>? items = await httpClient.GetFromJsonAsync<List<CatalogItemSummary>>("/api/v1/catalog/items");
@@ -215,8 +227,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_GetForbiddenOnCatalogCreation_When_AuthenticatedUserWithoutSysAdminRole()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(
@@ -232,8 +243,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_GetForbiddenOnCatalogCreation_When_SysAdminWithoutApiScope()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "admin|profile|SysAdmin");
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(
@@ -245,8 +255,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_CreateCatalogItem_When_SysAdminWithApiScope()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "admin|api|SysAdmin");
 
         using HttpResponseMessage createResponse = await client.PostAsJsonAsync(
@@ -269,8 +278,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [InlineData("/api/v1/catalog/items")]
     public async Task Should_ReturnNotFound_When_UnknownItem(string path)
     {
-        await using var factory = CreateAuthenticatedFactory();
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new(TestAuthHandler.SchemeName, "alice|api");
         using var result = await client.GetAsync($"{path}/{Guid.NewGuid()}");
         Assert.Equal(HttpStatusCode.NotFound, result.StatusCode);
@@ -281,8 +289,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [InlineData("|api", 1, HttpStatusCode.Unauthorized)]
     public async Task Should_RejectRequest_When_InvalidOrder(string identity, int quantity, HttpStatusCode expected)
     {
-        await using var factory = CreateAuthenticatedFactory();
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new(TestAuthHandler.SchemeName, identity);
         using var result = await client.PostAsJsonAsync("/api/v1/orders", new CreateOrderRequest(Guid.Parse("11111111-1111-1111-1111-111111111101"), quantity));
         Assert.Equal(expected, result.StatusCode);
@@ -294,8 +301,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [InlineData("bob|api", HttpStatusCode.Forbidden)]
     public async Task Should_EnforceOwnership_When_OrderLookup(string identity, HttpStatusCode expected)
     {
-        await using var factory = CreateAuthenticatedFactory();
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new(TestAuthHandler.SchemeName, "alice|api");
         using var created = await client.PostAsJsonAsync("/api/v1/orders", new CreateOrderRequest(Guid.Parse("11111111-1111-1111-1111-111111111101"), 1));
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -310,8 +316,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_RejectInvalidInput_When_CatalogCreation()
     {
-        await using var factory = CreateAuthenticatedFactory();
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new(TestAuthHandler.SchemeName, "admin|api|SysAdmin");
         using var response = await client.PostAsJsonAsync("/api/v1/catalog/items", new { Sku = "", Name = "", UnitPrice = -1m });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -326,8 +331,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [InlineData("1000000.01", HttpStatusCode.BadRequest)]
     public async Task Should_AcceptOnlyPricesTheDatabaseStoresExactly_When_CatalogCreation(string unitPrice, HttpStatusCode expected)
     {
-        await using var factory = CreateAuthenticatedFactory();
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new(TestAuthHandler.SchemeName, "admin|api|SysAdmin");
         using var response = await client.PostAsJsonAsync(
             "/api/v1/catalog/items",
@@ -338,8 +342,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_RejectDuplicateSku_When_CatalogCreation()
     {
-        await using var factory = CreateAuthenticatedFactory();
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new(TestAuthHandler.SchemeName, "admin|api|SysAdmin");
         var item = new { Sku = "SKU-REPEAT", Name = "Item", UnitPrice = 5m };
         using var first = await client.PostAsJsonAsync("/api/v1/catalog/items", item);
@@ -351,8 +354,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_ReturnDistinctRolesAndScopes_When_Me()
     {
-        await using var factory = CreateAuthenticatedFactory();
-        using var client = factory.CreateClient();
+        using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new(TestAuthHandler.SchemeName, "alice|api|SysAdmin+SysAdmin");
         var me = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/v1/me");
         Assert.Equal("alice", me.GetProperty("sub").GetString());
@@ -364,10 +366,9 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_EnforceDefaultLimitAndPaginateAllItemsInAscendingSkuOrder_When_CatalogEndpoint()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient adminClient = factory.CreateClient();
+        using HttpClient adminClient = _factory.CreateClient();
         adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "admin|api|SysAdmin");
-        using HttpClient publicClient = factory.CreateClient();
+        using HttpClient publicClient = _factory.CreateClient();
 
         // Seed 60 additional items (total 63 items > DefaultPageLimit 50)
         for (int i = 0; i < 60; i++)
@@ -402,7 +403,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
             Assert.True(StringComparer.OrdinalIgnoreCase.Compare(allSkus[i - 1], allSkus[i]) < 0);
 
         // Order creation succeeds for an item on page 2 (beyond the first 50 items)
-        using HttpClient aliceClient = factory.CreateClient();
+        using HttpClient aliceClient = _factory.CreateClient();
         aliceClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
         CatalogItemSummary page2Item = secondPage[^1];
         using HttpResponseMessage orderResp = await aliceClient.PostAsJsonAsync(
@@ -424,8 +425,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [InlineData("/api/v1/catalog/items?cursor=")]
     public async Task Should_ReturnBadRequestForInvalidLimitOrCursor_When_CatalogEndpoint(string requestUrl)
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync(requestUrl);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -434,8 +434,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_MatchTheTypesOfTheBrowserApp_When_CatalogAndOrdersAreReturned()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
 
         JsonElement catalogItem = (await client.GetFromJsonAsync<JsonElement>("/api/v1/catalog/items"))[0];
@@ -453,8 +452,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_RequestBoundedPagesAndFollowNextCursor_When_SalesPublicApiClient()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient httpClient = factory.CreateClient();
+        using HttpClient httpClient = _factory.CreateClient();
 
         using var memory = new MemoryCache(new MemoryCacheOptions());
         var apiClient = new SalesPublicApiClient(
@@ -480,18 +478,15 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
         const int totalItems = 1_000;
         const int iterations = 100;
 
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient adminClient = factory.CreateClient();
-        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "admin|api|SysAdmin");
-        using HttpClient publicClient = factory.CreateClient();
+        using HttpClient publicClient = _factory.CreateClient();
 
         List<PublicCatalogItem> allItems = [];
-        for (int i = 0; i < totalItems - 3; i++)
+        await using (AsyncServiceScope scope = _factory.Services.CreateAsyncScope())
         {
-            using HttpResponseMessage resp = await adminClient.PostAsJsonAsync(
-                "/api/v1/catalog/items",
-                new { Sku = $"SKU-B{i:D5}", Name = $"Benchmark Product {i:D5}", UnitPrice = 29.99m + (i % 50) });
-            Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            db.CatalogItems.AddRange(Enumerable.Range(0, totalItems - 3).Select(i => CatalogItem.Create(
+                Guid.NewGuid(), $"SKU-B{i:D5}", $"Benchmark Product {i:D5}", 29.99m + (i % 50))));
+            await db.SaveChangesAsync();
         }
 
         // Collect all 1,000 items to compute exact baseline full-catalog JSON payload size
@@ -550,8 +545,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_ReturnUnauthorized_When_OrdersGetEndpointsLackSubClaim()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "|api");
 
         using HttpResponseMessage listResponse = await client.GetAsync("/api/v1/orders");
@@ -564,8 +558,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_ReturnBothValidationErrorKeys_When_OrdersLimitAndCursorAreBothInvalid()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
 
         using HttpResponseMessage response = await client.GetAsync("/api/v1/orders?limit=0&cursor=not-a-valid-cursor");
@@ -580,8 +573,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_ReturnBadRequest_When_OrderQuantityExceedsMaxQuantity()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(
@@ -597,8 +589,7 @@ public sealed class SalesApiIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task Should_ReturnBadRequest_When_OrderCatalogItemIsUnknown()
     {
-        await using WebApplicationFactory<SalesApiEntryPoint> factory = CreateAuthenticatedFactory();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(TestAuthHandler.SchemeName, "alice|api");
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(
