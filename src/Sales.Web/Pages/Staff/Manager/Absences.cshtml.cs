@@ -1,6 +1,4 @@
-using System.Net;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Manager;
@@ -37,63 +35,76 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
     public async Task<IActionResult> OnPostAsync(
         DateOnly? extendedStart, DateOnly? extendedEnd, int? extendedMinutes, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(RepId))
-            return await ExplainAsync(() => "Choose a rep.", cancellationToken, nameof(RepId));
-        if (StartsOn is not { } first || EndsOn is not { } last)
-            return await ExplainAsync(() => "Enter the first and the last day off.", cancellationToken,
-                StartsOn is null ? nameof(StartsOn) : null, EndsOn is null ? nameof(EndsOn) : null);
+        if (FindMissingInput() is { } missing)
+            return await ReloadAndExplainAsync(() => ApplyProblem(missing.Message, missing.Fields), cancellationToken);
 
-        var days = new AbsentDaysDto(first, last, ReadMinutesOff());
+        var days = new AbsentDaysDto(StartsOn!.Value, EndsOn!.Value, ReadMinutesOff());
         AbsentDaysDto? extended = extendedStart is { } start && extendedEnd is { } end
             ? new AbsentDaysDto(start, end, extendedMinutes)
             : null;
-        ApiCallResult<RecordedAbsenceDto> result = await ReadAccessAsync(
-            api.RecordAbsenceAsync(RepId, days, extended, cancellationToken));
-        if (result.StatusCode == HttpStatusCode.BadRequest)
-            return await ExplainAsync(() => ExplainRefusal(days), cancellationToken);
-        if (result.Value is not { } answer)
-            return StaffAccessFilter.Failure(result.StatusCode);
+        return await FinishPostAsync(
+            api.RecordAbsenceAsync(RepId!, days, extended, cancellationToken),
+            answer => CompleteRecordingAsync(answer, cancellationToken),
+            onBadRequestLoaded: () => Problem = ExplainRefusal(days),
+            cancellationToken: cancellationToken);
+    }
 
+    /// <summary>Ends an absence that the manager saw, or removes it when it has not begun.</summary>
+    public Task<IActionResult> OnPostEndAsync(
+        int id, DateOnly? seenStart, DateOnly? seenEnd, int? seenMinutes, CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid || seenStart is not { } start || seenEnd is not { } end)
+            return Task.FromResult<IActionResult>(BadRequest());
+
+        return FinishPostAsync(
+            api.EndAbsenceAsync(id, new AbsentDaysDto(start, end, seenMinutes), cancellationToken),
+            ended => ended.IsRemoved
+                ? "The absence was removed. Visits that lost their day still need another, and what was decided about them " +
+                "is undone."
+                : "The absence was ended. Visits that lost their day still need another.",
+            _ => RedirectToPage(),
+            () => EndProblem = "This absence was changed or ended while you had this page open, so nothing was saved. " +
+                "This is what is recorded now.",
+            cancellationToken);
+    }
+
+    private (string Message, string?[] Fields)? FindMissingInput()
+    {
+        if (string.IsNullOrEmpty(RepId))
+            return ("Choose a rep.", [nameof(RepId)]);
+        if (StartsOn is null || EndsOn is null)
+            return ("Enter the first and the last day off.",
+                [StartsOn is null ? nameof(StartsOn) : null, EndsOn is null ? nameof(EndsOn) : null]);
+        return null;
+    }
+
+    private void ApplyProblem(string message, string?[] fields)
+    {
+        Problem = message;
+        foreach (string field in fields.OfType<string>())
+            ModelState.AddModelError(field, Problem);
+    }
+
+    private Task<IActionResult> CompleteRecordingAsync(
+        RecordedAbsenceDto answer, CancellationToken cancellationToken)
+    {
         if (answer.Days is not { } saved)
         {
             Overlap = answer;
-            return await LoadAsync(cancellationToken);
+            return LoadAsync(cancellationToken);
         }
 
-        StatusMessage = $"{answer.RepName} is off: {saved.Text}." + answer.VisitsOffTheirDay switch
+        StatusMessage = FormatSavedMessage(answer, saved);
+        return Task.FromResult<IActionResult>(RedirectToPage());
+    }
+
+    private static string FormatSavedMessage(RecordedAbsenceDto answer, AbsentDaysDto saved) =>
+        $"{answer.RepName} is off: {saved.Text}." + answer.VisitsOffTheirDay switch
         {
             0 => "",
             1 => " 1 visit was on these days and needs another day.",
             int visits => $" {visits} visits were on these days and need another day."
         };
-        return RedirectToPage();
-    }
-
-    /// <summary>Ends an absence that the manager saw, or removes it when it has not begun.</summary>
-    public async Task<IActionResult> OnPostEndAsync(
-        int id, DateOnly? seenStart, DateOnly? seenEnd, int? seenMinutes, CancellationToken cancellationToken)
-    {
-        if (!ModelState.IsValid || seenStart is not { } start || seenEnd is not { } end)
-            return BadRequest();
-
-        ApiCallResult<EndedAbsenceDto> result = await ReadAccessAsync(
-            api.EndAbsenceAsync(id, new AbsentDaysDto(start, end, seenMinutes), cancellationToken));
-        if (result.StatusCode == HttpStatusCode.Conflict)
-        {
-            EndProblem = "This absence was changed or ended while you had this page open, so nothing was saved. " +
-                "This is what is recorded now.";
-            return await LoadAsync(cancellationToken);
-        }
-
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        StatusMessage = result.Value.IsRemoved
-            ? "The absence was removed. Visits that lost their day still need another, and what was decided about them " +
-            "is undone."
-            : "The absence was ended. Visits that lost their day still need another.";
-        return RedirectToPage();
-    }
 
     /// <summary>
     ///     The part of a day in <see cref="Hours" />, or null for whole days. What can't be read is 0, which the rules
@@ -131,27 +142,6 @@ public sealed class AbsencesModel(ManagerClient api) : StaffDataPageModel
         return message;
     }
 
-    /// <param name="describe">Says what was wrong, once the page is loaded.</param>
-    private async Task<IActionResult> ExplainAsync(Func<string> describe, CancellationToken cancellationToken,
-        params string?[] fields)
-    {
-        IActionResult page = await LoadAsync(cancellationToken);
-        if (page is PageResult)
-        {
-            Problem = describe();
-            foreach (string field in fields.OfType<string>())
-                ModelState.AddModelError(field, Problem);
-        }
-        return page;
-    }
-
-    private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
-    {
-        ApiCallResult<AbsencePageDto> result = await ReadAccessAsync(api.GetAbsencesAsync(cancellationToken));
-        if (result.Value is null)
-            return StaffAccessFilter.Failure(result.StatusCode);
-
-        Data = result.Value;
-        return Page();
-    }
+    private protected override Task<IActionResult> LoadAsync(CancellationToken cancellationToken) =>
+        LoadPageAsync(api.GetAbsencesAsync(cancellationToken), data => Data = data);
 }
