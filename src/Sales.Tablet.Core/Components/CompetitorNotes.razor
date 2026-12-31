@@ -27,7 +27,7 @@
             @if (_relinking is { } relinking && relinking.Note == note)
             {
                 <div class="alert alert-warning" role="alert">
-                    Changing the link to @relinking.Link clears @(note.Link == NoteLink.Category ? "the category" : note.Products.Count == 1 ? "the product" : $"the {note.Products.Count} products") on this note.
+                    Changing the link to @relinking.Link clears @note.LinkedText on this note.
                     <div class="actions">
                         <button type="button" class="btn btn-primary" @onclick="() => RelinkAsync(note, relinking.Link)">Clear and change to @relinking.Link</button>
                         <button type="button" class="btn btn-secondary" @onclick="() => _relinking = null">Keep @note.Link</button>
@@ -91,6 +91,25 @@
                         </div>
                     </div>
                 }
+            }
+            else if (note.Link == NoteLink.Range)
+            {
+                <div class="field">
+                    <label for="note-range-@i">Range</label>
+                    <select id="note-range-@i" aria-describedby="note-link-error-@i" aria-invalid="@(linkProblem is null ? null : "true")"
+                            value="@note.RangeId" @onchange="change => ChooseRangeAsync(note, change.Value as string)">
+                        <option value="">Choose a Range</option>
+                        @if (note.RangeId is { } chosen && !Array.Exists(Day.Snapshot!.Ranges, range => range.Id == chosen))
+                        {
+                            <option value="@chosen">@note.RangeName</option>
+                        }
+                        @foreach (RepRangeDto range in Day.Snapshot!.Ranges)
+                        {
+                            <option value="@range.Id">@range.Name</option>
+                        }
+                    </select>
+                    <FieldProblem Id="@($"note-link-error-{i}")" Text="@linkProblem" />
+                </div>
             }
             else if (note.Link == NoteLink.Category)
             {
@@ -177,6 +196,16 @@
         return category is null && value == $"{note.CategoryId}"
             ? Task.CompletedTask
             : SetAsync(() => (note.CategoryId, note.CategoryName) = (category?.Id, category is null ? null : NameOf(category)));
+    }
+
+    private Task ChooseRangeAsync(CapturedNote note, string? value)
+    {
+        RepRangeDto? range = Array.Find(Day.Snapshot!.Ranges, range => $"{range.Id}" == value);
+
+        // A Range that is no longer in the snapshot can be kept, but not chosen again.
+        return range is null && value == $"{note.RangeId}"
+            ? Task.CompletedTask
+            : SetAsync(() => (note.RangeId, note.RangeName) = (range?.Id, range?.Name));
     }
 
     private static string NameOf(RepCategoryDto category) => string.Join(" > ", category.Path);

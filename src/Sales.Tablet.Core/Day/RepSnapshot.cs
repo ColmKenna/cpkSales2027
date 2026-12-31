@@ -49,6 +49,9 @@ public sealed record RepSnapshot(
     PlannerDto Planner,
     TimeOnly LateFrom)
 {
+    /// <summary>The active Ranges that have any of the products, by name. A day saved by an older app has none.</summary>
+    public RepRangeDto[] Ranges { get; init; } = [];
+
     // A record copy can replace an array after the original has already built its index.
     private SnapshotIndex<int, SnapshotLocation> LocationsById =>
         field?.Source == Locations ? field : field = new(Locations, location => location.Match.Id);

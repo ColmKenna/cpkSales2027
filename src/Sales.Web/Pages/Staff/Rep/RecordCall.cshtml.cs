@@ -76,7 +76,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
 
     public override CompetitorNoteWording Wording { get; } = new(
         "Competitor Notes",
-        "Write down which competitor products you saw. You can link a note to our products or to a category.",
+        "Write down which competitor products you saw. You can link a note to our products, to a Range or to a category.",
         "Add a competitor note",
         $"A Call can have up to {CallLimits.MaxCompetitorNotes} competitor notes.",
         "On this Call");
@@ -278,9 +278,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             case HttpStatusCode.UnprocessableEntity:
                 ErrorMessage = "The Call is not saved yet. Remove the products that are no longer available to you." +
                     (Order.Count > 0 ? " Remove what can no longer be ordered from the Draft Order too." : null) +
-                    (CompetitorNotes.Any(note => note.CategoryId is not null)
-                        ? " Check the category of your competitor notes too."
-                        : null);
+                    (DescribeNoteChoices() is { } choices ? $" Check the {choices} of your competitor notes too." : null);
                 break;
             case HttpStatusCode.PreconditionFailed:
                 return await ShowWithoutClosedChoicesAsync(cancellationToken);
@@ -291,6 +289,16 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
 
         return await ShowAsync(cancellationToken);
     }
+
+    /// <summary>What competitor notes have that can be unavailable, besides products. Null when they have none.</summary>
+    private string? DescribeNoteChoices() =>
+        (CompetitorNotes.Exists(note => note.CategoryId is not null), CompetitorNotes.Exists(note => note.RangeId is not null)) switch
+        {
+            (true, true) => "category and Range",
+            (true, false) => "category",
+            (false, true) => "Range",
+            _ => null
+        };
 
     /// <summary>Takes off the outcomes, the one-off visit or the Range changes that the call was refused for, and says so.</summary>
     private async Task<IActionResult> ShowWithoutClosedChoicesAsync(CancellationToken cancellationToken)
@@ -593,6 +601,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         Task<ApiCallResult<LowStockLevelDto[]>>? Levels,
         Task<ApiCallResult<RepProductDto[]>>? Linked,
         Task<ApiCallResult<RepCategoryDto[]>>? Categories,
+        Task<ApiCallResult<RepRangeDto[]>>? NoteRanges,
         Task<ApiCallResult<RepProductMatchesDto>>? Found);
 
     /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
@@ -602,7 +611,8 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
     {
         bool isGet = HttpMethods.IsGet(Request.Method);
         Wave1Reads wave1 = StartWave1Tasks(isGet, cancellationToken);
-        await AwaitAllAsync(wave1.Hub, wave1.Products, wave1.Levels, wave1.Linked, wave1.Categories, wave1.Found);
+        await AwaitAllAsync(
+            wave1.Hub, wave1.Products, wave1.Levels, wave1.Linked, wave1.Categories, wave1.NoteRanges, wave1.Found);
 
         (RepLocationDto? hub, IActionResult? hubFailure) = await ReadOrFailAsync(wave1.Hub);
         if (hubFailure is not null)
@@ -620,7 +630,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         SyncStockUnits();
         ApplyOrderingPopover(orderingId, replacesId);
         if (!IsReview)
-            ClearMissingCategories();
+            ClearMissingChoices();
 
         ForgetSentValues();
         return Page();
@@ -647,7 +657,8 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             !IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null)
                 ? api.FindRepProductsAsync(LocationId, ProductSearch, ProductCategoryId, null, ProductCursor, cancellationToken)
                 : null;
-        return new Wave1Reads(hubTask, productsTask, levelsTask, linkedTask, categoriesTask, foundTask);
+        return new Wave1Reads(
+            hubTask, productsTask, levelsTask, linkedTask, categoriesTask, StartNoteRangesTask(cancellationToken), foundTask);
     }
 
     private async Task<(Task<ApiCallResult<RepProductDto[]>>? Products, Task<ApiCallResult<LowStockLevelDto[]>>? Levels)>
@@ -684,6 +695,8 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             return linkedFailure;
         if (await ApplyCategoriesAsync(wave1.Categories) is { } categoriesFailure)
             return categoriesFailure;
+        if (await ApplyNoteRangesAsync(wave1.NoteRanges) is { } rangesFailure)
+            return rangesFailure;
 
         if (wave1.Found is not null)
         {

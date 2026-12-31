@@ -9,6 +9,7 @@ public enum NoteLink
 {
     None,
     Products,
+    Range,
     Category
 }
 
@@ -197,14 +198,27 @@ public sealed class CapturedNote
     /// <summary>The category with those that it is in, or null.</summary>
     public string? CategoryName { get; set; }
 
+    public int? RangeId { get; set; }
+    public string? RangeName { get; set; }
+
     /// <summary>Whether it is linked to something, which another kind of link would clear.</summary>
-    [JsonIgnore] public bool HasLinked => Products.Count > 0 || CategoryId is not null;
+    [JsonIgnore] public bool HasLinked => Products.Count > 0 || CategoryId is not null || RangeId is not null;
+
+    /// <summary>What another kind of link would clear, such as "the 2 products".</summary>
+    [JsonIgnore]
+    public string LinkedText => Link switch
+    {
+        NoteLink.Category => "the category",
+        NoteLink.Range => "the Range",
+        _ => Products.Count == 1 ? "the product" : $"the {Products.Count} products"
+    };
 
     [JsonIgnore]
     public string? LinkText => Link switch
     {
         NoteLink.Products => "Products: " + string.Join(", ", Products.Select(product => product.Name)),
         NoteLink.Category => $"Category: {CategoryName}",
+        NoteLink.Range => $"Range: {RangeName}",
         _ => null
     };
 
@@ -213,6 +227,7 @@ public sealed class CapturedNote
         Link = link;
         Products.Clear();
         (CategoryId, CategoryName) = (null, null);
+        (RangeId, RangeName) = (null, null);
     }
 
     /// <summary>Adds what keeps notes from being saved, by the field that it is about. The rules are the website's.</summary>
@@ -228,6 +243,8 @@ public sealed class CapturedNote
                 problems[LinkField(i)] = "Add a product, or link the note to None.";
             if (note is { Link: NoteLink.Category, CategoryId: null })
                 problems[LinkField(i)] = "Choose a category, or link the note to None.";
+            if (note is { Link: NoteLink.Range, RangeId: null })
+                problems[LinkField(i)] = "Choose a Range, or link the note to None.";
         }
     }
 

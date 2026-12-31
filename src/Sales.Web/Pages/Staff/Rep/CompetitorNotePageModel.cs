@@ -11,7 +11,7 @@ namespace Sales.Web.Pages.Staff.Rep;
 public sealed record CompetitorNoteWording(string Title, string Hint, string Add, string Full, string Likely);
 
 /// <summary>
-///     A form with notes about what a shop sells, each linked to nothing, to products or to a category. Nothing is
+///     A form with notes about what a shop sells, each linked to nothing, to products, to a Range or to a category. Nothing is
 ///     stored until the form is saved: every button sends the whole form, and the page shows it again. The page shows
 ///     them with <c>_CompetitorNotes</c>, and with <c>_NoteProducts</c> while <see cref="Picker" /> is set.
 /// </summary>
@@ -26,8 +26,17 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
         public CompetitorNoteLink Link { get; set; }
         public List<Guid> ProductIds { get; set; } = [];
         public int? CategoryId { get; set; }
+        public int? RangeId { get; set; }
 
-        internal bool HasLinked => ProductIds.Count > 0 || CategoryId is not null;
+        internal bool HasLinked => ProductIds.Count > 0 || CategoryId is not null || RangeId is not null;
+
+        /// <summary>What another kind of link would clear, such as "the 2 products".</summary>
+        internal string LinkedText => Link switch
+        {
+            CompetitorNoteLink.Category => "the category",
+            CompetitorNoteLink.Range => "the Range",
+            _ => ProductIds.Count == 1 ? "the product" : $"the {ProductIds.Count} products"
+        };
     }
 
     [BindProperty] public List<CompetitorNote> CompetitorNotes { get; set; } = [];
@@ -47,6 +56,12 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
     /// <summary>The categories with products that the rep may see.</summary>
     public RepCategoryDto[] Categories { get; private protected set; } = [];
 
+    /// <summary>
+    ///     The active Ranges with products that the rep may see. Empty while no note is linked to a Range, because only
+    ///     those need them.
+    /// </summary>
+    public RepRangeDto[] NoteRanges { get; private set; } = [];
+
     /// <summary>The products on the form that the rep may see now.</summary>
     public Dictionary<Guid, RepProductDto> Products { get; private protected set; } = [];
 
@@ -63,7 +78,7 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
     /// <summary>The products that the popover offers before the rep searches.</summary>
     private protected virtual IEnumerable<Guid> LikelyNoteProducts => [];
 
-    /// <summary>Reads what the page shows, which includes the notes' products and categories.</summary>
+    /// <summary>Reads what the page shows, which includes the notes' products, categories and Ranges.</summary>
     private protected abstract Task<IActionResult> ShowPageAsync(CancellationToken cancellationToken);
 
     public Task<IActionResult> OnPostAddNoteAsync(CancellationToken cancellationToken)
@@ -101,6 +116,7 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
         linked.Link = link;
         linked.ProductIds = [];
         linked.CategoryId = null;
+        linked.RangeId = null;
         return link == CompetitorNoteLink.Products
             ? await PickAsync(note, null, cancellationToken)
             : await ShowPageAsync(cancellationToken);
@@ -145,6 +161,8 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
         CompetitorNoteLink.Category => "Category: " + (Array.Find(Categories, c => c.Id == note.CategoryId) is { } category
             ? string.Join(" > ", category.Path)
             : "No longer available to you"),
+        CompetitorNoteLink.Range => "Range: " +
+            (Array.Find(NoteRanges, r => r.Id == note.RangeId)?.Name ?? "No longer available to you"),
         _ => null
     };
 
@@ -152,7 +170,7 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
     private protected CompetitorNoteEntryDto[] NoteEntries =>
     [
         .. CompetitorNotes.Select(note => new CompetitorNoteEntryDto(
-            note.Text, note.Link, [.. note.ProductIds], note.CategoryId))
+            note.Text, note.Link, [.. note.ProductIds], note.CategoryId, note.RangeId))
     ];
 
     private protected void ValidateNotes()
@@ -167,6 +185,8 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
             if (note is { Link: CompetitorNoteLink.Category, CategoryId: null })
                 ModelState.AddModelError(
                     NoteField(i, nameof(note.CategoryId)), "Choose a category, or link the note to None.");
+            if (note is { Link: CompetitorNoteLink.Range, RangeId: null })
+                ModelState.AddModelError(NoteField(i, nameof(note.RangeId)), "Choose a Range, or link the note to None.");
         }
     }
 
@@ -207,6 +227,25 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
         return null;
     }
 
+    /// <summary>Starts reading the Ranges, or returns null when no note is linked to one.</summary>
+    private protected Task<ApiCallResult<RepRangeDto[]>>? StartNoteRangesTask(CancellationToken cancellationToken) =>
+        CompetitorNotes.Exists(note => note.Link == CompetitorNoteLink.Range)
+            ? Api.GetRepRangesAsync(cancellationToken)
+            : null;
+
+    private protected async Task<IActionResult?> ApplyNoteRangesAsync(Task<ApiCallResult<RepRangeDto[]>>? task)
+    {
+        if (task is null)
+            return null;
+
+        (RepRangeDto[]? ranges, IActionResult? failure) = await ReadOrFailAsync(task);
+        if (failure is not null)
+            return failure;
+
+        NoteRanges = ranges!;
+        return null;
+    }
+
     /// <summary>
     ///     Reads the notes' products that <see cref="Products" /> does not have yet. Returns what to answer instead of
     ///     the page when that fails.
@@ -218,17 +257,32 @@ public abstract class CompetitorNotePageModel : StaffDataPageModel
     private protected Task<IActionResult?> LoadCategoriesAsync(CancellationToken cancellationToken) =>
         ApplyCategoriesAsync(StartCategoriesTask(cancellationToken));
 
-    /// <summary>The list cannot show a category that is archived, empty or restricted now, so the rep is told instead.</summary>
-    private protected void ClearMissingCategories()
+    /// <summary>Returns what to answer instead of the page when reading them fails.</summary>
+    private protected Task<IActionResult?> LoadNoteRangesAsync(CancellationToken cancellationToken) =>
+        ApplyNoteRangesAsync(StartNoteRangesTask(cancellationToken));
+
+    /// <summary>
+    ///     The lists cannot show a category or a Range that is archived, empty or restricted now, so the rep is told instead.
+    /// </summary>
+    private protected void ClearMissingChoices()
     {
         for (int i = 0; i < CompetitorNotes.Count; i++)
         {
             CompetitorNote note = CompetitorNotes[i];
-            if (note.CategoryId is null || Array.Exists(Categories, category => category.Id == note.CategoryId))
-                continue;
-            note.CategoryId = null;
-            ModelState.AddModelError(
-                NoteField(i, nameof(note.CategoryId)), "The category that you chose is no longer available. Choose another.");
+            if (note.CategoryId is not null && !Array.Exists(Categories, category => category.Id == note.CategoryId))
+            {
+                note.CategoryId = null;
+                ModelState.AddModelError(
+                    NoteField(i, nameof(note.CategoryId)),
+                    "The category that you chose is no longer available. Choose another.");
+            }
+
+            if (note.RangeId is not null && !Array.Exists(NoteRanges, range => range.Id == note.RangeId))
+            {
+                note.RangeId = null;
+                ModelState.AddModelError(
+                    NoteField(i, nameof(note.RangeId)), "The Range that you chose is no longer available. Choose another.");
+            }
         }
     }
 

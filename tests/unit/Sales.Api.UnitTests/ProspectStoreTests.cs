@@ -85,12 +85,17 @@ public sealed class ProspectStoreTests : OrderingTestBase
         await new ProductStore(_db, _clock).SetRestrictionGroupAsync(codeine, group.Id);
         var rival = new CompetitorNoteEntry("A cheaper balm", CompetitorNoteLink.Products, [balm], null);
         var stand = new CompetitorNoteEntry("A stand of sun cream", CompetitorNoteLink.None, [], null);
-        ProspectEntry entry = Entry() with { Sells = [rival, stand] };
+        var ranges = new ProductRangeStore(_db);
+        int gifts = (await ranges.CreateAsync("Gifts", new HashSet<Guid> { balm })).Range!.Id;
+        int medicines = (await ranges.CreateAsync("Medicines", new HashSet<Guid> { codeine })).Range!.Id;
+        var sets = new CompetitorNoteEntry("Gift sets", CompetitorNoteLink.Range, [], null, gifts);
+        ProspectEntry entry = Entry() with { Sells = [rival, stand, sets] };
 
         foreach (CompetitorNoteEntry unusable in new[]
         {
             rival with { ProductIds = [balm, codeine] }, rival with { ProductIds = [Guid.NewGuid()] },
-            new CompetitorNoteEntry("Vitamins", CompetitorNoteLink.Category, [], 999)
+            new CompetitorNoteEntry("Vitamins", CompetitorNoteLink.Category, [], 999),
+            sets with { RangeId = medicines }, sets with { RangeId = 999 }
         })
             Assert.Equal(
                 CreateProspectStatus.ProductUnavailable,
@@ -103,7 +108,8 @@ public sealed class ProspectStoreTests : OrderingTestBase
         foreach (ProspectEntry changed in new[]
         {
             entry with { Susceptibility = Susceptibility.Low }, entry with { SusceptibilityNotes = null },
-            entry with { Position = null }, entry with { Sells = [stand, rival] }, entry with { Sells = [rival] },
+            entry with { Position = null }, entry with { Sells = [stand, rival, sets] }, entry with { Sells = [rival, stand] },
+            entry with { Sells = [rival, stand, sets with { RangeId = medicines }] },
             entry with { Notes = null }
         })
             Assert.Equal(CreateProspectStatus.Refused, (await _store.CreateAsync(Colm, changed)).Status);
@@ -117,6 +123,9 @@ public sealed class ProspectStoreTests : OrderingTestBase
         Assert.Empty(await _store.ListAsync("rep-aoife"));
         Prospect saved = await _db.Prospects.AsNoTracking().SingleAsync(p => p.Id == mine[1].Id);
         Assert.Equal((null, entry.Position), (saved.LeadId, saved.Position));
+        Assert.Equal(
+            [null, null, new SavedNoteRange("Gifts", false)],
+            (await _store.FindAsync(Colm, saved.Id))!.Sells.Select(note => note.Range));
     }
 
     [Fact]

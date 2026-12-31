@@ -176,7 +176,6 @@ public sealed record RepProductMatchesDto(RepProductDto[] Items, string? Next)
 
 /// <summary>One page of products that match a search in an Agreed Range, without those that an older one has.</summary>
 public sealed record AgreedProductsDto(int RangeId, string Name, RepProductDto[] Items, string? Next);
-public sealed record RepRangeDto(int Id, string Name);
 
 /// <summary>Another call that a call is linked to.</summary>
 /// <param name="Channel">InPerson or Phone.</param>
@@ -192,7 +191,9 @@ public sealed record OrderEntryDto(Guid ProductId, decimal Quantity, string Unit
 
 /// <param name="ProductIds">Empty unless the note is linked to products.</param>
 /// <param name="CategoryId">Null unless the note is linked to a category.</param>
-public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Link, Guid[] ProductIds, int? CategoryId);
+/// <param name="RangeId">Null unless the note is linked to a Range.</param>
+public sealed record CompetitorNoteEntryDto(
+    string? Text, CompetitorNoteLink Link, Guid[] ProductIds, int? CategoryId, int? RangeId);
 
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
@@ -324,8 +325,16 @@ public sealed record SavedStockLineDto(
 /// <param name="Number">Tells the notes of one call apart. It stays the same when another note is removed.</param>
 /// <param name="Products">Has a null for each product that the signed-in rep may not see.</param>
 /// <param name="CategoryPath">Null when the note is not linked to a category, or the rep may not see it.</param>
+/// <param name="Range">Null when the note is not linked to a Range, or the rep may not see it.</param>
 public sealed record SavedCompetitorNoteDto(
-    int Number, string Text, CompetitorNoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath);
+    int Number, string Text, CompetitorNoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath,
+    SavedNoteRangeDto? Range);
+
+/// <param name="IsArchived">Whether the Range was archived since the rep chose it.</param>
+public sealed record SavedNoteRangeDto(string Name, bool IsArchived)
+{
+    public string FullName => IsArchived ? $"{Name} (archived)" : Name;
+}
 
 /// <summary>What a rep recorded on a call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on this call. It stays made when the call is corrected.</param>

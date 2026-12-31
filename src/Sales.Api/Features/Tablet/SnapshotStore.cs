@@ -54,6 +54,7 @@ internal sealed class SnapshotStore(
             batch.Locations,
             countable,
             await products.ReadCategoriesAsync(rep.Id, cancellationToken),
+            await products.ReadRangesAsync(rep.Id, cancellationToken),
             batch.LowStockLevels,
             await pricing.ReadAsync(rep.Id, customerIds, batch.TiersOf, countable, cancellationToken),
             await ReadReplacementsAsync(countable, cancellationToken),

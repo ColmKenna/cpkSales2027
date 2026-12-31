@@ -31,8 +31,8 @@ internal sealed record CallUpload(
 internal sealed record RangeChangeUpload(int RangeId, string Kind);
 
 /// <summary>A note on a Call or about what a Prospect sells, as the server takes it.</summary>
-internal sealed record NoteUpload(string Text, NoteLink Link, Guid[] ProductIds, int? CategoryId)
+internal sealed record NoteUpload(string Text, NoteLink Link, Guid[] ProductIds, int? CategoryId, int? RangeId)
 {
     public static NoteUpload Of(CapturedNote note) =>
-        new(note.Text!, note.Link, [.. note.Products.Select(product => product.Id)], note.CategoryId);
+        new(note.Text!, note.Link, [.. note.Products.Select(product => product.Id)], note.CategoryId, note.RangeId);
 }

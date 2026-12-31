@@ -326,27 +326,41 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         ];
     }
 
-    /// <summary>Whether the rep may link new notes to all the categories that these have.</summary>
-    public async Task<bool> CanSeeCategoriesAsync(
+    /// <summary>Whether the rep may link new notes to all the categories and ranges that these have.</summary>
+    public async Task<bool> CanLinkNotesAsync(
         string repId, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
     {
-        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
-        return categoryIds.Length == 0 ||
-            !categoryIds.Except((await ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any();
+        int[] categoryIds = LinkedCategories(notes);
+        if (categoryIds.Length > 0 &&
+            categoryIds.Except((await ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any())
+            return false;
+
+        int[] rangeIds = LinkedRanges(notes);
+        return rangeIds.Length == 0 ||
+            await RangesOf(repId).CountAsync(range => rangeIds.Contains(range.Id), cancellationToken) == rangeIds.Length;
     }
 
     /// <summary>
-    ///     Whether there are such products and categories, also when the rep may not see them any more. Neither is ever
-    ///     deleted, so what a rep saw once is still there.
+    ///     Whether there are such products, categories and ranges, also when the rep may not see them any more. None is
+    ///     ever deleted, so what a rep saw once is still there.
     /// </summary>
     /// <param name="productIds">Each once.</param>
     public async Task<bool> ExistAsync(
         Guid[] productIds, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
     {
-        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+        int[] categoryIds = LinkedCategories(notes);
+        int[] rangeIds = LinkedRanges(notes);
         return await db.CatalogItems.CountAsync(item => productIds.Contains(item.Id), cancellationToken) == productIds.Length &&
-            await db.Categories.CountAsync(category => categoryIds.Contains(category.Id), cancellationToken) == categoryIds.Length;
+            await db.Categories.CountAsync(category => categoryIds.Contains(category.Id), cancellationToken) == categoryIds.Length &&
+            (rangeIds.Length == 0 ||
+                await db.ProductRanges.CountAsync(range => rangeIds.Contains(range.Id), cancellationToken) == rangeIds.Length);
     }
+
+    private static int[] LinkedCategories(IReadOnlyList<CompetitorNoteEntry> notes) =>
+        [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+
+    private static int[] LinkedRanges(IReadOnlyList<CompetitorNoteEntry> notes) =>
+        [.. notes.Select(note => note.RangeId).OfType<int>().Distinct()];
 
     /// <summary>
     ///     Lists the active ranges with at least one product that the rep may see. One that holds only restricted
@@ -473,7 +487,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>
     ///     Names what saved notes are linked to, as far as the rep may see it now. Retired products and archived
-    ///     categories keep their names.
+    ///     categories and ranges keep their names.
     /// </summary>
     /// <param name="repId">Null for Head Office, who may see every product.</param>
     public async Task<IReadOnlyList<SavedCompetitorNote>> DescribeNotesAsync(
@@ -488,6 +502,14 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 .ToDictionaryAsync(item => item.Id, item => new SavedProduct(item.Sku, item.Name), cancellationToken);
         IReadOnlyDictionary<int, IReadOnlyList<string>> categories = await ReadCategoryPathsAsync(
             repId, [.. notes.Select(note => note.CategoryId).OfType<int>()], cancellationToken);
+        int[] rangeIds = [.. notes.Select(note => note.RangeId).OfType<int>().Distinct()];
+        Dictionary<int, SavedNoteRange> ranges = rangeIds.Length == 0
+            ? []
+            : await (repId is null ? db.ProductRanges.AsNoTracking() : NameableTo(repId))
+                .Where(range => rangeIds.Contains(range.Id))
+                .Select(range => new { range.Id, range.Name, range.IsArchived })
+                .ToDictionaryAsync(
+                    range => range.Id, range => new SavedNoteRange(range.Name, range.IsArchived), cancellationToken);
         return
         [
             .. notes.Select(note => new SavedCompetitorNote(
@@ -495,7 +517,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 note.Text,
                 note.Link,
                 [.. SavedProduct.InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
-                note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
+                note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null,
+                note.RangeId is { } rangeId ? ranges.GetValueOrDefault(rangeId) : null))
         ];
     }
 

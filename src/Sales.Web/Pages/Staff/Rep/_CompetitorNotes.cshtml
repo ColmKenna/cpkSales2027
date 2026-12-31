@@ -31,7 +31,7 @@
             @if (Model.Relinking is { } relinking && relinking.Note == i)
             {
                 <div class="alert alert-warning" role="alert">
-                    Changing the link to @relinking.Link clears @(note.Link == CompetitorNoteLink.Category ? "the category" : note.ProductIds.Count == 1 ? "the product" : $"the {note.ProductIds.Count} products") on this note.
+                    Changing the link to @relinking.Link clears @note.LinkedText on this note.
                     <div class="actions">
                         <button class="btn btn-primary" type="submit" formnovalidate asp-page-handler="LinkNote"
                                 asp-all-route-data="Model.FormRoute" asp-route-note="@i" asp-route-link="@relinking.Link"
@@ -71,6 +71,21 @@
                         asp-all-route-data="Model.FormRoute" asp-route-note="@i" asp-fragment="note-@i"
                         aria-label="Add products to note @(i + 1)"
                         aria-describedby="note-products-error-@i">Add products</button>
+            }
+            else if (note.Link == CompetitorNoteLink.Range)
+            {
+                <div class="field">
+                    <label asp-for="CompetitorNotes[i].RangeId">Range</label>
+                    <select asp-for="CompetitorNotes[i].RangeId" aria-describedby="note-range-error-@i"
+                            aria-invalid="@Invalid(CompetitorNotePageModel.NoteField(i, nameof(note.RangeId)))">
+                        <option value="">Choose a Range</option>
+                        @foreach (RepRangeDto range in Model.NoteRanges)
+                        {
+                            <option value="@range.Id">@range.Name</option>
+                        }
+                    </select>
+                    <span id="note-range-error-@i" asp-validation-for="CompetitorNotes[i].RangeId"></span>
+                </div>
             }
             else if (note.Link == CompetitorNoteLink.Category)
             {

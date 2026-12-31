@@ -3,6 +3,9 @@ namespace Sales;
 /// <summary>A category that a rep can link a note to or look in.</summary>
 public sealed record RepCategoryDto(int Id, string[] Path);
 
+/// <summary>An active Range that a rep can link a note to or look in.</summary>
+public sealed record RepRangeDto(int Id, string Name);
+
 /// <param name="LastCount">Null when the last Stock Check did not have the product, or nobody counted it.</param>
 /// <param name="LastUnit">What the last count is in.</param>
 public sealed record SuggestedProductDto(

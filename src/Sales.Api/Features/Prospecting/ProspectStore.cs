@@ -40,7 +40,8 @@ internal sealed record ProspectEntry(
         (first.Susceptibility, first.Notes) == (Susceptibility, SusceptibilityNotes) &&
         prospect.SellingNotes.Count == Sells.Count &&
         prospect.SellingNotes.OrderBy(note => note.Number).Zip(Sells).All(pair => pair.Second.IsSavedAs(
-            pair.First.Text, pair.First.Link, pair.First.Products.Select(product => product.ProductId), pair.First.CategoryId));
+            pair.First.Text, pair.First.Link, pair.First.Products.Select(product => product.ProductId),
+            pair.First.CategoryId, pair.First.RangeId));
 }
 
 internal sealed record ProspectSummary(int Id, string Name, TownSummary Town);
@@ -377,7 +378,8 @@ internal sealed class ProspectStore(
     private static LinkedNote[] NotesOf(Prospect prospect) =>
     [
         .. prospect.SellingNotes.OrderBy(note => note.Number).Select(note => new LinkedNote(
-            note.Number, note.Text, note.Link, [.. note.Products.Select(product => product.ProductId)], note.CategoryId))
+            note.Number, note.Text, note.Link, [.. note.Products.Select(product => product.ProductId)], note.CategoryId,
+            note.RangeId))
     ];
 
     /// <summary>
@@ -557,8 +559,8 @@ internal sealed class ProspectStore(
     }
 
     /// <summary>
-    ///     Whether the rep can link what they say is sold to these products and categories. What they saved without a
-    ///     connection only has to exist, because they saw it when they chose it.
+    ///     Whether the rep can link what they say is sold to these products, categories and ranges. What they saved without
+    ///     a connection only has to exist, because they saw it when they chose it.
     /// </summary>
     private async Task<bool> CanLinkAsync(string repId, ProspectEntry entry, CancellationToken cancellationToken)
     {
@@ -566,7 +568,7 @@ internal sealed class ProspectStore(
         if (entry.Captured is not null)
             return await products.ExistAsync(productIds, entry.Sells, cancellationToken);
         return await products.VisibleTo(repId).CountAsync(item => productIds.Contains(item.Id), cancellationToken) ==
-            productIds.Length && await products.CanSeeCategoriesAsync(repId, entry.Sells, cancellationToken);
+            productIds.Length && await products.CanLinkNotesAsync(repId, entry.Sells, cancellationToken);
     }
 
     /// <param name="leadId">The lead that it converts, which can be none when that was settled in the meantime.</param>
@@ -586,7 +588,8 @@ internal sealed class ProspectStore(
                 Text = note.Text,
                 Link = note.Link,
                 Products = [.. note.ProductIds.Select(product => new SellingNoteProduct { ProductId = product })],
-                CategoryId = note.CategoryId
+                CategoryId = note.CategoryId,
+                RangeId = note.RangeId
             })
         ],
         SusceptibilityRatings =
