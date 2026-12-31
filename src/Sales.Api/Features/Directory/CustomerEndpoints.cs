@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 
 namespace Sales.Api.Features.Directory;
 
@@ -10,6 +11,9 @@ internal static class CustomerEndpoints
     private sealed record CreateCustomer(string? Name);
 
     private sealed record CreateLocation(string? Name, int TownId);
+
+    // An explicit null clears the address. Omitting the field must not clear it by accident.
+    private sealed record SetAddress([property: JsonRequired] string? Address, string? Replaces);
 
     public static IServiceCollection AddCustomerFeature(this IServiceCollection services)
     {
@@ -24,6 +28,7 @@ internal static class CustomerEndpoints
         customers.MapPost("/", CreateAsync);
         customers.MapGet("/{customerId:int}", FindAsync);
         customers.MapPost("/{customerId:int}/locations", CreateLocationAsync);
+        customers.MapPut("/{customerId:int}/locations/{locationId:int}/address", SetAddressAsync);
     }
 
     private static async Task<IResult> ListAsync(
@@ -57,6 +62,24 @@ internal static class CustomerEndpoints
 
         AddLocationResult result = await store.AddLocationAsync(customerId, name, request.TownId, cancellationToken);
         return ToResult(result);
+    }
+
+    private static async Task<IResult> SetAddressAsync(
+        int customerId, int locationId, SetAddress request, CustomerStore store, CancellationToken cancellationToken)
+    {
+        string? address = CustomerDirectory.CleanAddress(request.Address);
+        if (address?.Length > CustomerDirectory.MaxAddressLength)
+            return ValidationProblems.SingleField(
+                nameof(request.Address), $"Use at most {CustomerDirectory.MaxAddressLength} characters.");
+
+        string? replaces = CustomerDirectory.CleanAddress(request.Replaces);
+        return await store.SetAddressAsync(customerId, locationId, address, replaces, cancellationToken) switch
+        {
+            SetAddressStatus.Saved => Results.Ok(new { address }),
+            SetAddressStatus.LocationNotFound => Results.NotFound(),
+            SetAddressStatus.AddressChanged => Results.Conflict(),
+            _ => throw new UnreachableException()
+        };
     }
 
     internal static IResult ToResult(AddLocationResult result) =>

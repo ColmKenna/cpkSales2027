@@ -31,6 +31,12 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
         int customerId, int locationId, CancellationToken cancellationToken) =>
         _sender.GetAsync<LocationDetailsDto>(LocationPath(customerId, locationId), cancellationToken);
 
+    /// <summary>Answers 409 when the address changed after the page opened.</summary>
+    public Task<ApiCallResult<LocationAddressDto>> SetLocationAddressAsync(
+        int customerId, int locationId, string? address, string? replaces, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<LocationAddressDto>(
+            $"{LocationPath(customerId, locationId)}/address", new { address, replaces }, cancellationToken);
+
     /// <summary>
     ///     Answers 409 when the customer already has a contact with the name, and 400 when the Contact Type can't be
     ///     chosen any more.

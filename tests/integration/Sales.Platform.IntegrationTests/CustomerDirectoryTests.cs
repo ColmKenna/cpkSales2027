@@ -85,6 +85,58 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
     }
 
     [Fact]
+    public async Task Should_ShowTheCurrentAddressOnlyToAssignedReps_When_HeadOfficeChangesIt()
+    {
+        (int customerId, int[] locations) = await AddLocationsAsync("Harbour Group", "Harbour Shop");
+        int location = locations[0];
+        StaffSite.Account rep = site.CreateAccount([StaffRoles.Rep]);
+        await site.AssignAsync(location, rep.Subject);
+        using HttpClient browser = site.Browser(rep);
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string hub = $"/rep/locations/{location}";
+        string page = LocationPage(customerId, location);
+        string empty = await ReadAsync(office, page);
+        string action = FormAction(empty, "SetAddress");
+        Assert.Contains("Add address", empty);
+        Assert.DoesNotContain("Address:", await ReadAsync(browser, hub));
+
+        string tooLong = new('a', CustomerDirectory.MaxAddressLength + 1);
+        string invalid = await PostPageAsync(office, action, empty, ("Address", tooLong));
+        Assert.Contains("Use at most 300 characters.", invalid);
+        Assert.Contains(tooLong, invalid);
+        Assert.Contains(@"<details class=""revert"" open", invalid);
+
+        const string address = "12 Main Street\r\nA63 <Shop>";
+        Assert.Equal(page, await RedirectAsync(PostAsync(office, action, empty, ("Address", $" {address} "))));
+        string saved = await ReadAsync(office, page);
+        Assert.Contains("Change address", saved);
+        Assert.Contains("Address: 12 Main Street\nA63 <Shop>", saved);
+        string shown = await browser.GetStringAsync(hub);
+        Assert.Contains("A63 &lt;Shop&gt;", shown);
+        Assert.DoesNotContain("<Shop>", shown);
+
+        string stale = await PostPageAsync(office, action, empty, ("Address", "14 Main Street"));
+        Assert.Contains("Someone else changed the address", stale);
+        Assert.Contains("14 Main Street", stale);
+        Assert.Contains("Address: 12 Main Street", stale);
+        Assert.Contains("Address: 12 Main Street", await ReadAsync(browser, hub));
+        await RedirectAsync(PostAsync(office, action, saved, ("ReplacesAddress", address), ("Address", "15 Main Street")));
+        Assert.Contains("Address: 15 Main Street", await ReadAsync(browser, hub));
+
+        StaffSite.Account next = site.CreateAccount([StaffRoles.Rep]);
+        await site.AssignAsync(location, next.Subject);
+        Assert.DoesNotContain("15 Main Street", await ReadAsync(browser, hub));
+        using HttpClient former = site.Api(rep);
+        Assert.DoesNotContain("15 Main Street", await former.GetStringAsync($"/api/v1/staff{hub}"));
+        using HttpClient current = site.Browser(next);
+        Assert.Contains("Address: 15 Main Street", await ReadAsync(current, hub));
+
+        await RedirectAsync(PostAsync(office, action, await ReadAsync(office, page),
+            ("ReplacesAddress", "15 Main Street"), ("Address", " ")));
+        Assert.DoesNotContain("Address:", await ReadAsync(current, hub));
+    }
+
+    [Fact]
     public async Task Should_ReplaceMainContactOnlyAfterConfirming_When_FollowingHeadOfficeForms()
     {
         (int customerId, int[] locationIds) = await AddLocationsAsync("Walsh Group", "Walsh's");
@@ -373,6 +425,8 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         Assert.Equal(HttpStatusCode.Forbidden, customer.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, location.StatusCode);
         await AssertStatusAsync(HttpStatusCode.Forbidden,
+            api.PutAsJsonAsync($"{locationPath}/address", new { address = refusedName }));
+        await AssertStatusAsync(HttpStatusCode.Forbidden,
             api.PostAsJsonAsync($"{locationPath}/contacts", new { name = refusedName }));
         await AssertStatusAsync(HttpStatusCode.Forbidden, api.PutAsync($"{locationPath}/contacts/1", null));
         await AssertStatusAsync(HttpStatusCode.Forbidden,
@@ -406,6 +460,12 @@ public sealed partial class CustomerDirectoryTests(StaffSite site) : IClassFixtu
         await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync(Towns));
 
         await AssertStatusAsync(HttpStatusCode.NotFound, api.GetAsync($"{Customers}/999999/locations/{locationIds[0]}"));
+        await AssertStatusAsync(HttpStatusCode.NotFound, api.PutAsJsonAsync(
+            $"{Customers}/999999/locations/{locationIds[0]}/address", new { address = "25 High Street" }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.PutAsJsonAsync(
+            $"{locationPath}/address", new { address = new string('a', CustomerDirectory.MaxAddressLength + 1) }));
+        await AssertStatusAsync(HttpStatusCode.BadRequest,
+            api.PutAsJsonAsync($"{locationPath}/address", new { replaces = "25 High Street" }));
         await AssertStatusAsync(HttpStatusCode.BadRequest,
             api.PostAsJsonAsync($"{locationPath}/contacts", new { name = tooLong }));
         await AssertStatusAsync(HttpStatusCode.NotFound,

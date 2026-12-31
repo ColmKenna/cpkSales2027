@@ -20,7 +20,9 @@ public sealed class SearchTimeSqlServerTests(OrderingSqlServer sqlServer) : Orde
     public async Task Should_FindOwnedLocationsWithinASecond_When_TheRepHasOverFiveHundred()
     {
         await MigrateAsync();
-        await using OrderingDbContext db = CreateContext();
+        var recorder = new SqlCommandRecorder();
+        await using var db = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+            .UseSqlServer(_connectionString).AddInterceptors(recorder).Options);
         var geography = new GeographyStore(db);
         int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
         int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
@@ -49,6 +51,7 @@ public sealed class SearchTimeSqlServerTests(OrderingSqlServer sqlServer) : Orde
             new BusinessCalendar(TimeProvider.System));
 
         // The first search also prepares the query, which later searches do not.
+        recorder.Commands.Clear();
         await store.SearchAsync("rep-a", "murphy 0000", null);
         long started = TimeProvider.System.GetTimestamp();
         RepLocationMatches found = (await store.SearchAsync("rep-a", "murphy’s 2999", null))!;
@@ -61,6 +64,7 @@ public sealed class SearchTimeSqlServerTests(OrderingSqlServer sqlServer) : Orde
         Assert.Empty((await store.SearchAsync("rep-a", "arklow", null))!.Items);
         Assert.Empty((await store.SearchAsync("REP-A", null, null))!.Items);
         Assert.Empty((await store.SearchAsync("rep-a", "%", null))!.Items);
+        Assert.DoesNotContain(recorder.Commands, sql => sql.Contains("[Address]", StringComparison.Ordinal));
         Assert.InRange(elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(1));
 
         RepLocation hub = (await store.FindAsync(found.Items[0].Id, "rep-a"))!;
@@ -129,6 +133,7 @@ public sealed class SearchTimeSqlServerTests(OrderingSqlServer sqlServer) : Orde
         Assert.Single(saved.Distinct());
         Assert.Equal(2 * perTown, (await specialists.FindAsync(saved[0]))!.Matching);
 
+        recorder.Commands.Clear();
         await store.SearchAsync("rep-b", "murphy 0000", null);
         started = TimeProvider.System.GetTimestamp();
         RepLocationMatches attached = (await store.SearchAsync("rep-b", "murphy’s 2999", null))!;
@@ -136,6 +141,7 @@ public sealed class SearchTimeSqlServerTests(OrderingSqlServer sqlServer) : Orde
         elapsed = TimeProvider.System.GetElapsedTime(started);
         Assert.Equal(
             [("Arklow", false), ("Rathdrum", true)], attached.Items.Select(item => (item.Town, item.IsSpecialist)));
+        Assert.DoesNotContain(recorder.Commands, sql => sql.Contains("[Address]", StringComparison.Ordinal));
         Assert.InRange(elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(1));
         Assert.Equal("rep-a", (await store.FindAsync(hub.Location.Id, "rep-b"))!.Specialist!.PrimaryRep);
         Assert.Null(await store.FindAsync(hub.Location.Id, "REP-B"));

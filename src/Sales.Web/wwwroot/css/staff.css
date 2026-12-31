@@ -1276,9 +1276,10 @@ a[href^="tel:"] {
     color: var(--muted);
 }
 
-/* Keeps the line breaks that the rep typed. */
+/* Keep line breaks in notes and addresses and wrap long words on a phone. */
 .typed {
     white-space: pre-line;
+    overflow-wrap: anywhere;
 }
 
 @media (max-width: 46rem) {

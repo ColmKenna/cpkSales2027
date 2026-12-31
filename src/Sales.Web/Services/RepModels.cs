@@ -148,6 +148,9 @@ public sealed record RepLocationDto(
     /// <summary>The prospect that the signed-in rep saved and that this is the Location of, or null.</summary>
     public int? ProspectId { get; init; }
 
+    /// <summary>The address, if known. Withheld from former owners.</summary>
+    public string? Address { get; init; }
+
     /// <summary>Its contacts and how far each is with ordering online. Empty for a former owner and for a prospect.</summary>
     public ContactAccountDto[] Contacts { get; init; } = [];
 

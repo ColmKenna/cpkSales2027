@@ -70,6 +70,7 @@ internal static class ProspectConversion
             .FirstAsync(cancellationToken);
         string name = await FindFreeNameAsync(db, location.Customer.Name, prospect.Town.Name, cancellationToken);
         location.Customer.BecomeCustomer(name, NameRules.Normalize(name));
+        location.Address = prospect.Address;
         await db.CompleteLocationAsync(
             location, new ProspectDetails(prospect.Address, prospect.MainContact, prospect.LocationTypeId), cancellationToken);
         prospect.Convert(orderId, now);

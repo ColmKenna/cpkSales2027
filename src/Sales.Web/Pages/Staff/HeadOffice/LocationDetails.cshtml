@@ -20,6 +20,24 @@
 {
     <p class="typed">Address: @address</p>
 }
+else if (Model.InvalidField(nameof(Model.Address)) is not null)
+{
+    <p>No address is saved.</p>
+}
+<details class="revert" open="@(Model.InvalidField(nameof(Model.Address)) is not null)">
+    <summary>@(Model.Details.Address is null ? "Add address" : "Change address")</summary>
+    <form method="post" class="form-row" asp-page-handler="SetAddress">
+        <input type="hidden" name="ReplacesAddress" value="@Model.Details.Address" />
+        <div class="field">
+            <label asp-for="Address">Street address and Eircode</label>
+            <textarea asp-for="Address" rows="3" maxlength="@CustomerDirectory.MaxAddressLength"
+                      aria-describedby="address-hint address-error" aria-invalid="@Model.InvalidField(nameof(Model.Address))"></textarea>
+            <small id="address-hint">The town is saved separately. Leave this blank to remove the address.</small>
+            <span id="address-error" asp-validation-for="Address" role="alert"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Save address</button>
+    </form>
+</details>
 @if (Model.PermanentClosure.ClosedAt is { } closedAt)
 {
     if (Model.ClosureProblem is not null)

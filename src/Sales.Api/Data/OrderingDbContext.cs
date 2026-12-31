@@ -188,6 +188,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<Location>(location =>
         {
             location.Property(l => l.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            location.Property(l => l.Address).HasMaxLength(CustomerDirectory.MaxAddressLength);
             UseCaseSensitiveCollation(
                 location.Property(l => l.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
             location.HasOne(l => l.Customer).WithMany().HasForeignKey(l => l.CustomerId)

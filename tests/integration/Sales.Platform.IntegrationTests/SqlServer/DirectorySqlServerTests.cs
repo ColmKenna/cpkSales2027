@@ -14,6 +14,32 @@ namespace Sales.Platform.IntegrationTests.SqlServer;
 public sealed class DirectorySqlServerTests(OrderingSqlServer sqlServer) : OrderingSqlServerTestBase(sqlServer)
 {
     [Fact]
+    public async Task Should_KeepAddressesOfConvertedProspects_When_UpgradingTheDirectory()
+    {
+        await using OrderingDbContext db = CreateContext();
+        await db.Database.MigrateAsync("AddAssignedRanges");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO Regions (Name, NormalizedName) VALUES ('Leinster', 'LEINSTER');
+            INSERT INTO Counties (RegionId, Name, NormalizedName) VALUES (SCOPE_IDENTITY(), 'Wicklow', 'WICKLOW');
+            INSERT INTO Towns (CountyId, Name, NormalizedName) VALUES (SCOPE_IDENTITY(), 'Rathdrum', 'RATHDRUM');
+            DECLARE @town int = SCOPE_IDENTITY();
+            INSERT INTO Customers (Name, NormalizedName, IsProspect) VALUES ('Shop', 'SHOP', 0), ('Vet', 'VET', 1);
+            INSERT INTO Locations (CustomerId, TownId, Name, NormalizedName)
+            SELECT Id, @town, Name, NormalizedName FROM Customers;
+            INSERT INTO Prospects (SubmissionId, RepId, Name, TownId, CreatedAtUtc, Revision, Address, LocationId, ConvertedAtUtc)
+            SELECT NEWID(), 'colm', Name, @town, {FixedUtcNow.UtcDateTime}, 1, '12 Main Street', Id,
+                CASE WHEN Name = 'Shop' THEN {FixedUtcNow.UtcDateTime} END
+            FROM Locations;
+            """);
+
+        await db.Database.MigrateAsync();
+
+        var addresses = await db.Locations.AsNoTracking().ToDictionaryAsync(l => l.Name, l => l.Address);
+        Assert.Equal("12 Main Street", addresses["Shop"]);
+        Assert.Null(addresses["Vet"]);
+    }
+
+    [Fact]
     public async Task Should_KeepCustomerRulesAndListEveryLocationOnce_When_NamesHavePunctuation()
     {
         await MigrateAsync();

@@ -420,8 +420,13 @@ internal sealed class ProspectStore(
                 (prospect.Address, prospect.MainContact, prospect.LocationTypeId) = details;
                 prospect.Revision++;
                 if (isCustomer)
-                    await db.CompleteLocationAsync(
-                        await db.Locations.SingleAsync(l => l.Id == prospect.LocationId, cancellation), details, cancellation);
+                {
+                    Location location = await db.Locations.SingleAsync(l => l.Id == prospect.LocationId, cancellation);
+                    // Adding another detail later must not restore an address that Head Office cleared.
+                    if (saved.Address is null)
+                        location.Address ??= details.Address;
+                    await db.CompleteLocationAsync(location, details, cancellation);
+                }
                 await db.SaveChangesAsync(cancellation);
             }
 

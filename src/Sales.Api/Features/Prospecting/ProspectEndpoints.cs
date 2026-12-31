@@ -71,7 +71,7 @@ internal static class ProspectEndpoints
         RepStore reps,
         CancellationToken cancellationToken)
     {
-        string? address = CompetitorNoteRequest.CleanText(request.Address);
+        string? address = CustomerDirectory.CleanAddress(request.Address);
         if (address?.Length > ProspectRules.MaxAddressLength)
             return ValidationProblems.SingleField(
                 nameof(request.Address), $"Use at most {ProspectRules.MaxAddressLength} characters.");

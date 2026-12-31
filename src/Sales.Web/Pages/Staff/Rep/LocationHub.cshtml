@@ -12,6 +12,10 @@
     <span aria-current="page">@location.Name</span>
 </nav>
 <h1>@location.Name</h1>
+@if (Model.Hub.Address is { } address)
+{
+    <p class="typed">Address: @address</p>
+}
 <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
 @if (Model.StatusMessage is not null)
 {

@@ -45,6 +45,9 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
     // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CustomerDirectory.MaxNameLength)] public string? Name { get; set; }
 
+    [BindProperty, StringLength(CustomerDirectory.MaxAddressLength, ErrorMessage = "Use at most {1} characters.")]
+    public string? Address { get; set => field = CustomerDirectory.CleanAddress(value); }
+
     public string? ErrorMessage { get; private set; }
 
     public LocationDetailsDto Details { get; private set; } = null!;
@@ -78,6 +81,22 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) =>
         ModelState.IsValid ? LoadAsync(cancellationToken) : Task.FromResult<IActionResult>(BadRequest());
+
+    public Task<IActionResult> OnPostSetAddressAsync(string? replacesAddress, CancellationToken cancellationToken)
+    {
+        if (!ModelState.ContainsKey(nameof(Address)))
+            return Task.FromResult<IActionResult>(BadRequest());
+        if (!ModelState.IsValid)
+            return LoadAsync(cancellationToken);
+
+        return FinishPostAsync(
+            api.SetLocationAddressAsync(CustomerId, LocationId, Address, replacesAddress, cancellationToken),
+            nameof(Address),
+            "Someone else changed the address. Check the current address above before saving again.",
+            saved => saved.Address is null ? "Address removed." : "Address saved.",
+            _ => RedirectToPage(new { CustomerId, LocationId }),
+            cancellationToken);
+    }
 
     public async Task<IActionResult> OnPostAddAsync(CancellationToken cancellationToken)
     {
@@ -251,6 +270,8 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
             permanent =>
             {
                 Details = details!;
+                if (!ModelState.ContainsKey(nameof(Address)))
+                    Address = Details.Address;
                 Overview = overview!;
                 _closure = closure!;
                 PermanentClosure = permanent;

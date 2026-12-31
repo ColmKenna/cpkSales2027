@@ -42,6 +42,7 @@ public sealed partial class ProspectOrderTests(StaffSite site) : IClassFixture<S
         Assert.Contains(Annotation, await ReadAsync(browser, order));
         string place = await ReadAsync(browser, hub);
         Assert.Contains("<strong>Prospect.</strong> It becomes a customer when its first Order is accepted.", place);
+        Assert.Contains("Address: 12 Main Street", place);
         Assert.Contains($@"href=""{page}""", place);
         Assert.DoesNotContain("Main contact:", place);
         Assert.Contains("Rathdrum, Prospect", await ReadAsync(browser, "/rep/locations?search=harbour"));
@@ -63,6 +64,7 @@ public sealed partial class ProspectOrderTests(StaffSite site) : IClassFixture<S
         Assert.DoesNotContain(Annotation, accepted);
         string location = OfficeLocationPathPattern().Match(accepted).Value;
         Assert.Contains("Address: 12 Main Street", await ReadAsync(office, location));
+        Assert.Contains("Address: 12 Main Street", await ReadAsync(browser, hub));
         Assert.Contains("Harbour Vet", await ReadAsync(office, "/head-office/customers"));
         Assert.DoesNotContain(Annotation, await ReadAsync(browser, $"{hub}/orders/{number}/details"));
         string mine = await ReadAsync(browser, "/rep/prospects");
