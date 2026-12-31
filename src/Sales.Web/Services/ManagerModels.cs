@@ -21,6 +21,15 @@ public sealed record RepWorkingDayDto(string Id, string Name, string? Email, int
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
 public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);
 
+/// <param name="ActiveRanges">The names of the active Ranges that the rep has. Without any, the rep has every Range.</param>
+public sealed record RepRangesDto(string Id, string Name, string? Email, string[] ActiveRanges);
+
+/// <summary>A Range that a rep has or could have.</summary>
+public sealed record RangeChoiceDto(int Id, string Name, bool IsArchived, bool IsAssigned);
+
+/// <param name="Ranges">Every active Range, and the archived ones that the rep still has.</param>
+public sealed record RepRangeDetailsDto(string Id, string Name, RangeChoiceDto[] Ranges);
+
 public sealed record RepDto(string Id, string Name, string? Email)
 {
     /// <summary>The name with the email address, because two reps can have the same name.</summary>

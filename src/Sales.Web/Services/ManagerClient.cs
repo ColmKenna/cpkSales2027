@@ -6,6 +6,7 @@ namespace Sales.Web.Services;
 public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> logger)
 {
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
+    private const string AssignedRangesPath = "/api/v1/staff/manager/assigned-ranges";
     private const string AllowancesPath = "/api/v1/staff/manager/allowances";
     private const string WorkingDaysPath = "/api/v1/staff/manager/working-days";
     private const string AbsencesPath = "/api/v1/staff/manager/absences";
@@ -42,6 +43,22 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             ? _sender.PutAsync<PermissionChangeDto>(path, cancellationToken)
             : _sender.DeleteAsync<PermissionChangeDto>(path, cancellationToken);
     }
+
+    /// <summary>Reads every current rep with the Ranges that their Order Pad opens with.</summary>
+    internal Task<ApiCallResult<RepRangesDto[]>> GetRepRangesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepRangesDto[]>(AssignedRangesPath, cancellationToken);
+
+    internal Task<ApiCallResult<RepRangeDetailsDto>> GetRepRangesAsync(string repId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepRangeDetailsDto>(AssignedRangesPathOf(repId), cancellationToken);
+
+    /// <summary>
+    ///     Replaces all of a rep's Ranges. Answers 409 when they are not the ones in <paramref name="replaces" />, or when a
+    ///     Range that is new to the rep is not active.
+    /// </summary>
+    internal Task<ApiCallResult<RepRangeDetailsDto>> SetRepRangesAsync(
+        string repId, int[] rangeIds, int[] replaces, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<RepRangeDetailsDto>(
+            AssignedRangesPathOf(repId), new { rangeIds, replaces }, cancellationToken);
 
     /// <summary>Reads every current rep with how far they may lower prices and what they may give free of charge.</summary>
     internal Task<ApiCallResult<RepAllowanceDto[]>> GetRepAllowancesAsync(CancellationToken cancellationToken) =>
@@ -527,6 +544,8 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
 
     private static string ReversalPath(int batchId) =>
         string.Create(CultureInfo.InvariantCulture, $"{BatchesPath}/{batchId}/reversal");
+
+    private static string AssignedRangesPathOf(string repId) => $"{AssignedRangesPath}/{Uri.EscapeDataString(repId)}";
 
     private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
 

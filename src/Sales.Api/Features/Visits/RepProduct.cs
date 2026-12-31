@@ -37,6 +37,9 @@ internal sealed record RepProduct(
     /// </summary>
     public IReadOnlyList<PriceStep> Breaks { get; init; } = [];
 
+    /// <summary>Whether it is outside the ranges of the rep who sees it, which only labels it.</summary>
+    public bool IsOutsideRanges { get; init; }
+
     /// <summary>What one costs before the customer's tiers and any quantity break.</summary>
     public decimal BasePrice { get; init; } = UnitPrice;
 

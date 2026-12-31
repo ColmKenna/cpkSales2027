@@ -1,4 +1,9 @@
 @model ProductFilters
+@{
+    ILookup<bool, RepRangeDto> ranges = Model.Ranges.ToLookup(range => range.IsOutside);
+    (string Label, IEnumerable<RepRangeDto> Ranges)[] groups =
+        [("Your Ranges", ranges[false]), (RepRangeDto.OutsideText, ranges[true])];
+}
 <div class="field">
     <label asp-for="Search">Product name or code</label>
     <input asp-for="Search" name="search" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
@@ -21,10 +26,26 @@
     <div class="field">
         <label asp-for="RangeId">Range</label>
         <select asp-for="RangeId" name="rangeId">
-            <option value="">All products</option>
-            @foreach (RepRangeDto range in Model.Ranges)
+            @if (!ranges.Contains(true))
             {
-                <option value="@range.Id">@range.Name</option>
+                <option value="">All products</option>
+                @foreach (RepRangeDto range in Model.Ranges)
+                {
+                    <option value="@range.Id">@range.Name</option>
+                }
+            }
+            else
+            {
+                <option value="">Choose a Range</option>
+                @foreach ((string label, IEnumerable<RepRangeDto> grouped) in groups.Where(group => group.Ranges.Any()))
+                {
+                    <optgroup label="@label">
+                        @foreach (RepRangeDto range in grouped)
+                        {
+                            <option value="@range.Id">@range.Name</option>
+                        }
+                    </optgroup>
+                }
             }
         </select>
     </div>

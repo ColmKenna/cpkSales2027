@@ -429,5 +429,5 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         api.GetRepCategoriesAsync(cancellationToken),
         api.GetRepRangesAsync(cancellationToken),
         api.FindRepProductsAsync(LocationId, Search, CategoryId, RangeId, Cursor, cancellationToken,
-            excludeUnavailable: string.IsNullOrWhiteSpace(Search), separateAgreed: true));
+            excludeUnavailable: string.IsNullOrWhiteSpace(Search), separateAgreed: true, excludeOutside: !IsNarrowed));
 }

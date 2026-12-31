@@ -4,7 +4,14 @@ namespace Sales;
 public sealed record RepCategoryDto(int Id, string[] Path);
 
 /// <summary>An active Range that a rep can link a note to or look in.</summary>
-public sealed record RepRangeDto(int Id, string Name);
+public sealed record RepRangeDto(int Id, string Name)
+{
+    /// <summary>What to call products and Ranges that are not among those assigned to the rep. It never stops the rep.</summary>
+    public const string OutsideText = "Outside your ranges";
+
+    /// <summary>Whether the rep has Ranges and this is not one of them. Without any, a rep has every Range.</summary>
+    public bool IsOutside { get; init; }
+}
 
 /// <param name="LastCount">Null when the last Stock Check did not have the product, or nobody counted it.</param>
 /// <param name="LastUnit">What the last count is in.</param>

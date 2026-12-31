@@ -242,6 +242,11 @@ public sealed record SnapshotProduct(
     bool IsRetired,
     PriceStepDto[] Breaks)
 {
+    /// <summary>
+    ///     Whether to label it <see cref="RepRangeDto.OutsideText" />. A day saved by an older app labels nothing.
+    /// </summary>
+    public bool IsOutsideRanges { get; init; }
+
     internal string SearchText => field ??= $"{Name}\n{Sku}".ToUpperInvariant();
 
     internal MeasureDto Measure => new(Unit, Minimum, Step);

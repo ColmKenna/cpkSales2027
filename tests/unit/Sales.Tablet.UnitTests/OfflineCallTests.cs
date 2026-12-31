@@ -33,6 +33,33 @@ public sealed class OfflineCallTests : TabletTestBase
     }
 
     [Fact]
+    public async Task Should_LabelAProductAndStillCountIt_When_ItIsOutsideTheRepsRanges()
+    {
+        _tablet.Day = rep =>
+        {
+            RepSnapshot day = Days.Of(rep, _tablet.Clock.GetUtcNow());
+            return day with
+            {
+                Products = [.. day.Products.Select(product => product with { IsOutsideRanges = product.Id == Days.Gauze.Id })]
+            };
+        };
+        await SyncAsync();
+        _tablet.IsOnline = false;
+        await RecordAsync(1);
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        Assert.Empty(_screen.FindAll(".outside-ranges"));
+
+        await _screen.Find("#product-search").InputAsync("gau");
+        Assert.Equal("Outside your ranges", Assert.Single(_screen.FindAll(".outside-ranges")).TextContent.Trim());
+        await ClickAsync("Add count", "Add count: Gauze Roll");
+
+        // It says so where it is found and where it is counted.
+        Assert.Equal(2, _screen.FindAll(".outside-ranges").Count);
+        await _screen.Find("#product-search").InputAsync("cream");
+        Assert.Single(_screen.FindAll(".outside-ranges"));
+    }
+
+    [Fact]
     public async Task Should_SendOnlyTheChosenRangeChanges_When_AReviewSurvivesARestartAndANewSnapshot()
     {
         _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(1, row => row with

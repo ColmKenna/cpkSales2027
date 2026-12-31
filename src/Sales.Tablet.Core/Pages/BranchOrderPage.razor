@@ -167,6 +167,7 @@ else
                                     <div>
                                         <strong>@product.Name</strong> @product.Sku
                                         @Describe((prices, product.Id))
+                                        <OutsideRanges IsShown="product.IsOutsideRanges" />
                                     </div>
                                     @Offer((order, prices, product))
                                 </li>

@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231180214_LinkNotesToRanges";
+    public override string LastMigrationId => "20261231201954_AddAssignedRanges";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -441,6 +441,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Suppliers");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.AssignedRange", b =>
+            {
+                b.Property<string>("RepId")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<int>("RangeId")
+                    .HasColumnType("int");
+
+                b.HasKey("RepId", "RangeId");
+
+                b.HasIndex("RangeId");
+
+                b.ToTable("AssignedRanges");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.AssignmentBatch", b =>
@@ -3910,6 +3927,25 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("RangeId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Coverage.AssignedRange", b =>
+            {
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", "Range")
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Coverage.Rep", "Rep")
+                    .WithMany()
+                    .HasForeignKey("RepId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Range");
+
+                b.Navigation("Rep");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Coverage.AssignmentBatch", b =>

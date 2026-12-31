@@ -51,6 +51,7 @@
                         <partial name="_LinePrice" model="Model.PriceOnOrder(product)" />
                         <partial name="_BreakPrompt" model="Model.PriceDraftLine(product)" />
                         <partial name="_AvailabilityNotice" model="AvailabilityNotice.For(product)" />
+                        <partial name="_OutsideRanges" model="product" />
                     </div>
                     @{ await WriteQuantityButtonsAsync(product); }
                     <partial name="_Replacements" model="Model.ListReplacements(product)" />
@@ -185,6 +186,10 @@
             }
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
+        @if (ProductSearch.DescribeLeftOut(Model.Ranges, Model.IsNarrowed) is { } leftOut)
+        {
+            <p>@leftOut</p>
+        }
         @foreach (AgreedProductsDto range in Model.AgreedSections)
         {
             <details class="agreed-products" id="agreed-@range.RangeId" open>
@@ -242,6 +247,7 @@ else if (Model.Tab == OrderEntryModel.LowTab)
                             <partial name="_AvailabilityNotice" model="@(cannotAdd
                                 ? new AvailabilityNotice(item.Product.Availability, $"Can't add: {item.Product.UnavailableExplanation}")
                                 : AvailabilityNotice.For(item.Product))" />
+                            <partial name="_OutsideRanges" model="item.Product" />
                             @if (!cannotAdd)
                             {
                                 <div>@(quantity is not null ? $"Added ({quantity})" : replacedBy is not null ? $"Replaced ({replacedBy})" : item.WasRemoved ? "Removed" : "Not added")</div>

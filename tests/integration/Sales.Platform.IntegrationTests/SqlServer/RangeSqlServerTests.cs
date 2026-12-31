@@ -14,6 +14,41 @@ namespace Sales.Platform.IntegrationTests.SqlServer;
 public sealed class RangeSqlServerTests(OrderingSqlServer sqlServer) : OrderingSqlServerTestBase(sqlServer)
 {
     [Fact]
+    public async Task Should_SaveOneManagersRangesAndLabelTheRest_When_ManagersRace()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        await new RepStore(db).SaveAsync(new StaffMember("rep-a", "Colm", null));
+        var catalog = new CatalogStore(db, TimeProvider.System);
+        var ranges = new ProductRangeStore(db);
+        List<int> ids = [];
+        for (int i = 0; i < 4; i++)
+        {
+            Guid product = (await catalog.TryAddAsync($"SUN-{i}", $"Lotion {i}", 1m)).Item!.Id;
+            ids.Add((await ranges.CreateAsync($"Range {i}", new HashSet<Guid> { product })).Range!.Id);
+        }
+
+        bool[] saved = await Task.WhenAll(ids.Select(async id =>
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new AssignedRangeStore(own).SetAsync("rep-a", [id], []);
+        }));
+
+        Assert.Single(saved, wasSaved => wasSaved);
+        string kept = Assert.Single((await new AssignedRangeStore(db).ListActiveAsync())["rep-a"]);
+        string lotion = kept.Replace("Range", "Lotion", StringComparison.Ordinal);
+        var products = new RepProductStore(db, TimeProvider.System);
+        Assert.Equal(lotion, Assert.Single((await products.SearchAsync("rep-a", "lotion", excludeOutside: true)).Items).Name);
+        Assert.Equal(
+            lotion, Assert.Single((await products.SearchAsync("rep-a", "lotion")).Items, item => !item.IsOutsideRanges).Name);
+        Assert.Equal(3, (await products.ReadCountableAsync("rep-a")).Count(item => item.IsOutsideRanges));
+        Assert.Equal(kept, Assert.Single(await products.ReadRangesAsync("rep-a"), range => !range.IsOutside).Name);
+        Assert.All((await products.SearchAsync(null, "lotion")).Items, item => Assert.False(item.IsOutsideRanges));
+    }
+
+    [Fact]
     public async Task Should_KeepRangeNamesAndProductsUnique_When_RequestsRace()
     {
         await MigrateAsync();

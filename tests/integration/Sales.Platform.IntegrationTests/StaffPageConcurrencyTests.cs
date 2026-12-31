@@ -175,7 +175,7 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
 
         string html = await ReadTogetherAsync(browser, $"{page}?step=products&search=Chain",
             order, $"{products}/categories", $"{products}/ranges",
-            $"{products}?locationId={master}&search=Chain&excludeUnavailable=false&separateAgreed=true");
+            $"{products}?locationId={master}&search=Chain&excludeUnavailable=false&separateAgreed=true&excludeOutside=false");
         Assert.Contains($"data-product=\"{product}\"", html);
         string detail = await ReadTogetherAsync(browser, $"{page}?productId={product}",
             order, $"{products}/named?id={product}&locationId={master}");

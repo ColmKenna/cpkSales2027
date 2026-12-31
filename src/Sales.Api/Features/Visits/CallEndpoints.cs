@@ -271,6 +271,7 @@ internal static class CallEndpoints
 
     /// <param name="locationId">The location to show prices for. The answer has base prices without one.</param>
     /// <param name="separateAgreed">Whether to list the products of the Agreed Ranges of the location's chain by range.</param>
+    /// <param name="excludeOutside">Whether to leave out what is outside the rep's ranges, except in those Agreed Ranges.</param>
     private static async Task<IResult> SearchProductsAsync(
         int? locationId,
         string? search,
@@ -283,14 +284,15 @@ internal static class CallEndpoints
         DraftOrderStore orders,
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
-        bool separateAgreed = false) =>
+        bool separateAgreed = false,
+        bool excludeOutside = false) =>
         search?.Length > CatalogLimits.MaxNameLength ||
         (cursor is not null && !RepProductStore.TryParseCursor(cursor, out _))
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
                 user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, cursor, excludeUnavailable,
                 await FindPricedLocationAsync(locationId, user, orders, cancellationToken), separateAgreed,
-                cancellationToken: cancellationToken));
+                excludeOutside: excludeOutside, cancellationToken: cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

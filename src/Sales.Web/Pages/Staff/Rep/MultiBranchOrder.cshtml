@@ -183,6 +183,10 @@ else if (Model.Found is { } found)
             <partial name="_ProductFilters" model="new ProductFilters(Model.Search, Model.CategoryId, Model.RangeId, Model.Categories, Model.Ranges)" />
             <button class="btn btn-secondary" type="submit">Search</button>
         </form>
+        @if (ProductSearch.DescribeLeftOut(Model.Ranges, Model.IsNarrowed) is { } leftOut)
+        {
+            <p>@leftOut</p>
+        }
         @* A wide screen has the grid, and any other has one product at a time. staff.css shows one of the two. *@
         <partial name="_BranchGrid" model="Model.Grid" />
         <div class="by-product">
