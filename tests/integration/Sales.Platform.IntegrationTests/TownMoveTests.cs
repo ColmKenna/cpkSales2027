@@ -103,6 +103,28 @@ public sealed partial class TownMoveTests(StaffSite site) : IClassFixture<StaffS
     }
 
     [Fact]
+    public async Task Should_SayWhyTheLocationWasNotAdded_When_TheArchivedTownWasTheOnlyMatch()
+    {
+        string name = $"Arklow {Guid.NewGuid():N}";
+        Setup setup = await AddAsync(locations: 1, name);
+        using HttpClient office = Office();
+        string town = $"/head-office/geography/towns/{setup.Arklow}";
+        string customer = $"/head-office/customers/{setup.Customer}?town={Uri.EscapeDataString(name)}";
+        const string problem = "This town can't take new locations any more. Choose another.";
+
+        string open = await ReadAsync(office, customer);
+        using HttpResponseMessage archived = await PostAsync(
+            office, $"{town}?handler=Archive", await ReadAsync(office, $"{town}?confirm=true"));
+        Assert.Equal(HttpStatusCode.Redirect, archived.StatusCode);
+
+        string page = await PostPageAsync(office, customer, open, ("TownId", $"{setup.Arklow}"), ("Name", "New shop"));
+        Assert.Contains($@"role=""alert"">{problem}<", page);
+        Assert.Contains("No active town starts with", page);
+        // A search that finds nothing has no problem to report.
+        Assert.DoesNotContain(problem, await ReadAsync(office, customer));
+    }
+
+    [Fact]
     public async Task Should_AskThenDelete_When_NothingDependsOnTheTown()
     {
         Setup setup = await AddAsync(locations: 0);
@@ -148,8 +170,8 @@ public sealed partial class TownMoveTests(StaffSite site) : IClassFixture<StaffS
         PostAsync(office, $"{town}/move", html,
             [.. HiddenField().Matches(html).Select(field => (field.Groups[1].Value, field.Groups[2].Value))]);
 
-    /// <summary>Adds Arklow in Wicklow, which is Colm's, beside Wexford, which is Brian's.</summary>
-    private async Task<Setup> AddAsync(int locations)
+    /// <summary>Adds a town in Wicklow, which is Colm's, beside Wexford, which is Brian's.</summary>
+    private async Task<Setup> AddAsync(int locations, string town = "Arklow")
     {
         StaffSite.Account colm = site.CreateAccount(["Field Salesperson"]);
         StaffSite.Account brian = site.CreateAccount(["Field Salesperson"]);
@@ -160,7 +182,7 @@ public sealed partial class TownMoveTests(StaffSite site) : IClassFixture<StaffS
         int region = (await geography.AddAsync($"Leinster {Guid.NewGuid():N}", null, null)).Place!.Id;
         int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
         int wexford = (await geography.AddAsync("Wexford", region, null)).Place!.Id;
-        int arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
+        int arklow = (await geography.AddAsync(town, region, wicklow)).Place!.Id;
         await AssignAsync(wicklow, new StaffMember(colm.Subject, "Colm", null));
         await AssignAsync(wexford, new StaffMember(brian.Subject, "Brian", null));
 
