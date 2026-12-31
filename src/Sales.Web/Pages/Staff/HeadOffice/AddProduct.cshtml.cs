@@ -5,8 +5,11 @@ using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
-/// <summary>Adds a product with only the details it needs to go on sale, in the category it is opened from.</summary>
-public sealed class AddProductModel(HeadOfficeCatalogClient api) : StaffDataPageModel
+/// <summary>
+///     Adds a product with only the details it needs to go on sale, in the category it is opened from and, if Head Office
+///     chooses one, in a Range.
+/// </summary>
+public sealed class AddProductModel(HeadOfficeCatalogClient api, HeadOfficeRangeClient ranges) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public int CategoryId { get; set; }
 
@@ -22,8 +25,14 @@ public sealed class AddProductModel(HeadOfficeCatalogClient api) : StaffDataPage
     /// <summary>How the product is sold.</summary>
     [BindProperty] public MeasureForm Measure { get; set; } = new();
 
+    /// <summary>The Range to put the product in, or null for none.</summary>
+    [BindProperty, Display(Name = "Range")] public int? RangeId { get; set; }
+
     /// <summary>The categories from the top of the tree down to the one that the product goes in.</summary>
     public CategoryLinkDto[] CategoryPath { get; private set; } = [];
+
+    /// <summary>The active Ranges, by name.</summary>
+    public RangeDto[] Ranges { get; private set; } = [];
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
 
@@ -33,10 +42,18 @@ public sealed class AddProductModel(HeadOfficeCatalogClient api) : StaffDataPage
             return await LoadAsync(cancellationToken);
 
         ApiCallResult<CatalogItemDto> result = await ReadAccessAsync(
-            api.AddProductAsync(CategoryId, Code, Name, BasePrice!.Value, measure, cancellationToken));
+            api.AddProductAsync(CategoryId, Code, Name, BasePrice!.Value, measure, RangeId, cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ModelState.AddModelError(nameof(Code), "Another product already has this code.");
+            return await LoadAsync(cancellationToken);
+        }
+
+        // This page has checked everything else that the API would refuse.
+        if (result.StatusCode == HttpStatusCode.BadRequest && RangeId is not null)
+        {
+            ModelState.AddModelError(nameof(RangeId),
+                "That Range is no longer active, so nothing was saved. Choose another one, or None.");
             return await LoadAsync(cancellationToken);
         }
 
@@ -47,14 +64,20 @@ public sealed class AddProductModel(HeadOfficeCatalogClient api) : StaffDataPage
         if (result.Value is not { } created)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = $"Added {created.Name} ({created.Sku}).";
+        StatusMessage = RangeId is null
+            ? $"Added {created.Name} ({created.Sku})."
+            : $"Added {created.Name} ({created.Sku}) and put it in the Range.";
         return RedirectToPage("./Categories", new { CategoryId });
     }
 
     private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        (CategoryPageDto? category, IActionResult? failure) = await ReadOrFailAsync(
-            api.GetCategoryAsync(CategoryId, afterSku: null, cancellationToken));
+        Task<ApiCallResult<CategoryPageDto>> categoryTask =
+            api.GetCategoryAsync(CategoryId, afterSku: null, cancellationToken);
+        Task<ApiCallResult<RangeAvailabilityDto[]>> rangesTask = ranges.GetRangesAsync(archived: false, cancellationToken);
+        await Task.WhenAll(categoryTask, rangesTask);
+
+        (CategoryPageDto? category, IActionResult? failure) = await ReadOrFailAsync(categoryTask);
         if (failure is not null)
             return failure;
 
@@ -62,6 +85,6 @@ public sealed class AddProductModel(HeadOfficeCatalogClient api) : StaffDataPage
             return RedirectToPage("./Categories", new { CategoryId });
 
         CategoryPath = category.Path;
-        return Page();
+        return await LoadPageAsync(rangesTask, active => Ranges = [.. active.Select(range => range.Range)]);
     }
 }

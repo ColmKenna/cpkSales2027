@@ -17,11 +17,18 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
         _sender.GetAfterAsync<CategoryPageDto>(
             categoryId is { } id ? CategoryPath(id) : CategoriesPath, afterSku, cancellationToken);
 
+    /// <param name="rangeId">The Range to put it in, or null for none. Answers 400 when that is not active any more.</param>
     public Task<ApiCallResult<CatalogItemDto>> AddProductAsync(
-        int categoryId, string sku, string name, decimal unitPrice, MeasureDto measure, CancellationToken cancellationToken) =>
+        int categoryId,
+        string sku,
+        string name,
+        decimal unitPrice,
+        MeasureDto measure,
+        int? rangeId,
+        CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<CatalogItemDto>(
             $"{CategoryPath(categoryId)}/products",
-            new { sku, name, unitPrice, measure = new { measure.Unit, measure.Minimum, measure.Step } },
+            new { sku, name, unitPrice, measure = new { measure.Unit, measure.Minimum, measure.Step }, rangeId },
             cancellationToken);
 
     /// <param name="limit">The most products to list, or null for the usual page.</param>

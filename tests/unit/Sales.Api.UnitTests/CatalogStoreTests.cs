@@ -79,6 +79,46 @@ public sealed class CatalogStoreTests : OrderingTestBase
     }
 
     [Fact]
+    public async Task Should_PutTheItemInTheRange_When_OneIsGiven()
+    {
+        int summer = await AddRangeAsync("Summer 2027");
+        int winter = await AddRangeAsync("Winter 2027");
+
+        CatalogItemSummary item = (await _store.TryAddAsync("SUN-200", "SPF30", 12m, rangeId: summer)).Item!;
+
+        Assert.Equal(
+            [new ProductRangeChoice(summer, "Summer 2027", true), new ProductRangeChoice(winter, "Winter 2027", false)],
+            await new ProductRangeStore(_db).ListForProductAsync(item.Id));
+        Assert.Equal(AsPublic(item), await _store.FindByIdAsync(item.Id));
+    }
+
+    [Fact]
+    public async Task Should_SaveNothing_When_TheRangeIsNotActive()
+    {
+        int archived = await AddRangeAsync("Summer 2026");
+        await _db.ProductRanges.ExecuteUpdateAsync(range => range.SetProperty(r => r.IsArchived, true));
+
+        foreach (int rangeId in new[] { archived, 999_999 })
+            Assert.Equal(
+                CatalogCreateResult.RangeNotActive, await _store.TryAddAsync("SUN-200", "SPF30", 12m, rangeId: rangeId));
+
+        // The code is still free, and nothing that was refused is saved with a later item.
+        Assert.NotNull((await _store.TryAddAsync("SUN-200", "SPF30", 12m)).Item);
+        Assert.Equal(1, await _db.RangeProducts.CountAsync());
+    }
+
+    [Fact]
+    public async Task Should_LeaveTheRangeAlone_When_TheSkuIsTaken()
+    {
+        int summer = await AddRangeAsync("Summer 2027");
+
+        Assert.True((await _store.TryAddAsync("SKU-100", "Another", 10m, rangeId: summer)).IsDuplicateSku);
+
+        await _store.TryAddAsync("SUN-200", "SPF30", 12m);
+        Assert.Equal(1, await _db.RangeProducts.CountAsync());
+    }
+
+    [Fact]
     public async Task Should_QueryOnlyAfterARefusedInsert_When_AddingItems()
     {
         var commands = new CommandCounter();
@@ -184,6 +224,10 @@ public sealed class CatalogStoreTests : OrderingTestBase
 
     private async Task<string[]> ReadAllSkusAsync(int limit) =>
         (await ReadPagesAsync(limit)).SelectMany(page => page.Items).Select(item => item.Sku).ToArray();
+
+    /// <summary>An active range with one of the sample items in it.</summary>
+    private async Task<int> AddRangeAsync(string name) =>
+        (await new ProductRangeStore(_db).CreateAsync(name, new HashSet<Guid> { SampleCatalog.StarterPackId })).Range!.Id;
 
     private static PublicCatalogItem AsPublic(CatalogItemSummary item) =>
         new(item.Id, item.Sku, item.Name, item.UnitPrice, item.Measure, ProductAvailability.Active);
