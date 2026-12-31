@@ -2,35 +2,20 @@ using System.Net;
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
-using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
-public sealed class OfflineProspectingTests : IAsyncLifetime
+public sealed class OfflineProspectingTests : TabletTestBase
 {
     private static readonly ReadPositionDto InTown = new(52.901, -6.201, 12);
     private static readonly ReadPositionDto FarAway = new(53.3, -6.2, 12);
 
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
-
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        Start();
+        await base.InitializeAsync();
         await ClickAsync("Sign in");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -401,30 +386,6 @@ public sealed class OfflineProspectingTests : IAsyncLifetime
         await _screen.Find("#susceptibility-low").ChangeAsync("Low");
         await ClickAsync("Save Prospect");
         Assert.Equal(WorkState.Ready, Day.Prospects.All.First().State);
-    }
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-    }
-
-    private async Task RestartAsync()
-    {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement("header button");
-    }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
-
-    private Task ClickAsync(string text, string? label = null)
-    {
-        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
-        return _screen.FindAll("button").First(button =>
-                button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label))
-            .ClickAsync();
     }
 
     /// <summary>Follows the first link that has a text in it.</summary>

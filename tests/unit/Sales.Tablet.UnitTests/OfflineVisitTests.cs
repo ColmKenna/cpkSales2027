@@ -2,12 +2,10 @@ using System.Net;
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Visits;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -15,28 +13,11 @@ namespace Sales.Tablet.UnitTests;
 ///     Visits that a rep moves without a connection. It is Monday 28 December: Murphy's (1) is scheduled for today and due by
 ///     Saturday 2 January, and Harbour Chemist (2) has been overdue since Friday and needs a day.
 /// </summary>
-public sealed class OfflineVisitTests : IAsyncLifetime
+public sealed class OfflineVisitTests : TabletTestBase
 {
     private static readonly VisitStopDto Murphys = new(1), Harbour = new(2);
     private static readonly DateOnly Today = new(2026, 12, 28);
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
     private MoveBook Moves => _app.Services.GetRequiredService<MoveBook>();
-
-    public ValueTask InitializeAsync()
-    {
-        Start();
-        return ValueTask.CompletedTask;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
-    }
 
     [Fact]
     public async Task Should_SendTheMoveAtTheNextSync_When_TheRepMovedAVisitOffline()
@@ -53,9 +34,7 @@ public sealed class OfflineVisitTests : IAsyncLifetime
         Assert.Contains("1 Visit move is not sent yet", _screen.Find("#unsent").TextContent);
 
         // It is still there after the app was closed.
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement("#today");
+        await RestartAsync("#today");
         Assert.Equal([new DateOnly(2026, 12, 30)], DaysOf(Murphys));
         CapturedMove move = Assert.Single(Moves.Unsent);
 
@@ -312,21 +291,11 @@ public sealed class OfflineVisitTests : IAsyncLifetime
 
     private DateOnly[] DaysOf(VisitStopDto stop) => [.. Day.Planner!.Locations.Single(row => row.Stop == stop).Days];
 
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForState(() => Day.State != DayState.Starting);
-    }
-
     private async Task GoOfflineAsync()
     {
         await ClickAsync("Sign in");
         _tablet.IsOnline = false;
     }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
 
     private IElement Form(VisitStopDto stop)
     {
@@ -340,11 +309,5 @@ public sealed class OfflineVisitTests : IAsyncLifetime
     {
         await Form(stop).QuerySelector("select")!.ChangeAsync(day);
         await Form(stop).SubmitAsync();
-    }
-
-    private Task ClickAsync(string text)
-    {
-        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
-        return _screen.FindAll("button").First(button => button.TextContent.Trim() == text).ClickAsync();
     }
 }

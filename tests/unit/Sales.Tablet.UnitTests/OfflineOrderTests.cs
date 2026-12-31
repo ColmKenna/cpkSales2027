@@ -1,7 +1,5 @@
-using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,7 +7,6 @@ using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -17,30 +14,11 @@ namespace Sales.Tablet.UnitTests;
 ///     Taking Orders without a connection and sending them. That the server agrees with the prices is for TabletOrderTests in
 ///     the integration tests.
 /// </summary>
-public sealed class OfflineOrderTests : IAsyncLifetime
+public sealed class OfflineOrderTests : TabletTestBase
 {
     private static readonly MixAndMatchTermsDto TwoForFifteen = new("Two for 15", 2, 15m, null, ["Hand Cream"]);
 
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
     private OrderBook Orders => _app.Services.GetRequiredService<OrderBook>();
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
-
-    public OfflineOrderTests() => CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-IE");
-
-    public ValueTask InitializeAsync()
-    {
-        Start();
-        return ValueTask.CompletedTask;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
-    }
 
     [Fact]
     public async Task Should_SendTheOrderAfterItsCall_When_TheRepTookBothWithoutAConnection()
@@ -564,19 +542,6 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Single(_tablet.Files("orders"));
     }
 
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-    }
-
-    private async Task RestartAsync()
-    {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement("header button");
-    }
-
     private Task SignInAsync(Func<RepSnapshot, RepSnapshot> change)
     {
         _screen.WaitForElement(".card button");
@@ -627,15 +592,4 @@ public sealed class OfflineOrderTests : IAsyncLifetime
     private static string Line(SnapshotProduct product) => $"#line-quantity-{product.Id}";
 
     private Task SyncAsync() => ClickAsync("Sync");
-
-    private Task GoAsync(string address) => _screen.InvokeAsync(() =>
-        _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
-
-    private string Text(string selector) =>
-        string.Join(' ', _screen.Find(selector).TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-    private IElement Button(string text, string? label = null) => _screen.FindAll("button").Single(button =>
-        button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label));
-
-    private Task ClickAsync(string text, string? label = null) => Button(text, label).ClickAsync();
 }

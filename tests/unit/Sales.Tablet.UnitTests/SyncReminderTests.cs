@@ -1,39 +1,23 @@
 using System.Net;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
-using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
-using Sales.Tablet.Core.Day;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
 /// <summary>
 ///     When the app reminds a rep to Sync. Their day has one visit, at location 1. Location 2 is only overdue.
 /// </summary>
-public sealed class SyncReminderTests : IAsyncLifetime
+public sealed class SyncReminderTests : TabletTestBase
 {
     private const string LastVisit = "That was your last visit today.";
     private const string Connection = "You have a connection.";
     private const string LaterWork = "Your visits for today are done.";
 
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
-
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        Start();
+        await base.InitializeAsync();
         await ClickAsync("Sign in");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -291,29 +275,5 @@ public sealed class SyncReminderTests : IAsyncLifetime
         if (channel == CapturedCall.InPerson)
             await ClickAsync("Save Call");
         await ClickAsync("Save Call");
-    }
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForState(() => Day.State != DayState.Starting);
-    }
-
-    private async Task RestartAsync()
-    {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement("header button");
-    }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
-
-    private Task ClickAsync(string text)
-    {
-        IElement Find() => _screen.FindAll("button").First(button => button.TextContent.Trim() == text);
-        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
-        return Find().ClickAsync();
     }
 }

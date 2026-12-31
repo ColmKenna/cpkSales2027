@@ -1,14 +1,11 @@
-using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -16,33 +13,14 @@ namespace Sales.Tablet.UnitTests;
 ///     Building an order for several branches without a connection, and handing it over to the website. The Master Location is
 ///     location 1.
 /// </summary>
-public sealed class OfflineBranchOrderTests : IAsyncLifetime
+public sealed class OfflineBranchOrderTests : TabletTestBase
 {
     private static readonly ChainBranchDto Quay = new(11, "Quay Street", "Arklow", null, null, true, true);
     private static readonly ChainBranchDto Square = new(12, "Market Square", "Rathdrum",
         new ClosedDaysDto(new DateOnly(2026, 12, 20), new DateOnly(2027, 1, 4)), "Aoife Byrne", false, false);
     private static readonly ChainBranchDto Station = new(13, "Station Road", "Ashford", null, null, false, false);
 
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
     private BranchOrderBook Orders => _app.Services.GetRequiredService<BranchOrderBook>();
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
-
-    public OfflineBranchOrderTests() => CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-IE");
-
-    public ValueTask InitializeAsync()
-    {
-        Start();
-        return ValueTask.CompletedTask;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
-    }
 
     [Fact]
     public async Task Should_KeepTheBranchesOpen_When_OneHasAProblem()
@@ -161,9 +139,7 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
         await ClickAsync("Choose products");
         await AddAsync(Days.Cream);
         await _screen.Find($"#all-{Days.Cream.Id}").InputAsync("7");
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement(".card button, .card a");
+        await RestartAsync(".card button, .card a");
 
         // Station Road leaves the chain, and Gauze Roll can't be in the way of anything.
         _tablet.Day = rep => WithChain(Days.Of(rep, _tablet.Clock.GetUtcNow()), Quay, Square);
@@ -175,7 +151,7 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
 
         Assert.Equal("7", _screen.Find($"#all-{Days.Cream.Id}").GetAttribute("value"));
         Assert.Contains("Closed for good or no longer in this chain: Station Road.", Text("main"));
-        await ClickAsync("Branches (3)", selector: ".tabs a");
+        await _screen.FindAll(".tabs a").Single(tab => tab.TextContent.Trim() == "Branches (3)").ClickAsync();
         await _screen.Find("#branch-13").ChangeAsync(false);
         Assert.Equal([11, 12], Assert.Single(Orders.All).BranchIds);
         Assert.DoesNotContain("no longer in this chain", Text("main"));
@@ -264,13 +240,6 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
                 false)
         });
 
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForState(() => Day.State != DayState.Starting);
-    }
-
     private Task SignInAsync()
     {
         _screen.WaitForElement(".card button");
@@ -290,21 +259,4 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
         await _screen.FindAll("button").Last(button =>
             button.GetAttribute("aria-label") == $"Add for all branches: {product.Name}").ClickAsync();
     }
-
-    private Task GoAsync(string address) => _screen.InvokeAsync(() =>
-        _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
-
-    private string Text(string selector) => string.Join(' ', _screen.Find(selector.Escape()).TextContent
-        .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-    private Task ClickAsync(string text, string? label = null, string selector = "button") => _screen.FindAll(selector)
-        .Single(button => button.TextContent.Trim() == text &&
-            (label is null || button.GetAttribute("aria-label") == label)).ClickAsync();
-}
-
-file static class Selectors
-{
-    /// <summary>An id that starts with a digit needs an escape in a selector.</summary>
-    public static string Escape(this string selector) =>
-        selector is ['#', >= '0' and <= '9', ..] ? $"[id='{selector[1..]}']" : selector;
 }
