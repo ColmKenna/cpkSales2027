@@ -613,18 +613,38 @@ If HTTPS ends at a proxy, set `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` and hav
 
 ## Test
 
+While you work, run the tests of what you are changing, and then every fast test. Neither needs Docker or the running application:
+
 ```pwsh
-# Everything
+# One class or feature: seconds
+dotnet test tests/unit/Sales.Api.UnitTests --filter "FullyQualifiedName~PromotionTests"
+
+# Every unit and integration test that doesn't need SQL Server: about a minute
+dotnet test Sales.slnx --filter "Category!=SqlServer"
+```
+
+Before you open a pull request, run the rest too:
+
+```pwsh
+# Everything, with SQL Server in Docker
 dotnet test Sales.slnx
 
-# Unit tests only: fast, and no Docker needed
-dotnet test tests/unit/IdentityServerProject.Admin.UnitTests
-
-# Integration tests: the whole server, some of them on SQL Server in Docker
-dotnet test tests/integration/IdentityServerProject.Admin.IntegrationTests
+# Only the SQL Server tests
+dotnet test Sales.slnx --filter "Category=SqlServer"
 ```
 
 Without Docker running, the SQL Server tests fail rather than being skipped.
+
+**Where a new test belongs.** Use the first of these that can show the behaviour:
+
+| Level | Where | What it uses | Use it for |
+|---|---|---|---|
+| Unit | `tests/unit` | Mocks and fakes, or a copy of an in-memory SQLite database | Rules, stores, page models and the tablet's screens |
+| Integration | `tests/integration` | The application in memory, with SQLite. Only the identity provider and email are simulated | Routing, sign-in, permissions, forms and what a page shows |
+| SQL Server | `tests/integration`, marked `[Trait("Category", "SqlServer")]` | SQL Server in Docker | Migrations, requests that race, text comparison and query plans |
+| Browser | `tests/e2e` | Everything, started by the AppHost | A few whole journeys through several applications, and what only a browser can show |
+
+xUnit runs the tests of one class one after another and the classes side by side, so a very long class holds up the whole run.
 
 **Admin console scripts and components:**
 
@@ -650,7 +670,7 @@ npm test
 npm run build
 ```
 
-**Browser tests** run against the started application. See [tests/e2e](tests/e2e/README.md).
+**Browser tests** run against the started application, so they are the slowest. Run them when you change sign-in, a journey that they cover, or a script that needs a real browser. See [tests/e2e](tests/e2e/README.md).
 
 CI runs all of these on each pull request, and also checks colour contrast. If a browser test fails, the run's **browser-tests** download contains a recording to open with `npx playwright show-trace`.
 
