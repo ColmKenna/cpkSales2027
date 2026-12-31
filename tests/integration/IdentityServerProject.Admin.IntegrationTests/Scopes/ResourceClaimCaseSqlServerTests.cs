@@ -19,6 +19,7 @@ namespace IdentityServerProject.Admin.IntegrationTests.Scopes;
 ///     show this.
 /// </summary>
 [Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class ResourceClaimCaseSqlServerTests(Task02SqlServerFactory factory)
 {
     private const string ApiResourceOwner = "ApiResource";

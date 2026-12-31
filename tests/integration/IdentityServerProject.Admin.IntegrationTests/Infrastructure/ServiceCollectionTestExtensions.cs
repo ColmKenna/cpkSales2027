@@ -1,3 +1,4 @@
+using Duende.IdentityServer.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -40,4 +41,12 @@ internal static class ServiceCollectionTestExtensions
                      .ToList())
             services.Remove(descriptor);
     }
+
+    /// <summary>
+    ///     A new server waits five seconds after it creates its first signing key, in case other servers create one at
+    ///     the same time. A test has only one server.
+    /// </summary>
+    internal static void SkipSigningKeyDelay(this IServiceCollection services) =>
+        services.Configure<IdentityServerOptions>(options =>
+            options.KeyManagement.InitializationSynchronizationDelay = TimeSpan.Zero);
 }

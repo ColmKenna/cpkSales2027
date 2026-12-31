@@ -9,35 +9,30 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
-using Testcontainers.MsSql;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 
-[CollectionDefinition(Name, DisableParallelization = true)]
+[CollectionDefinition(Name)]
 public sealed class Task02SqlServerCollection : ICollectionFixture<Task02SqlServerFactory>
 {
     public const string Name = "TASK-02 SQL Server";
 }
 
 /// <summary>
-///     Disposable, migration-backed SQL Server databases for isolation and retry tests. By default,
-///     the fixture starts a dedicated Docker container; CI can provide a server through
-///     TASK_SQLSERVER_CONNECTION_STRING_TEMPLATE instead. These tests never use SQLite or EF InMemory
-///     for transaction assertions.
+///     The application on disposable, migration-backed SQL Server databases, for isolation and retry tests. These
+///     tests never use SQLite or EF InMemory for transaction assertions.
 /// </summary>
-public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAsyncLifetime
+public sealed class Task02SqlServerFactory(AdminSqlServer server) : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private string? _containerConnectionStringTemplate;
+    private string _connectionStringTemplate = null!;
     private readonly string _configurationDatabase = $"Task02_Configuration_{Guid.NewGuid():N}";
     private readonly string _identityDatabase = $"Task02_Identity_{Guid.NewGuid():N}";
     private readonly string _operationalDatabase = $"Task02_Operational_{Guid.NewGuid():N}";
     private bool _databasesDeleted;
-    private MsSqlContainer? _sqlContainer;
 
     public string IdentityConnectionString { get; private set; } = null!;
     public string ConfigurationConnectionString { get; private set; } = null!;
@@ -47,7 +42,7 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
 
     public async ValueTask InitializeAsync()
     {
-        await StartContainerWhenNoServerIsConfiguredAsync();
+        _connectionStringTemplate = await server.GetConnectionStringTemplateAsync();
         IdentityConnectionString = BuildConnectionString(_identityDatabase);
         ConfigurationConnectionString = BuildConnectionString(_configurationDatabase);
         OperationalConnectionString = BuildConnectionString(_operationalDatabase);
@@ -56,19 +51,6 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
         await SeedData.SeedSysAdminAsync(userManager, roleManager, "admin@example.com", "Password123!");
-    }
-
-    public override async ValueTask DisposeAsync()
-    {
-        await base.DisposeAsync();
-
-        if (_sqlContainer != null)
-        {
-            await _sqlContainer.DisposeAsync();
-            _sqlContainer = null;
-        }
-
-        _containerConnectionStringTemplate = null;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -90,6 +72,7 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
                     .Options,
                 sp.GetRequiredService<ICurrentRolesCacheInvalidator>()));
             services.RemoveTokenCleanupHost();
+            services.SkipSigningKeyDelay();
             services.RemoveAll<IBackChannelLogoutService>();
             services.AddSingleton<IBackChannelLogoutService>(BackChannelLogout);
         });
@@ -120,22 +103,6 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
             DeleteDatabase<PersistedGrantDbContext>(OperationalConnectionString, new OperationalStoreOptions());
             _databasesDeleted = true;
         }
-    }
-
-    private async Task StartContainerWhenNoServerIsConfiguredAsync()
-    {
-        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TASK_SQLSERVER_CONNECTION_STRING_TEMPLATE")))
-            return;
-
-        _sqlContainer = await SqlServerContainer.StartAsync();
-
-        var builder = new SqlConnectionStringBuilder(_sqlContainer.GetConnectionString())
-        {
-            InitialCatalog = "{database}",
-            TrustServerCertificate = true,
-            MultipleActiveResultSets = true
-        };
-        _containerConnectionStringTemplate = builder.ConnectionString;
     }
 
     private async Task CreateSchemaAsync()
@@ -202,23 +169,8 @@ public sealed class Task02SqlServerFactory : WebApplicationFactory<Program>, IAs
         }
     }
 
-    public string BuildConnectionString(string database)
-    {
-        string? configuredTemplate = Environment.GetEnvironmentVariable("TASK_SQLSERVER_CONNECTION_STRING_TEMPLATE")
-                                     ?? _containerConnectionStringTemplate;
-        if (!string.IsNullOrWhiteSpace(configuredTemplate))
-        {
-            if (!configuredTemplate.Contains("{database}", StringComparison.Ordinal))
-                throw new InvalidOperationException(
-                    "TASK_SQLSERVER_CONNECTION_STRING_TEMPLATE must contain the {database} placeholder.");
-
-            return configuredTemplate.Replace("{database}", database, StringComparison.Ordinal);
-        }
-
-        throw new InvalidOperationException(
-            "The SQL Server test fixture has not started. Run the test through xUnit or configure " +
-            "TASK_SQLSERVER_CONNECTION_STRING_TEMPLATE.");
-    }
+    public string BuildConnectionString(string database) =>
+        _connectionStringTemplate.Replace("{database}", database, StringComparison.Ordinal);
 }
 
 public sealed class RecordingBackChannelLogoutService : IBackChannelLogoutService
