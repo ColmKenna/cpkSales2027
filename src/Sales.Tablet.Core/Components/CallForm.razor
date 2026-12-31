@@ -144,6 +144,7 @@
                             {
                                 <div class="source">@notice</div>
                             }
+                            <OutsideRanges IsShown="product is { IsOutsideRanges: true }" />
                         </div>
                         <div class="stock-line">
                             <label><input type="checkbox" aria-label="Low: @line.Name" @bind:get="line.IsLow" @bind:set="value => SetAsync(() => line.IsLow = value)" /> Low</label>

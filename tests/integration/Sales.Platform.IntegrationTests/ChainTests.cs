@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
@@ -110,6 +111,42 @@ public sealed partial class ChainTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Matches(
             $"(?s)<h3>{word} everyday</h3>.*<h3>{word} Christmas</h3>.*<h3>Other products</h3>",
             await ReadAsync(browser, $"/rep/locations/{master}/orders"));
+    }
+
+    [Fact]
+    public async Task Should_KeepAgreedRangesAndLabelThem_When_TheRepHasOtherRanges()
+    {
+        (StaffSite.Account rep, int master) = await site.AddRepAsync();
+        int branch = Assert.Single(await AddBranchesAsync(master, "Arklow shop"));
+        await site.AssignAsync(branch, rep.Subject);
+        string word = $"0{Guid.NewGuid():N}";
+        Guid[] products = await site.AddProductsAsync($"{word} own", $"{word} agreed", $"{word} other");
+        await AgreeAsync(master, $"{word} everyday", 1, products[1]);
+        Assert.True(await site.RunInScopeAsync(async services =>
+        {
+            var ranges = services.GetRequiredService<ProductRangeStore>();
+            int own = (await ranges.CreateAsync($"{word} summer", new HashSet<Guid> { products[0] })).Range!.Id;
+            await ranges.CreateAsync($"{word} winter", new HashSet<Guid> { products[2] });
+            return await services.GetRequiredService<AssignedRangeStore>().SetAsync(rep.Subject, [own], []);
+        }));
+        using HttpClient browser = site.Browser(rep);
+        string multi = $"/rep/locations/{master}/multi-branch-order";
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, $"{multi}?handler=Branches&step=branches", await ReadAsync(browser, multi), ("BranchIds", $"{branch}")));
+
+        foreach (string page in new[] { $"/rep/locations/{branch}/orders", $"{multi}?step=products" })
+        {
+            string pad = await ReadAsync(browser, page);
+            Assert.Matches(
+                $"(?s)<h3>{word} everyday</h3>.*id=\"product-{products[1]}\".*Outside your ranges" +
+                $".*<h3>Other products</h3>.*id=\"product-{products[0]}\"", pad);
+            Assert.DoesNotContain($"id=\"product-{products[2]}\"", pad);
+            Assert.Contains("These are the products in your Ranges and those in no Range.", pad);
+
+            char separator = page.Contains('?') ? '&' : '?';
+            string found = await ReadAsync(browser, $"{page}{separator}search={word}+other");
+            Assert.Matches($"(?s)id=\"product-{products[2]}\".*<span>Outside your ranges</span>", found);
+        }
     }
 
     [Fact]

@@ -132,7 +132,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
     /// <summary>
     ///     What the order pad lists, or null on the other tabs. Only a search by name or code finds Unavailable
-    ///     products, so that the rep learns why. Those that are coming back are always listed.
+    ///     products, so that the rep learns why. Those that are coming back are always listed. What is outside the rep's
+    ///     Ranges is listed once the rep narrows the list in any way.
     /// </summary>
     public RepProductMatchesDto? Found { get; private set; }
 
@@ -609,7 +610,8 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
 
     private Task<ApiCallResult<RepProductMatchesDto>> FindProductsAsync(int? brandId, CancellationToken cancellationToken) =>
         api.FindRepProductsAsync(LocationId, Search, CategoryId, RangeId, Cursor, cancellationToken,
-            excludeUnavailable: string.IsNullOrWhiteSpace(Search), brandId: brandId, separateAgreed: true);
+            excludeUnavailable: string.IsNullOrWhiteSpace(Search), brandId: brandId, separateAgreed: true,
+            excludeOutside: !IsNarrowed);
 
     private async Task<IActionResult> ShowAsync(CancellationToken cancellationToken)
     {

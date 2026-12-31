@@ -54,6 +54,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
     public DbSet<AgreedRange> AgreedRanges => Set<AgreedRange>();
+    public DbSet<AssignedRange> AssignedRanges => Set<AssignedRange>();
     public DbSet<BuyerStartRange> BuyerStartRanges => Set<BuyerStartRange>();
     public DbSet<RangeProposal> RangeProposals => Set<RangeProposal>();
     public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
@@ -976,6 +977,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             permission.HasOne(p => p.Rep).WithMany().HasForeignKey(p => p.RepId).OnDelete(DeleteBehavior.Restrict);
             permission.HasOne(p => p.RestrictionGroup).WithMany().HasForeignKey(p => p.RestrictionGroupId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AssignedRange>(assigned =>
+        {
+            assigned.HasKey(a => new { a.RepId, a.RangeId });
+            UseCaseSensitiveCollation(assigned.Property(a => a.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            assigned.HasOne(a => a.Rep).WithMany().HasForeignKey(a => a.RepId).OnDelete(DeleteBehavior.Restrict);
+            assigned.HasOne(a => a.Range).WithMany().HasForeignKey(a => a.RangeId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CatalogItem>(item =>

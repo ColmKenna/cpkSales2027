@@ -1,0 +1,36 @@
+@page "/manager/rep-ranges"
+@model Sales.Web.Pages.Staff.Manager.RepRangesModel
+@{
+    ViewData["Title"] = "Rep Ranges";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <span aria-current="page">Rep Ranges</span>
+</nav>
+<h1>Rep Ranges</h1>
+<p>A rep's Order Pad opens with the products in their Ranges. Open a rep to choose them. A rep without any has every
+    Range.</p>
+<section class="card">
+    <h2 id="reps-heading">Reps</h2>
+    @if (Model.Reps.Length == 0)
+    {
+        <p>There are no reps yet. An administrator adds one by giving a user the @StaffRoles.Rep role.</p>
+    }
+    else
+    {
+        <partial name="_DataTable" model='new DataTableModel(
+            "Reps and their Ranges",
+            ["Rep", "Email", "Ranges"],
+            Model.Reps
+                .Select(rep => (IReadOnlyList<string>)[
+                    rep.Name,
+                    rep.Email ?? string.Empty,
+                    rep.ActiveRanges.Length == 0 ? "Every Range" : string.Join(", ", rep.ActiveRanges)
+                ])
+                .ToArray(),
+            AriaLabelledBy: "reps-heading",
+            WrapColumnIndexes: new HashSet<int> { 0, 1, 2 },
+            RowLinks: Model.Reps.Select(rep => Url.Page("./RepRangeDetails", new { repId = rep.Id })).ToArray())' />
+    }
+</section>

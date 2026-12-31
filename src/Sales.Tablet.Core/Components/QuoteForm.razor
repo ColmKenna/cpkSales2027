@@ -193,6 +193,7 @@
                                 }
                                 <div>@(line is not null ? $"Added ({Units.Describe(line.Amount ?? 0m, line.Unit)})" : isReplaced ? "Replaced" : "Not added")</div>
                             }
+                            <OutsideRanges IsShown="product.IsOutsideRanges" />
                         </div>
                         <div class="actions">
                             @if (line is null && product.IsOrderable)

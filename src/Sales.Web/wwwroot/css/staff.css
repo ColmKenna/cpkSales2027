@@ -665,7 +665,15 @@ main > .notice, main > [role="status"] > .notice {
     min-width: 14rem;
 }
 
-.notice .icon {
+/* Only a label, so unlike a notice it has no coloured edge. */
+.outside-ranges {
+    display: flex;
+    gap: .375rem;
+    margin-top: .25rem;
+    color: var(--muted);
+}
+
+.notice .icon, .outside-ranges .icon {
     flex: none;
     width: 1.25rem;
     height: 1.25rem;

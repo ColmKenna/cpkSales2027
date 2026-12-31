@@ -28,6 +28,8 @@ internal sealed record CountableProduct(
 {
     /// <summary>Every quantity break for the unit, smallest quantity first.</summary>
     public IReadOnlyList<PriceStep> Breaks { get; init; } = [];
+
+    public bool IsOutsideRanges { get; init; }
 }
 
 /// <summary>One page of products that match a search. Next is the opaque cursor for the following page, or null on the last page.</summary>
@@ -47,7 +49,11 @@ internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, string
 internal sealed record AgreedProducts(int RangeId, string Name, IReadOnlyList<RepProduct> Items, string? Next);
 
 /// <summary>An active range that a rep can look at on the order pad.</summary>
-internal sealed record RepRange(int Id, string Name);
+internal sealed record RepRange(int Id, string Name)
+{
+    /// <summary>Whether the rep has assigned ranges and this is not one of them. Only a list of the rep's ranges says so.</summary>
+    public bool IsOutside { get; init; }
+}
 
 /// <summary>A brand that a rep is a specialist for.</summary>
 internal sealed record RepBrand(int Id, string Name);
@@ -76,6 +82,33 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             db.RestrictionPermissions.Any(p => p.RepId == repId && p.RestrictionGroupId == item.RestrictionGroupId &&
                 p.IsActive && !p.RestrictionGroup.IsArchived));
 
+    /// <summary>The active ranges that are assigned to the rep. Without any, the rep has every range.</summary>
+    private IQueryable<int> AssignedTo(string repId) =>
+        db.AssignedRanges.Where(a => a.RepId == repId && !a.Range.IsArchived).Select(a => a.RangeId);
+
+    /// <summary>
+    ///     The products that are outside the rep's ranges: those that are in active ranges, but in none that is assigned
+    ///     to the rep. Products in no active range are not among them, and neither are those of a brand that the rep is a
+    ///     specialist for, wherever that is. There are none for a rep without assigned ranges.
+    /// </summary>
+    /// <param name="repId">Null for a customer's buyer, who has no ranges to be outside of.</param>
+    private IQueryable<CatalogItem> OutsideRangesOf(string? repId)
+    {
+        if (repId is null)
+            return db.CatalogItems.Where(item => false);
+
+        IQueryable<int> assigned = AssignedTo(repId);
+        IQueryable<int?> brands = db.SpecialistScopeGroups
+            .Where(scope => scope.Assignment.RepId == repId && scope.Assignment.EndedAtUtc == null && scope.BrandId != null)
+            .Select(scope => scope.BrandId);
+        return db.CatalogItems.Where(item =>
+            assigned.Any() &&
+            db.ProductRanges.Any(range => !range.IsArchived && range.Products.Any(link => link.ProductId == item.Id)) &&
+            !db.RangeProducts.Any(link => link.ProductId == item.Id && assigned.Contains(link.RangeId)) &&
+            !brands.Any(brand => brand == item.PrimaryBrandId ||
+                db.AlternativeBrands.Any(link => link.ProductId == item.Id && link.BrandId == brand)));
+    }
+
     /// <summary>
     ///     Lists one page of products by name and code: those whose name and code together contain every word of the search, that are
     ///     in the category or beneath it when one is given, that are in the active range when one is given, and that have the brand when one is given,
@@ -89,6 +122,9 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     ///     changes nothing for a location without a chain.
     /// </param>
     /// <param name="outsideRangeId">A range whose products are left out, whether it is active or not.</param>
+    /// <param name="excludeOutside">
+    ///     Whether to leave out products that are outside the rep's ranges. Those in the separated agreed ranges stay in.
+    /// </param>
     public async Task<RepProductMatches> SearchAsync(
         string? repId,
         string? search,
@@ -100,6 +136,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         int? locationId = null,
         bool separateAgreed = false,
         int? outsideRangeId = null,
+        bool excludeOutside = false,
         CancellationToken cancellationToken = default)
     {
         RepProductCursor? after = null;
@@ -155,6 +192,12 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             agreed.Add(new AgreedProducts(own.Id, own.Name, items, nextAgreed));
             products = products.Where(item =>
                 !db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id)));
+        }
+
+        if (excludeOutside)
+        {
+            IQueryable<CatalogItem> outsideRanges = OutsideRangesOf(repId);
+            products = products.Where(item => !outsideRanges.Any(other => other.Id == item.Id));
         }
 
         (IReadOnlyList<RepProduct> others, string? next) = await ReadPageAsync(products);
@@ -283,6 +326,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
+        IQueryable<CatalogItem> outside = OutsideRangesOf(repId);
         DateOnly today = new BusinessCalendar(timeProvider).Today;
         ILookup<(Guid, UnitOfMeasure), PriceStep> breaks = (await db.QuantityBreaks.AsNoTracking()
                 .OrderBy(b => b.FromQuantity)
@@ -305,7 +349,10 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 item.MarkedAs == ProductAvailability.RunOut
                     ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                     : null,
-                item.MarkedAs == ProductAvailability.Unavailable))
+                item.MarkedAs == ProductAvailability.Unavailable)
+            {
+                IsOutsideRanges = outside.Any(other => other.Id == item.Id)
+            })
             .ToListAsync(cancellationToken);
         return products.ConvertAll(product => product with { Breaks = [.. breaks[(product.Id, product.Unit)]] });
     }
@@ -364,14 +411,21 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>
     ///     Lists the active ranges with at least one product that the rep may see. One that holds only restricted
-    ///     products is left out, because its name could give them away. Every rep has every active range.
+    ///     products is left out, because its name could give them away. The rep's assigned ranges are a guide, so the
+    ///     others are listed too, and say that they are outside.
     /// </summary>
     public async Task<IReadOnlyList<RepRange>> ReadRangesAsync(
-        string repId, CancellationToken cancellationToken = default) =>
-        await RangesOf(repId)
+        string repId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<int> assigned = AssignedTo(repId);
+        return await RangesOf(repId)
             .OrderBy(range => range.NormalizedName)
-            .Select(range => new RepRange(range.Id, range.Name))
+            .Select(range => new RepRange(range.Id, range.Name)
+            {
+                IsOutside = assigned.Any() && !assigned.Contains(range.Id)
+            })
             .ToListAsync(cancellationToken);
+    }
 
     /// <summary>The ranges that <see cref="ReadRangesAsync" /> lists.</summary>
     public IQueryable<ProductRange> RangesOf(string? repId)
@@ -534,7 +588,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     private async Task<List<RepProduct>> DescribeAsync(
         string? repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
-        List<RepProduct> rows = await ReadRowsAsync(products, locationId, cancellationToken);
+        List<RepProduct> rows = await ReadRowsAsync(repId, products, locationId, cancellationToken);
 
         // Each step of the chains is read at once: first the links, then the products that are not known yet.
         Dictionary<Guid, RepProduct> known = rows.ToDictionary(row => row.Id);
@@ -554,7 +608,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             if (unread.Length > 0)
             {
                 foreach (RepProduct row in await ReadRowsAsync(
-                             VisibleTo(repId).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
+                             repId, VisibleTo(repId).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
                     known[row.Id] = row;
             }
 
@@ -590,10 +644,11 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>Reads products without their replacements.</summary>
     private async Task<List<RepProduct>> ReadRowsAsync(
-        IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
+        string? repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<CatalogItem> kept = db.KeptItems();
+        IQueryable<CatalogItem> outside = OutsideRangesOf(repId);
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         DateOnly today = new BusinessCalendar(timeProvider).Today;
         List<RepProduct> rows = await products.Select(item => new RepProduct(
@@ -610,7 +665,10 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 : null,
             item.ExpectedBack >= today ? item.ExpectedBack : null,
             item.MarkedAs == ProductAvailability.Unavailable,
-            !kept.Any(other => other.Id == item.Id))).ToListAsync(cancellationToken);
+            !kept.Any(other => other.Id == item.Id))
+        {
+            IsOutsideRanges = outside.Any(other => other.Id == item.Id)
+        }).ToListAsync(cancellationToken);
         if (rows.Count == 0)
             return rows;
 
