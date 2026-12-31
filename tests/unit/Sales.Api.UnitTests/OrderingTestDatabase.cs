@@ -3,7 +3,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Sales.Api.Data;
-using Sales.Api.Features.Catalog;
 
 namespace Sales.Api.UnitTests;
 
@@ -20,9 +19,7 @@ internal sealed class OrderingTestDatabase : IAsyncDisposable
     {
         var database = new OrderingTestDatabase();
         await database._connection.OpenAsync();
-        await using OrderingDbContext db = database.CreateContext();
-        await db.Database.EnsureCreatedAsync();
-        await SampleCatalog.SeedAsync(db);
+        await OrderingSqliteTemplate.CopyToAsync(database._connection);
         return database;
     }
 
