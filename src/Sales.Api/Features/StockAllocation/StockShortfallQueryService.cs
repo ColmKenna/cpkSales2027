@@ -8,6 +8,12 @@ namespace Sales.Api.Features.StockAllocation;
 /// <summary>Computes live stock shortfalls across Accepted orders and open-demand previews for Pending/Held orders.</summary>
 internal sealed class StockShortfallQueryService(OrderingDbContext db)
 {
+    /// <summary>
+    ///     How many products a query names at most. SQL Server looks up each named product on each waiting order, which takes
+    ///     seconds for a whole product list. Reading what all those orders wait for takes a few milliseconds.
+    /// </summary>
+    internal const int MaxNamedProducts = 50;
+
     private sealed record ShortfallCandidate(
         Guid Id, string Sku, string Name, UnitOfMeasure Unit, ProductAvailability MarkedAs,
         decimal? RunOutQuantity, DateTimeOffset? RunOutSinceUtc);
@@ -16,7 +22,7 @@ internal sealed class StockShortfallQueryService(OrderingDbContext db)
         Guid ProductId, string Sku, string Name, UnitOfMeasure ProductUnit, ProductAvailability MarkedAs, decimal Ordered);
 
     private sealed record OrderedLineRow(
-        int OrderId, Guid ProductId, UnitOfMeasure Unit, decimal Quantity, DateTimeOffset WaitingAt);
+        int OrderId, Guid ProductId, decimal Quantity, DateTimeOffset WaitingAt);
 
     public async Task<IReadOnlyList<ShortProductSummary>> ReadShortProductsAsync(CancellationToken cancellationToken = default) =>
         await DescribeShortfallsAsync(await ReadShortfallsAsync(null, cancellationToken), cancellationToken);
@@ -279,32 +285,45 @@ internal sealed class StockShortfallQueryService(OrderingDbContext db)
         if (productUnits.Count == 0)
             return [];
 
-        Guid[] ids = [.. productUnits.Keys];
-        List<OrderedLineRow> orderedRows = await db.LocationOrders.AsNoTracking()
-            .Where(order => order.State == LocationOrderState.Accepted && order.Despatched != DespatchProgress.All &&
-                order.Lines.Any(line => ids.Contains(line.ProductId)))
-            .SelectMany(order => order.Lines.Where(line => ids.Contains(line.ProductId)),
-                (order, line) => new OrderedLineRow(order.Id, line.ProductId, line.Unit, line.Quantity,
-                    order.AcceptedAtUtc ?? order.SubmittedAtUtc ?? order.CapturedAtUtc))
-            .ToListAsync(cancellationToken);
-        List<OrderedLineRow> matching = [.. orderedRows.Where(row => productUnits.TryGetValue(row.ProductId, out UnitOfMeasure unit) && row.Unit == unit)];
-        if (matching.Count == 0)
-            return [];
+        Guid[]? named = productUnits.Count <= MaxNamedProducts ? [.. productUnits.Keys] : null;
+        IQueryable<LocationOrder> waiting = db.LocationOrders.AsNoTracking()
+            .Where(order => order.State == LocationOrderState.Accepted && order.Despatched != DespatchProgress.All);
 
-        int[] orderIds = [.. matching.Select(r => r.OrderId).Distinct()];
-        Dictionary<(int OrderId, Guid ProductId), decimal> despatched = await ReadDespatchedMapAsync(db, orderIds, ids, cancellationToken);
-        Dictionary<(int OrderId, Guid ProductId), decimal> released = await StockQuantityCalculator.ReadReleasedAsync(db, orderIds, ids, cancellationToken);
+        // What left comes first. An order whose last goods leave between the reads is then missing from the lines, and
+        // does not look as if nothing had left.
+        Dictionary<(int OrderId, Guid ProductId), decimal> despatched =
+            await ReadDespatchedMapAsync(db, waiting, named, cancellationToken);
+        Dictionary<(int OrderId, Guid ProductId), decimal> released =
+            await StockQuantityCalculator.ReadReleasedAsync(db, waiting, named, cancellationToken);
+
+        var lines = waiting.SelectMany(order => order.Lines, (order, line) => new
+        {
+            order.Id,
+            line.ProductId,
+            line.Unit,
+            line.Quantity,
+            WaitingAt = order.AcceptedAtUtc ?? order.SubmittedAtUtc ?? order.CapturedAtUtc
+        });
+        if (named is not null)
+            lines = lines.Where(line => named.Contains(line.ProductId));
+        List<OrderedLineRow> matching =
+        [
+            .. (await lines.ToListAsync(cancellationToken))
+                .Where(line => productUnits.TryGetValue(line.ProductId, out UnitOfMeasure unit) && line.Unit == unit)
+                .Select(line => new OrderedLineRow(line.Id, line.ProductId, line.Quantity, line.WaitingAt))
+        ];
         return SummarizeOutstandingByProduct(AggregateOrderedByOrderProduct(matching), despatched, released);
     }
 
     private static async Task<Dictionary<(int OrderId, Guid ProductId), decimal>> ReadDespatchedMapAsync(
-        OrderingDbContext db, int[] orderIds, Guid[] ids, CancellationToken cancellationToken)
+        OrderingDbContext db, IQueryable<LocationOrder> orders, Guid[]? named, CancellationToken cancellationToken)
     {
-        var rows = await db.Despatches.AsNoTracking()
-            .Where(despatch => orderIds.Contains(despatch.OrderId))
-            .SelectMany(despatch => despatch.Lines.Where(line => ids.Contains(line.ProductId)),
-                (despatch, line) => new { despatch.OrderId, line.ProductId, line.Quantity })
-            .ToListAsync(cancellationToken);
+        var lines = db.Despatches.AsNoTracking()
+            .Where(despatch => orders.Any(order => order.Id == despatch.OrderId))
+            .SelectMany(despatch => despatch.Lines, (despatch, line) => new { despatch.OrderId, line.ProductId, line.Quantity });
+        if (named is not null)
+            lines = lines.Where(line => named.Contains(line.ProductId));
+        var rows = await lines.ToListAsync(cancellationToken);
         Dictionary<(int OrderId, Guid ProductId), decimal> despatched = [];
         foreach (var row in rows)
             despatched[(row.OrderId, row.ProductId)] = despatched.GetValueOrDefault((row.OrderId, row.ProductId)) + row.Quantity;

@@ -47,6 +47,16 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
         Guid productId, CancellationToken cancellationToken) =>
         _sender.GetAsync<ProductDetailsDto>($"{ProductsPath}/{productId}", cancellationToken);
 
+    /// <summary>Reads products in the order of their ids, without the details that only a product's own page shows.</summary>
+    /// <param name="productIds">1 to <see cref="PromotionRules.MaxMixProducts" />.</param>
+    internal Task<ApiCallResult<CatalogItemDto[]>> GetProductsAsync(
+        IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CatalogItemDto[]>(
+            QueryHelpers.AddQueryString(
+                $"{ProductsPath}/summaries",
+                productIds.Select(id => KeyValuePair.Create("productId", (string?)id.ToString()))),
+            cancellationToken);
+
     public Task<ApiCallResult<CatalogItemDto>> ChangeBasePriceAsync(
         Guid productId, decimal price, decimal replacesPrice, CancellationToken cancellationToken) =>
         _sender.PutJsonAsync<CatalogItemDto>(

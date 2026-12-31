@@ -49,11 +49,22 @@ internal sealed class NotSuppliedStore(
     {
         DateTimeOffset today = BusinessCalendar.StartOf(calendar.Today);
 
-        // An order loses all its lines at once, so each of them says the same about the whole order.
+        // Any call at the location settles an order, so only a few of all the reps' orders are open at any time. They are
+        // found first, since whose an online order is has to be worked out for each location. An order loses all its
+        // lines at once, so each of them says the same about the whole order.
+        // Each line looks up its own order, because SQL Server reads every order there is for a join.
+        int[] open = await db.NotSuppliedLines
+            .Where(line => (line.ToldAtUtc == null || line.ToldAtUtc >= today) &&
+                !db.Calls.Any(call => call.CapturedAtUtc > line.RemovedAtUtc && call.LocationId ==
+                    db.LocationOrders.Where(order => order.Id == line.OrderId).Select(order => order.LocationId).First()))
+            .Select(line => line.OrderId)
+            .Distinct()
+            .ToArrayAsync(cancellationToken);
+        if (open.Length == 0)
+            return [];
+
         var orders = await ToTell(repId).AsNoTracking()
-            .Where(order => order.NotSuppliedLines.Any(line =>
-                (line.ToldAtUtc == null || line.ToldAtUtc >= today) &&
-                !db.Calls.Any(call => call.LocationId == order.LocationId && call.CapturedAtUtc > line.RemovedAtUtc)))
+            .Where(order => open.Contains(order.Id))
             .Select(order => new
             {
                 Order = new RecordedOrder(order.Id, order.State, order.Despatched),

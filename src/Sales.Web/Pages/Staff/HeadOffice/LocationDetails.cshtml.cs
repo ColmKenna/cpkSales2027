@@ -226,23 +226,28 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
 
     private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        (LocationDetailsDto? details, IActionResult? failure) = await ReadOrFailAsync(
-            api.GetLocationAsync(CustomerId, LocationId, cancellationToken));
+        Task<ApiCallResult<LocationDetailsDto>> detailsTask = api.GetLocationAsync(CustomerId, LocationId, cancellationToken);
+        Task<ApiCallResult<LocationOverviewDto>> overviewTask =
+            api.GetLocationOverviewAsync(CustomerId, LocationId, After, cancellationToken);
+        Task<ApiCallResult<ClosureStateDto>> closureTask = api.GetClosureAsync(CustomerId, LocationId, cancellationToken);
+        Task<ApiCallResult<PermanentClosureDto>> permanentTask =
+            api.GetPermanentClosureAsync(CustomerId, LocationId, cancellationToken);
+        await Task.WhenAll(detailsTask, overviewTask, closureTask, permanentTask);
+
+        (LocationDetailsDto? details, IActionResult? failure) = await ReadOrFailAsync(detailsTask);
         if (failure is not null)
             return failure;
 
-        (LocationOverviewDto? overview, IActionResult? overviewFailure) = await ReadOrFailAsync(
-            api.GetLocationOverviewAsync(CustomerId, LocationId, After, cancellationToken));
+        (LocationOverviewDto? overview, IActionResult? overviewFailure) = await ReadOrFailAsync(overviewTask);
         if (overviewFailure is not null)
             return overviewFailure;
 
-        (ClosureStateDto? closure, IActionResult? closureFailure) = await ReadOrFailAsync(
-            api.GetClosureAsync(CustomerId, LocationId, cancellationToken));
+        (ClosureStateDto? closure, IActionResult? closureFailure) = await ReadOrFailAsync(closureTask);
         if (closureFailure is not null)
             return closureFailure;
 
         return await LoadPageAsync(
-            api.GetPermanentClosureAsync(CustomerId, LocationId, cancellationToken),
+            permanentTask,
             permanent =>
             {
                 Details = details!;

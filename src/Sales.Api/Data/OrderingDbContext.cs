@@ -576,6 +576,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
             // Finds the orders that are due at the cut-off, and lists each state for Head Office.
             order.HasIndex(o => new { o.State, o.SubmittedAtUtc });
+
+            // Finds the accepted orders that still wait for goods, among all those that don't. 3 is Accepted, and 2 is All.
+            order.HasIndex(o => o.Id).HasFilter("State = 3 AND Despatched <> 2")
+                .IncludeProperties(o => new { o.AcceptedAtUtc, o.SubmittedAtUtc, o.CapturedAtUtc });
             order.Property(o => o.Revision).IsConcurrencyToken();
             order.Property(o => o.FlagNote).HasMaxLength(CallLimits.MaxOrderFlagNoteLength);
             order.Property(o => o.HeldAtUtc).HasConversion(UtcDateTime);
@@ -601,6 +605,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree, l.IsReward });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+
+            // Adds up what reps gave free of charge this month.
+            line.HasIndex(l => l.GivenOn).HasFilter("IsFree = 1").IncludeProperties(l => l.Quantity);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
             line.Property(l => l.OverridePrice).HasPrecision(18, 2);
             line.Property(l => l.OverrideReason).HasMaxLength(CallLimits.MaxOverrideReasonLength);
