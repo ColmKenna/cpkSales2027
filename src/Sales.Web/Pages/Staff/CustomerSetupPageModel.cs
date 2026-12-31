@@ -10,6 +10,9 @@ public abstract class CustomerSetupPageModel(CustomerAccessClient api, bool mana
     public bool Manager => manager;
     public string? Problem { get; private set; }
 
+    /// <summary>The contact whose email address the problem is about.</summary>
+    public int? ProblemContactId { get; private set; }
+
     public async Task<IActionResult> OnGetAsync(int locationId, CancellationToken token)
     {
         var result = await ReadAccessAsync(api.ContactsAsync(manager, locationId, token));
@@ -35,6 +38,7 @@ public abstract class CustomerSetupPageModel(CustomerAccessClient api, bool mana
             HttpStatusCode.ServiceUnavailable => "Email delivery failed. Check the address and try again.",
             _ => null
         };
+        ProblemContactId = contactId;
         return Problem == null ? StaffAccessFilter.Failure(result.StatusCode) : await OnGetAsync(locationId, token);
     }
 }

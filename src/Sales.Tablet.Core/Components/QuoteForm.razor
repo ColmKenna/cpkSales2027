@@ -51,7 +51,7 @@
                             }
                             else if (priced.NeedsNewPrice)
                             {
-                                <div class="field-validation-error">Your discount allowance goes down to @Units.RateText(priced.FloorPrice!.Value, line.Unit) on this now. Choose Price Override to change or remove your price.</div>
+                                <div class="field-validation-error" id="@($"{id}-price-error")">Your discount allowance goes down to @Units.RateText(priced.FloorPrice!.Value, line.Unit) on this now. Choose Price Override to change or remove your price.</div>
                             }
                         }
                         @if (DescribeReason(line, priced) is { } reason)
@@ -84,7 +84,8 @@
                         </label>
                         @if (priced is { IsFree: false } && (priced.CanOverride || line.LowerPrice is not null))
                         {
-                            <button type="button" class="btn btn-secondary" aria-expanded="@(_lowering == line ? "true" : "false")" aria-label="Price Override: @line.Name" @onclick="() => OpenOverride(line)">Price Override</button>
+                            <button type="button" class="btn btn-secondary" aria-expanded="@(_lowering == line ? "true" : "false")" aria-label="Price Override: @line.Name"
+                                    aria-describedby="@(priced.NeedsNewPrice ? $"{id}-price-error" : null)" @onclick="() => OpenOverride(line)">Price Override</button>
                         }
                         @if (!line.IsFree && product is not null)
                         {

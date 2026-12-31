@@ -275,10 +275,13 @@ public sealed class SignOutTests : IAsyncLifetime
     [Fact]
     public async Task Should_GiveAnother24Hours_When_TheRepSignsInAgainBeforeTheDayCloses()
     {
+        // A screen reader announces what is added to a region that is there already.
+        int regions = _screen.FindAll("main > [role=status]").Count;
         Assert.Empty(_screen.FindAll("#closes-today"));
         _tablet.Clock.Advance(TimeSpan.FromHours(23));
         await RestartAsync("header button");
-        Assert.Contains("Your day closes at 08:00", _screen.Find("#closes-today").TextContent);
+        Assert.Contains("Your day closes at 08:00", _screen.Find("main > [role=status] > #closes-today").TextContent);
+        Assert.Equal(regions, _screen.FindAll("main > [role=status]").Count);
 
         await ClickAsync("Sign in again");
 
@@ -298,7 +301,8 @@ public sealed class SignOutTests : IAsyncLifetime
         _tablet.IsOnline = false;
         await StartCallAsync("Still writing");
         _tablet.Clock.Advance(TabletSession.Window - TimeSpan.FromSeconds(1));
-        _screen.WaitForAssertion(() => Assert.Contains("As of 28 December sync.", _screen.Markup));
+        _screen.WaitForAssertion(() => Assert.Contains(
+            "As of 28 December sync.", _screen.Find("main > [role=status] > #closes-today + p").TextContent));
         Assert.Contains("Your day closes at 08:00", _screen.Find("#closes-today").TextContent);
         Assert.Equal("Still writing", _screen.Find("#pitch-notes").GetAttribute("value"));
 

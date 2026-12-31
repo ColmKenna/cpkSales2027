@@ -656,7 +656,7 @@ button[aria-disabled="true"] {
     padding-left: .5rem;
 }
 
-main > .notice {
+main > .notice, main > [role="status"] > .notice {
     margin: .75rem 0 1rem;
 }
 

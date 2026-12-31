@@ -445,7 +445,7 @@ else if (!isEmpty || !isConfirming)
                     </div>
                     <div class="field">
                         <label asp-for="FlagNote">Note for Head Office (optional)</label>
-                        <input asp-for="FlagNote" type="text" autocomplete="off" maxlength="@CallLimits.MaxOrderFlagNoteLength"
+                        <input asp-for="FlagNote" asp-error-key="FlagNote" type="text" autocomplete="off" maxlength="@CallLimits.MaxOrderFlagNoteLength"
                                aria-describedby="flag-note-hint flag-note-error" />
                         <small id="flag-note-hint">Such as "Customer asked for early delivery".</small>
                         <span id="flag-note-error" asp-validation-for="FlagNote"></span>

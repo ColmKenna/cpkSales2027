@@ -202,6 +202,26 @@ public sealed class OfflineBranchOrderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWithTheButtonWhyAProductMustGo_When_TheRepMayNotSellItAnyMore()
+    {
+        await SignInAsync();
+        await StartAsync();
+        await ClickAsync("Choose products");
+        await AddAsync(Days.Cream);
+        const string remove = "button[aria-label='Remove for every branch: Hand Cream']";
+        Assert.False(_screen.Find(remove).HasAttribute("aria-describedby"));
+        _tablet.Day = rep =>
+        {
+            RepSnapshot day = WithChain(Days.Of(rep, _tablet.Clock.GetUtcNow()), Quay, Square);
+            return day with { Products = [.. day.Products.Where(product => product.Id != Days.Cream.Id)] };
+        };
+
+        await ClickAsync("Sync");
+
+        Assert.Equal("No longer available to you. Remove it.", Text($"#{_screen.Find(remove).GetAttribute("aria-describedby")}"));
+    }
+
+    [Fact]
     public async Task Should_SendTheSameOrderOnce_When_TheAnswerWasLost()
     {
         await SignInAsync();

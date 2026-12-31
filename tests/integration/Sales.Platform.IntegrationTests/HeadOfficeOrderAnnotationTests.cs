@@ -30,6 +30,7 @@ public sealed class HeadOfficeOrderAnnotationTests(StaffSite site) : IClassFixtu
             repBrowser, $"/rep/locations/{location}/orders/{order}?handler=Flag&tab=review", form,
             ("WasPending", "false"), ("IsFlagged", "true"), ("FlagNote", tooLong));
         Assert.Contains($"Enter a note of up to {CallLimits.MaxOrderFlagNoteLength} characters.", invalid);
+        AssertInvalid("FlagNote", invalid);
         await AssertStatusAsync(HttpStatusCode.BadRequest,
             repApi.PutAsJsonAsync($"/api/v1/staff/rep/locations/{location}/orders/{order}/flag",
                 new { isFlagged = true, note = tooLong, state = "Draft" }));

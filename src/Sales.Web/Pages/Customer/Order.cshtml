@@ -84,13 +84,14 @@
                 </li>
                 continue;
             }
+            string? problemId = line.Problem is null ? null : $"problem-{line.ProductId}";
             <li id="product-@line.ProductId">
                 <div>
                     <strong>@name</strong> @line.Product?.Sku
                     <partial name="_LineDetails" model="(order, line)" />
                     @if (line.Problem is { } problem)
                     {
-                        <div class="field-validation-error">@problem</div>
+                        <div class="field-validation-error" id="@problemId">@problem</div>
                     }
                     else if (line.Product is { Availability: not "Active" } limited)
                     {
@@ -101,12 +102,12 @@
                     @if (line.Product is { IsOrderable: true } product)
                     {
                         <form method="post" asp-page="./Order" asp-page-handler="Set" asp-route-locationId="@Model.LocationId">
-                            <partial name="_Quantity" model="(product, line)" />
+                            <partial name="_Quantity" model="(product, line)" view-data='new ViewDataDictionary(ViewData) { ["ProblemId"] = problemId }' />
                         </form>
                     }
                     <form method="post" asp-page="./Order" asp-page-handler="Remove" asp-route-locationId="@Model.LocationId">
                         <input type="hidden" name="productId" value="@line.ProductId" />
-                        <button class="btn btn-secondary" type="submit" aria-label="Remove @name">Remove</button>
+                        <button class="btn btn-secondary" type="submit" aria-label="Remove @name" aria-describedby="@problemId">Remove</button>
                     </form>
                 </div>
             </li>

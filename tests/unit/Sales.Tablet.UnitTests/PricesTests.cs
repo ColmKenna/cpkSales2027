@@ -172,11 +172,13 @@ public sealed class PricesTests : IAsyncLifetime
         await _screen.Find("#override-price").InputAsync("9");
         await ClickAsync("Apply");
         await ClickAsync("Price Override: Hand Cream");
+        Assert.Empty(_screen.FindAll("button[aria-label='Price Override: Hand Cream'][aria-describedby]"));
 
         ChangeDay(day => day with { Pricing = day.Pricing with { DiscountPercent = 5m } });
         await SyncAsync();
 
-        Assert.Contains("Your discount allowance goes down to €9.50 each on this now.", Text(Line(Days.Cream)));
+        string problem = _screen.Find("button[aria-label='Price Override: Hand Cream']").GetAttribute("aria-describedby")!;
+        Assert.StartsWith("Your discount allowance goes down to €9.50 each on this now.", Text($"#{problem}"));
         Assert.Contains("You can go down to €9.50 each", Text("#override-floor"));
     }
 

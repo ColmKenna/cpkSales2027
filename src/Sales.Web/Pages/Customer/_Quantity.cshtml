@@ -2,6 +2,8 @@
 @{
     BuyerProduct product = Model.Product;
     MeasureDto measure = product.Measure;
+    // The message that asks for another quantity, on a page that shows it.
+    string? problemId = ViewData["ProblemId"] as string;
     BuyerOrderLine? kept = Model.Line is { NeedsNewQuantity: false } line ? line : null;
 }
 <input type="hidden" name="productId" value="@product.Id" />
@@ -9,5 +11,6 @@
 <label>Quantity@(Units.LabelSuffix(measure.Unit))
     <input type="number" name="quantity" value="@(kept is null ? null : Units.Format(kept.Quantity))" required
            min="@Units.Format(measure.Minimum)" step="@Units.Format(measure.Step)" max="@CallLimits.MaxOrderQuantity"
-           inputmode="@Units.InputMode(measure.Unit)" aria-label="Quantity@(Units.LabelSuffix(measure.Unit)) of @product.Name" /></label>
+           inputmode="@Units.InputMode(measure.Unit)" aria-label="Quantity@(Units.LabelSuffix(measure.Unit)) of @product.Name"
+           aria-describedby="@problemId" aria-invalid="@(problemId is null ? null : "true")" /></label>
 <button class="btn btn-secondary" type="submit" aria-label="@(Model.Line is null ? "Add" : "Update") @product.Name">@(Model.Line is null ? "Add" : "Update")</button>
