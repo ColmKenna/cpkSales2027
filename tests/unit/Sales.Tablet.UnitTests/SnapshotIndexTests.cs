@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Tablet;
 using Sales.Tablet.Core.Day;
@@ -45,6 +46,16 @@ public sealed class SnapshotIndexTests
         Assert.Equal(3, shop.FindExceeded(id, "Each", 7));
         Assert.Null((day with { Locations = [] }).FindLocation(count));
         Assert.Null((shop with { Usual = [] }).FindExceeded(id, "Each", 7));
+    }
+
+    [Fact]
+    public void Should_HaveNoRanges_When_AnOlderAppSavedTheDay()
+    {
+        JsonNode saved = JsonSerializer.SerializeToNode(
+            Days.Of("rep", DateTimeOffset.UnixEpoch), TabletJson.Default.RepSnapshot)!;
+        Assert.True(saved.AsObject().Remove("ranges"));
+
+        Assert.Empty(saved.Deserialize(TabletJson.Default.RepSnapshot)!.Ranges);
     }
 
     [Fact]

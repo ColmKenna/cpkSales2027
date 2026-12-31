@@ -166,6 +166,35 @@ public sealed class OfflineCallTests : TabletTestBase
     }
 
     [Fact]
+    public async Task Should_SendTheRangeOfANote_When_TheRepChoosesOneFromTheirDay()
+    {
+        await RecordAsync(1);
+        await _screen.Find("#channel-phone").ChangeAsync("Phone");
+        await ClickAsync("Add a competitor note");
+        await _screen.Find("#note-text-0").InputAsync("Cheaper crackers.");
+        await ClickAsync("Range");
+        await ClickAsync("Save Call");
+        Assert.Contains("Choose a Range, or link the note to None.", _screen.Find("#note-link-error-0").TextContent);
+
+        await _screen.Find("#note-range-0").ChangeAsync("8");
+        await ClickAsync("Category");
+        Assert.Contains("Changing the link to Category clears the Range on this note.", _screen.Markup);
+        await ClickAsync("Keep Range");
+
+        // The Range can leave the rep's day while the Call is in progress. The note keeps it.
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with { Ranges = [] };
+        await SyncAsync();
+        await GoAsync(Assert.Single(Calls.All).Page);
+        Assert.Contains("Christmas", _screen.Find("#note-range-0").TextContent);
+        await ClickAsync("Save Call");
+        await SyncAsync();
+
+        JsonElement note = Assert.Single(Assert.Single(_tablet.CallsSent).Item2.GetProperty("competitorNotes").EnumerateArray());
+        Assert.Equal(("Range", 8), (note.GetProperty("link").GetString(), note.GetProperty("rangeId").GetInt32()));
+        Assert.Equal(JsonValueKind.Null, note.GetProperty("categoryId").ValueKind);
+    }
+
+    [Fact]
     public async Task Should_KeepWhatWasTyped_When_TheAppClosesBeforeTheCallIsFinished()
     {
         await RecordAsync(1);

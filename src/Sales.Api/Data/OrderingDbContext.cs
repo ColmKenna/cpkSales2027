@@ -528,6 +528,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             note.Property(n => n.Number).ValueGeneratedNever();
             note.Property(n => n.Text).HasMaxLength(CallLimits.MaxCompetitorNoteLength);
             note.HasOne(n => n.Category).WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Restrict);
+            note.HasOne<ProductRange>().WithMany().HasForeignKey(n => n.RangeId).OnDelete(DeleteBehavior.Restrict);
             note.HasMany(n => n.Products).WithOne().HasForeignKey(p => new { p.CallId, p.NoteNumber })
                 .OnDelete(DeleteBehavior.Cascade);
         });
@@ -828,6 +829,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             note.Property(n => n.Number).ValueGeneratedNever();
             note.Property(n => n.Text).HasMaxLength(CallLimits.MaxCompetitorNoteLength);
             note.HasOne(n => n.Category).WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Restrict);
+            note.HasOne<ProductRange>().WithMany().HasForeignKey(n => n.RangeId).OnDelete(DeleteBehavior.Restrict);
             note.HasMany(n => n.Products).WithOne().HasForeignKey(p => new { p.ProspectId, p.NoteNumber })
                 .OnDelete(DeleteBehavior.Cascade);
         });

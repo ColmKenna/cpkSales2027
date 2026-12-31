@@ -26,18 +26,23 @@ internal sealed record SavedStockLine(
 /// <summary>
 ///     A competitor note on a saved call, or a note about what a prospect sells. Products has a null for each one that
 ///     the reader may not see. CategoryPath is from the top of the tree down, and null when Link is not a category or
-///     the reader may not see it.
+///     the reader may not see it. The same goes for Range.
 /// </summary>
 internal sealed record SavedCompetitorNote(
     int Number,
     string Text,
     CompetitorNoteLink Link,
     IReadOnlyList<SavedProduct?> Products,
-    IReadOnlyList<string>? CategoryPath);
+    IReadOnlyList<string>? CategoryPath,
+    SavedNoteRange? Range);
+
+/// <summary>A range that a saved note is linked to.</summary>
+/// <param name="IsArchived">Whether it is archived now. It was active when the rep chose it.</param>
+internal sealed record SavedNoteRange(string Name, bool IsArchived);
 
 /// <summary>A note as it is stored, before it is decided what the reader may see of its link.</summary>
 internal sealed record LinkedNote(
-    int Number, string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId);
+    int Number, string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId, int? RangeId);
 
 /// <summary>What a rep recorded on a call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on this call. A correction keeps it that way.</param>
@@ -326,7 +331,8 @@ internal sealed class SavedRecordStore(
                     note.Text,
                     note.Link,
                     note.Products.Select(product => product.ProductId).ToList(),
-                    note.CategoryId)).ToList()
+                    note.CategoryId,
+                    note.RangeId)).ToList()
             })
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);

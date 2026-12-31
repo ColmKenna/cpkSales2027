@@ -6,6 +6,7 @@ using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Calls;
 using Tablet::Sales.Tablet.Core.Day;
 using Tablet::Sales.Tablet.Core.Work;
+using ProductRangeStore = Sales.Api.Features.Catalog.ProductRangeStore;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
 using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 
@@ -85,6 +86,37 @@ public sealed class TabletCallTests(StaffSite site) : IClassFixture<StaffSite>, 
         UploadResult sent = await site.SendAsync(call, rep);
         Assert.Equal(["LocationReassigned"], sent.Sent!.Changes);
         Assert.All(sent.Sent.Changes, change => Assert.NotNull(SentWork.Describe(change, "Call")));
+    }
+
+    [Fact]
+    public async Task Should_AcceptANoteAboutARange_When_ItWasArchivedSinceTheDownload()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync($"Balm {location}"));
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        int range = (await scope.ServiceProvider.GetRequiredService<ProductRangeStore>()
+            .CreateAsync($"Summer {location}", new HashSet<Guid> { product })).Range!.Id;
+        RepSnapshot day = await site.DownloadAsync(rep);
+        Tablet::Sales.RepRangeDto downloaded = Assert.Single(day.Ranges, item => item.Id == range);
+        CallBook book = Book();
+        CapturedCall call = book.Start(day, day.FindLocation(location)!);
+        call.Channel = CapturedCall.Phone;
+        call.CompetitorNotes.Add(new CapturedNote
+        {
+            Text = "Cheaper stand", Link = NoteLink.Range, RangeId = downloaded.Id, RangeName = downloaded.Name
+        });
+        await book.FinishAsync(call);
+
+        await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().ProductRanges.Where(r => r.Id == range)
+            .ExecuteUpdateAsync(r => r.SetProperty(row => row.IsArchived, true));
+        Assert.DoesNotContain((await site.DownloadAsync(rep)).Ranges, item => item.Id == range);
+
+        UploadResult sent = await site.SendAsync(call, rep);
+        Assert.Equal(UploadStatus.Done, sent.Status);
+        using HttpClient browser = site.Browser(rep);
+        Assert.Contains(
+            $"Range: Summer {location} (archived)",
+            await browser.GetStringAsync($"/rep/locations/{location}/calls/{sent.Sent!.Id}"));
     }
 
     [Fact]

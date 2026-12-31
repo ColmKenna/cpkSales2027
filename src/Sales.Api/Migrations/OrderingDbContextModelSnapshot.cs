@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230225207_IndexFreeOrderLines";
+    public override string LastMigrationId => "20261231180214_LinkNotesToRanges";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1849,6 +1849,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Link")
                     .HasColumnType("int");
 
+                b.Property<int?>("RangeId")
+                    .HasColumnType("int");
+
                 b.Property<string>("Text")
                     .IsRequired()
                     .HasMaxLength(1000)
@@ -1857,6 +1860,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("ProspectId", "Number");
 
                 b.HasIndex("CategoryId");
+
+                b.HasIndex("RangeId");
 
                 b.ToTable("ProspectSellingNotes");
             });
@@ -2556,6 +2561,9 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Link")
                     .HasColumnType("int");
 
+                b.Property<int?>("RangeId")
+                    .HasColumnType("int");
+
                 b.Property<string>("Text")
                     .IsRequired()
                     .HasMaxLength(1000)
@@ -2564,6 +2572,8 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("CallId", "Number");
 
                 b.HasIndex("CategoryId");
+
+                b.HasIndex("RangeId");
 
                 b.ToTable("CompetitorNotes");
             });
@@ -4492,6 +4502,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", null)
+                    .WithMany()
+                    .HasForeignKey("RangeId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.Navigation("Category");
             });
 
@@ -4853,6 +4868,11 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sales.Api.Features.Catalog.Category", "Category")
                     .WithMany()
                     .HasForeignKey("CategoryId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Sales.Api.Features.Catalog.ProductRange", null)
+                    .WithMany()
+                    .HasForeignKey("RangeId")
                     .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("Category");

@@ -20,18 +20,20 @@ internal readonly record struct ReplacedProduct(Guid ProductId, Guid Replacement
 
 /// <summary>
 ///     A competitor note on a submitted call. ProductIds has products only when Link says so, and the same goes for
-///     CategoryId.
+///     CategoryId and RangeId.
 /// </summary>
 internal sealed record CompetitorNoteEntry(
-    string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId)
+    string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId, int? RangeId = null)
 {
     /// <summary>Whether a saved note says the same.</summary>
     public bool IsSavedAs(CompetitorNote note) =>
-        IsSavedAs(note.Text, note.Link, note.Products.Select(product => product.ProductId), note.CategoryId);
+        IsSavedAs(note.Text, note.Link, note.Products.Select(product => product.ProductId), note.CategoryId, note.RangeId);
 
     /// <summary>Whether a saved note with these values says the same.</summary>
-    public bool IsSavedAs(string text, CompetitorNoteLink link, IEnumerable<Guid> productIds, int? categoryId) =>
-        (Text, Link, CategoryId) == (text, link, categoryId) && productIds.ToHashSet().SetEquals(ProductIds);
+    public bool IsSavedAs(
+        string text, CompetitorNoteLink link, IEnumerable<Guid> productIds, int? categoryId, int? rangeId) =>
+        (Text, Link, CategoryId, RangeId) == (text, link, categoryId, rangeId) &&
+        productIds.ToHashSet().SetEquals(ProductIds);
 }
 
 /// <summary>
@@ -175,8 +177,8 @@ internal enum SaveCallStatus
     SavedDifferently,
 
     /// <summary>
-    ///     A product or a category does not exist, or the rep may not see it now, or a product on the order is not on
-    ///     sale now.
+    ///     A product, a category or a range does not exist, or the rep may not see it now, or a product on the order is
+    ///     not on sale now, or a range is archived.
     /// </summary>
     ProductUnavailable,
 
@@ -395,7 +397,8 @@ internal sealed class CallStore(
                 Text = note.Text,
                 Link = note.Link,
                 Products = [.. note.ProductIds.Select(id => new CompetitorNoteProduct { ProductId = id })],
-                CategoryId = note.CategoryId
+                CategoryId = note.CategoryId,
+                RangeId = note.RangeId
             })
         ],
         Outcomes =
@@ -466,7 +469,7 @@ internal sealed class CallStore(
             .ToDictionary(product => product.Id);
         return visible.Count == productIds.Length &&
             submission.Order.All(line => visible[line.ProductId].IsOrderable) &&
-            await products.CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken);
+            await products.CanLinkNotesAsync(repId, submission.CompetitorNotes, cancellationToken);
     }
 
     /// <summary>Says what changed between recording a saved call on a tablet and now, so that the rep can be told.</summary>

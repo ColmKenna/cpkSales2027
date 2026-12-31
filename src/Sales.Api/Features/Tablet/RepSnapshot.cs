@@ -36,6 +36,7 @@ internal sealed class RepSnapshot
 /// <param name="Locations">Every location where the rep can work, in the order in which they are listed.</param>
 /// <param name="Products">Every product that the rep may see, by name.</param>
 /// <param name="Categories">See <see cref="RepProductStore.ReadCategoriesAsync" />.</param>
+/// <param name="Ranges">See <see cref="RepProductStore.ReadRangesAsync" />.</param>
 /// <param name="LowStockLevels">The levels of locations with the same profiles, once for all of those.</param>
 /// <param name="Pricing">What prices and offers follow from, besides the products and locations.</param>
 /// <param name="Replacements">The products that replace those that are not active. The rep may see both.</param>
@@ -55,6 +56,7 @@ internal sealed record SnapshotContent(
     IReadOnlyList<SnapshotLocation> Locations,
     IReadOnlyList<CountableProduct> Products,
     IReadOnlyList<CategoryMatch> Categories,
+    IReadOnlyList<RepRange> Ranges,
     IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
     SnapshotPricing Pricing,
     IReadOnlyList<ReplacedProduct> Replacements,

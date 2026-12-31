@@ -693,13 +693,15 @@ public sealed class VisitSqlServerTests(OrderingSqlServer sqlServer) : OrderingS
         Assert.Equal([product], (await products.SearchAsync("rep-a", "plasters", category)).Items);
 
         // What a follow-up counts is the current reading, and the first call keeps what it said.
+        int range = (await new ProductRangeStore(db).CreateAsync("Summer", new HashSet<Guid> { product.Id })).Range!.Id;
         var visit = new CallSubmission(
             Guid.NewGuid(), CallChannel.InPerson, "Visit", [new StockEntry(product.Id, null, false)], [])
         {
             CompetitorNotes =
             [
                 new CompetitorNoteEntry("Cheaper", CompetitorNoteLink.Products, [product.Id], null),
-                new CompetitorNoteEntry("New stand", CompetitorNoteLink.Category, [], category)
+                new CompetitorNoteEntry("New stand", CompetitorNoteLink.Category, [], category),
+                new CompetitorNoteEntry("Half price", CompetitorNoteLink.Range, [], null, range)
             ]
         };
         var calls = new CallStore(db, CoverageOn(db), new RepProductStore(db, TimeProvider.System), TimeProvider.System);
@@ -714,9 +716,10 @@ public sealed class VisitSqlServerTests(OrderingSqlServer sqlServer) : OrderingS
         SavedCallRecord followedUp = (await records.ReadCallAsync(location, "rep-a", visited))!;
         Assert.Null(Assert.Single(followedUp.Stock).Count);
         Assert.Equal(added, Assert.Single(followedUp.FollowUps).Id);
-        Assert.Equal(["Cheaper", "New stand"], followedUp.CompetitorNotes.Select(note => note.Text));
+        Assert.Equal(["Cheaper", "New stand", "Half price"], followedUp.CompetitorNotes.Select(note => note.Text));
         Assert.Equal(product.Name, Assert.Single(followedUp.CompetitorNotes[0].Products)!.Name);
         Assert.Equal(["First aid"], followedUp.CompetitorNotes[1].CategoryPath);
+        Assert.Equal(new SavedNoteRange("Summer", false), followedUp.CompetitorNotes[2].Range);
         Assert.Equal(CorrectCallStatus.Corrected, await new CallCorrectionStore(db, new RepProductStore(db, TimeProvider.System)).CorrectAsync(
             location, "rep-a", visited, new CallCorrection(0, CallChannel.InPerson, "Visit", [])
             {

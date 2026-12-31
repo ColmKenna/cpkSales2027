@@ -21,6 +21,9 @@ internal sealed class SellingNote
     public int? CategoryId { get; init; }
 
     public Category? Category { get; init; }
+
+    /// <summary>The range that it is about, or null when it is not linked to one.</summary>
+    public int? RangeId { get; init; }
 }
 
 /// <summary>A product that a selling note is linked to.</summary>

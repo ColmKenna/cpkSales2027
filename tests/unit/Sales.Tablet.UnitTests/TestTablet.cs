@@ -406,7 +406,10 @@ internal static class Days
                     Stop(2, "Harbour Chemist", "Byrne Ltd", Arklow, null, Visit(62, overdue, today)),
                     Stop(1, "Murphy's Pharmacy", "Murphy Group", Rathdrum, 30, Visit(61, due, today) with { ScheduledOn = today })
                 ]),
-            new TimeOnly(16, 0));
+            new TimeOnly(16, 0))
+        {
+            Ranges = [new RepRangeDto(8, "Christmas"), new RepRangeDto(9, "Summer")]
+        };
     }
 
     /// <summary>What the planner has of a location with its usual visits.</summary>

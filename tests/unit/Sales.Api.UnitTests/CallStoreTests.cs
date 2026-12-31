@@ -397,6 +397,60 @@ public sealed class CallStoreTests : OrderingTestBase
     }
 
     [Fact]
+    public async Task Should_KeepTheRangeOnANote_When_ItIsArchivedButNotWhenItIsRestricted()
+    {
+        int summer = await AddRangeAsync("Summer 2026", _plasters);
+        int winter = await AddRangeAsync("Winter 2026", _plasters);
+        int medicines = await AddRangeAsync("Medicines", _codeine);
+        int empty = await AddRangeAsync("Empty");
+        var products = new RepProductStore(_db, TimeProvider.System);
+
+        // Only active ranges with something that the rep may see can be chosen.
+        Assert.Equal(["Summer 2026", "Winter 2026"], (await products.ReadRangesAsync(Colm)).Select(range => range.Name));
+        foreach (int unusable in new[] { medicines, empty, 999 })
+            Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(About(unusable))).Status);
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(About(summer, medicines))).Status);
+
+        await new RestrictionPermissionStore(_db).GrantAsync(Colm, _group);
+        CallSubmission call = About(summer, medicines, summer);
+        SaveCallResult saved = await SaveAsync(call);
+        Assert.Equal(SaveCallStatus.Saved, saved.Status);
+        await ArchiveRangeAsync(summer);
+        await _db.RestrictionPermissions.ExecuteUpdateAsync(p => p.SetProperty(r => r.IsActive, false));
+
+        // Sending it again finds it, and another range makes it another call.
+        Assert.Equal(saved, await SaveAsync(call));
+        Assert.Equal(
+            SaveCallStatus.SavedDifferently,
+            (await SaveAsync(call with { CompetitorNotes = About(winter, medicines, summer).CompetitorNotes })).Status);
+        Assert.Equal(SaveCallStatus.ProductUnavailable, (await SaveAsync(About(summer))).Status);
+
+        LinkedNote[] notes = await _db.CompetitorNotes.AsNoTracking().OrderBy(note => note.Number)
+            .Select(note => new LinkedNote(note.Number, note.Text, note.Link, new List<Guid>(), note.CategoryId, note.RangeId))
+            .ToArrayAsync();
+        var archived = new SavedNoteRange("Summer 2026", true);
+        Assert.Equal([archived, null, archived], (await products.DescribeNotesAsync(Colm, notes)).Select(note => note.Range));
+        Assert.Equal(
+            [archived, new SavedNoteRange("Medicines", false), archived],
+            (await products.DescribeNotesAsync(null, notes)).Select(note => note.Range));
+    }
+
+    [Fact]
+    public async Task Should_SaveANoteFromATablet_When_ItsRangeWasArchivedSince()
+    {
+        int summer = await AddRangeAsync("Summer 2026", _plasters);
+        CallSubmission call = await CapturedAsync(DateTimeOffset.UtcNow.AddDays(-1), [_plasters]);
+        await ArchiveRangeAsync(summer);
+
+        Assert.Equal(
+            SaveCallStatus.ProductUnavailable,
+            (await SaveAsync(call with { CompetitorNotes = About(999).CompetitorNotes })).Status);
+        Assert.Equal(
+            SaveCallStatus.Saved, (await SaveAsync(call with { CompetitorNotes = About(summer).CompetitorNotes })).Status);
+        Assert.Equal(summer, (await _db.CompetitorNotes.AsNoTracking().SingleAsync()).RangeId);
+    }
+
+    [Fact]
     public async Task Should_SaveACallFromATablet_When_EverythingChangedSinceTheRepRecordedIt()
     {
         DateTimeOffset at = DateTimeOffset.UtcNow.AddDays(-2);
@@ -530,6 +584,19 @@ public sealed class CallStoreTests : OrderingTestBase
             Stock = [.. stock.Select(id => new StockEntry(id, 0, true))], Captured = new OfflineCapture(snapshot.Id, at)
         };
     }
+
+    /// <summary>A call with a competitor note about each range.</summary>
+    private CallSubmission About(params int[] ranges) => PhoneCall() with
+    {
+        CompetitorNotes =
+            [.. ranges.Select(range => new CompetitorNoteEntry("Cheaper", CompetitorNoteLink.Range, [], null, range))]
+    };
+
+    private async Task<int> AddRangeAsync(string name, params Guid[] products) =>
+        (await new ProductRangeStore(_db).CreateAsync(name, products.ToHashSet())).Range!.Id;
+
+    private Task ArchiveRangeAsync(int range) => _db.ProductRanges.Where(r => r.Id == range)
+        .ExecuteUpdateAsync(r => r.SetProperty(row => row.IsArchived, true));
 
     private CallSubmission PhoneCall(Guid? product = null) =>
         new(Guid.NewGuid(), CallChannel.Phone, "New range", [new StockEntry(product ?? _plasters, 0, true)], []);

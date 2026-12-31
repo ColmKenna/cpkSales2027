@@ -2,7 +2,7 @@ namespace Sales.Api.Features.Visits;
 
 /// <summary>A new note as a rep sends it, on a call or about what a prospect sells.</summary>
 internal sealed record CompetitorNoteRequest(
-    string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId)
+    string? Text, CompetitorNoteLink Link, Guid[]? ProductIds, int? CategoryId, int? RangeId)
 {
     /// <summary>Tidies the notes. Returns what is wrong with them instead of null when they can't be saved.</summary>
     public static string? Read(CompetitorNoteRequest?[]? requests, out CompetitorNoteEntry[] notes)
@@ -18,7 +18,7 @@ internal sealed record CompetitorNoteRequest(
         notes =
         [
             .. requests.Select(note => new CompetitorNoteEntry(
-                CleanText(note!.Text) ?? "", note.Link, note.ProductIds ?? [], note.CategoryId))
+                CleanText(note!.Text) ?? "", note.Link, note.ProductIds ?? [], note.CategoryId, note.RangeId))
         ];
         return notes.Select(FindProblem).FirstOrDefault(problem => problem is not null);
     }
@@ -37,15 +37,17 @@ internal sealed record CompetitorNoteRequest(
         if (FindTextProblem(note.Text) is { } problem)
             return problem;
         if (!Enum.IsDefined(note.Link))
-            return "Choose None, Products or Category.";
+            return "Choose None, Products, Range or Category.";
         if (note.Link == CompetitorNoteLink.Products
                 ? note.ProductIds.Count is 0 or > CallLimits.MaxCompetitorNoteProducts
                 : note.ProductIds.Count > 0)
             return $"Give 1 to {CallLimits.MaxCompetitorNoteProducts} products for a note about products, and none for another.";
         if (note.ProductIds.Distinct().Count() != note.ProductIds.Count)
             return "Enter each product once in a note.";
-        return note.Link == CompetitorNoteLink.Category == note.CategoryId is null
-            ? "Give a category for a note about a category, and none for another."
+        if (note.Link == CompetitorNoteLink.Category == note.CategoryId is null)
+            return "Give a category for a note about a category, and none for another.";
+        return note.Link == CompetitorNoteLink.Range == note.RangeId is null
+            ? "Give a range for a note about a range, and none for another."
             : null;
     }
 }

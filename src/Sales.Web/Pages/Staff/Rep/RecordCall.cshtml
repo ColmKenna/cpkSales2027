@@ -203,6 +203,7 @@ else if (location.IsClosed)
             <input type="hidden" asp-for="CompetitorNotes[i].Text" />
             <input type="hidden" asp-for="CompetitorNotes[i].Link" />
             <input type="hidden" asp-for="CompetitorNotes[i].CategoryId" />
+            <input type="hidden" asp-for="CompetitorNotes[i].RangeId" />
             @foreach (Guid productId in Model.CompetitorNotes[i].ProductIds)
             {
                 <input type="hidden" name="@RecordCallModel.NoteField(i, nameof(RecordCallModel.CompetitorNote.ProductIds))" value="@productId" />
