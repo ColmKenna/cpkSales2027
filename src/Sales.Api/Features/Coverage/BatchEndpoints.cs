@@ -22,7 +22,10 @@ internal static class BatchEndpoints
 
     private sealed record SavedBatch(int Id, StaffMember To);
 
-    private sealed record NewReversal(string[]? Keys);
+    /// <param name="LeaveVisitsAt">
+    ///     The locations whose open visits stay with the rep who has them now, or null when nobody was asked.
+    /// </param>
+    private sealed record NewReversal(string[]? Keys, int[]? LeaveVisitsAt);
 
     public static void MapBatchEndpoints(this RouteGroupBuilder manager)
     {
@@ -134,7 +137,12 @@ internal static class BatchEndpoints
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         return await store.ReverseAsync(
-            id, IdsOf(reps), keys, context.User.FindFirstValue("sub")!, cancellationToken) is { } returned
+            id,
+            IdsOf(reps),
+            keys,
+            context.User.FindFirstValue("sub")!,
+            request.LeaveVisitsAt?.ToHashSet(),
+            cancellationToken) is { } returned
             ? Results.Ok(returned)
             : Results.Conflict();
     }

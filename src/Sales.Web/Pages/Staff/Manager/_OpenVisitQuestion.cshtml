@@ -14,9 +14,9 @@ else if (count > 0)
         <legend>What happens to @AbsenceVisitsModel.CountOpenVisits(count)?</legend>
         <div class="options review">
             <label><input type="radio" name="Visits" value="@OpenVisitQuestion.Move" checked="@isMove" />
-                <span><strong>Move all to @Model.To</strong><br /><small>@Model.To sees them as inherited, and chooses new days.</small></span></label>
+                <span><strong>@Model.MoveText</strong><br /><small>@Model.MoveHint</small></span></label>
             <label><input type="radio" name="Visits" value="@OpenVisitQuestion.Leave" checked="@(Model.Choice == OpenVisitQuestion.Leave)" />
-                <span><strong>Leave all with @Model.From</strong><br /><small>@Model.From keeps the planned days, and can work at these Locations until the visits are made.</small></span></label>
+                <span><strong>@Model.LeaveText</strong><br /><small>@Model.LeaveHint</small></span></label>
             @if (Model.Visits.Items.Length > 0)
             {
                 <label><input type="radio" name="Visits" value="@OpenVisitQuestion.Choose" checked="@(Model.Choice == OpenVisitQuestion.Choose)" />
@@ -27,7 +27,7 @@ else if (count > 0)
     @if (Model.Visits.Items.Length > 0)
     {
         <fieldset class="choices each-visit">
-            <legend>Tick the visits to leave with @Model.From</legend>
+            <legend>@Model.TickText</legend>
             <div class="options review">
                 @foreach (MovingVisitDto item in Model.Visits.Items)
                 {

@@ -487,10 +487,11 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         _sender.GetAsync<BatchReturnsDto>(ReversalPath(id), cancellationToken);
 
     /// <summary>Returns the locations, or none of them when any has changed since it was read: a conflict.</summary>
+    /// <param name="leaveVisitsAt">Those of the locations whose open visits stay with the rep who has them now.</param>
     /// <returns>How many went to whom.</returns>
     internal Task<ApiCallResult<OwnedLocationsDto[]>> ReverseBatchAsync(
-        int id, IReadOnlyList<string> keys, CancellationToken cancellationToken) =>
-        _sender.PostJsonAsync<OwnedLocationsDto[]>(ReversalPath(id), new { keys }, cancellationToken);
+        int id, IReadOnlyList<string> keys, IReadOnlyList<int> leaveVisitsAt, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<OwnedLocationsDto[]>(ReversalPath(id), new { keys, leaveVisitsAt }, cancellationToken);
 
     /// <summary>Reads the locations that nobody owns, by town.</summary>
     /// <param name="everywhere">Whether to include those outside the manager's own area.</param>

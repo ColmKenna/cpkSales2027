@@ -65,6 +65,12 @@ public sealed record BatchDetailsDto(
 public sealed record BatchReturnDto(
     BatchLocationDto Item, string State, EffectiveOwnerDto? Owner, EffectiveOwnerDto? ReturnsTo, string? Key)
 {
+    /// <summary>The visit that would move to another rep with it, or null.</summary>
+    public OpenVisitDto? Visit { get; init; }
+
+    /// <summary>Whether that visit can stay with the rep who has it now, who has to be a rep still.</summary>
+    public bool CanLeaveVisit { get; init; }
+
     public bool IsUnchanged => State == "Unchanged";
     public string OwnerText => Describe(Owner);
     public string ReturnsToText => Describe(ReturnsTo);
