@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Visits;
@@ -32,10 +33,16 @@ public sealed partial class RecordDespatchTests(StaffSite site) : IClassFixture<
         string form = $"{details}/despatch";
         using HttpClient office = site.Browser(site.CreateAccount(["Head Office User"]));
         using HttpClient reader = site.Browser(rep);
-        Assert.Contains($@"href=""{form}""", await ReadAsync(office, details));
+        string accepted = await ReadAsync(office, details);
+        Assert.Contains($@"href=""{form}""", accepted);
+        Assert.Contains(@"<dd class=""typed"">Not entered yet</dd>", accepted);
+        Assert.Contains("Address: Not entered yet", await ReadAsync(office, form));
+        await SetAddressAsync(location, "5 Ferrybank, Y14 X2R7");
+        Assert.Contains(@"<dd class=""typed"">5 Ferrybank, Y14 X2R7</dd>", await ReadAsync(office, details));
 
         // Everything outstanding, today.
         string page = await ReadAsync(office, form);
+        Assert.Contains("Address: 5 Ferrybank, Y14 X2R7", page);
         Dictionary<string, string> fields = FieldsOf(page);
         Assert.Equal(("36", "36"), (fields["Lines[0].Quantity"], fields["Lines[1].Quantity"]));
         Assert.Equal(Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), fields["DespatchedOn"]);
@@ -140,6 +147,13 @@ public sealed partial class RecordDespatchTests(StaffSite site) : IClassFixture<
         db.LocationOrders.Add(order);
         await db.SaveChangesAsync();
         return order.Id;
+    }
+
+    private async Task SetAddressAsync(int location, string address)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Locations.Where(l => l.Id == location)
+            .ExecuteUpdateAsync(l => l.SetProperty(shop => shop.Address, address));
     }
 
     private static string Text(string html) => Space().Replace(Tag().Replace(html, ""), " ");

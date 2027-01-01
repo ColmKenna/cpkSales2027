@@ -22,11 +22,11 @@ public sealed record ReleasedOrderDto(string State);
 
 public sealed record DecidedOrderDto(int Id);
 
-/// <summary>What a rep wrote down about a Location before it was a customer's.</summary>
+/// <summary>What a rep wrote down about a Location before it was a customer's, besides its address.</summary>
 /// <param name="CustomerSince">The day on which it became a customer, or null while it is a prospect.</param>
 /// <param name="IsFirstOrder">Whether accepting this order made it one.</param>
 public sealed record OrderProspectDto(
-    string? Address, string? MainContact, string? LocationType, DateOnly? CustomerSince, bool IsFirstOrder);
+    string? MainContact, string? LocationType, DateOnly? CustomerSince, bool IsFirstOrder);
 
 public sealed record HeadOfficeOrderListDto(HeadOfficeOrderDto[] Items, int? Next);
 
@@ -125,6 +125,9 @@ public sealed record HeadOfficeOrderDetailsDto(
     NotSuppliedLineDto[] NotSupplied,
     OrderOfferDto[] Offers)
 {
+    /// <summary>The Location's street address now, or null when none is saved.</summary>
+    public string? Address { get; init; }
+
     /// <summary>Null for a Location that never was a prospect's.</summary>
     public OrderProspectDto? Prospect { get; init; }
 

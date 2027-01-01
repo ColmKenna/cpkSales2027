@@ -67,11 +67,8 @@
             }
             @location.Town.Name, @location.Town.County
         </dd>
-        @if (order.Prospect is { } prospect)
-        {
-            <dt>Address</dt>
-            <dd class="typed">@(prospect.Address ?? "Not entered yet")</dd>
-        }
+        <dt>Address</dt>
+        <dd class="typed">@(order.Address ?? "Not entered yet")</dd>
         @if (order is { IsProspect: true, Prospect: { } details })
         {
             <dt>Main Contact</dt>

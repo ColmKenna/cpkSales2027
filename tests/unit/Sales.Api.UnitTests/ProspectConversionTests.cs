@@ -101,7 +101,8 @@ public sealed class ProspectConversionTests : OrderingTestBase
 
         int order = await OrderAsync(location, LocationOrderState.Pending);
         HeadOfficeOrderDetails before = await ReadOrderAsync(order);
-        Assert.Equal(new OrderProspect("12 Main Street", "Mary Walsh", "Pharmacy", null, false), before.Prospect);
+        Assert.Equal(new OrderProspect("Mary Walsh", "Pharmacy", null, false), before.Prospect);
+        Assert.Equal("12 Main Street", before.Address);
         Assert.True(Assert.Single((await Orders().ListAsync(LocationOrderState.Pending, null))!.Items).IsProspect);
         await AcceptDueAsync();
         await AcceptDueAsync();
@@ -165,6 +166,9 @@ public sealed class ProspectConversionTests : OrderingTestBase
         saved = await _prospects.CompleteAsync(Colm, id, 1, new ProspectDetails("12 Main Street", "Mary Walsh", _pharmacy));
         Assert.Equal(CompleteProspectStatus.Saved, saved.Status);
         Assert.Null((await _hub.FindAsync(location, Colm))!.Address);
+        HeadOfficeOrderDetails first = await ReadOrderAsync(
+            await _db.LocationOrders.Where(o => o.LocationId == location).Select(o => o.Id).SingleAsync());
+        Assert.Equal((null, true), (first.Address, first.Prospect!.IsFirstOrder));
         var now = await _db.Locations.AsNoTracking().Where(l => l.Id == location).Select(l => new { l.TypeId, l.MainContact!.Name }).SingleAsync();
         Assert.Equal((_pharmacy, "Mary Walsh"), (now.TypeId, now.Name));
     }
