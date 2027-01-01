@@ -33,6 +33,8 @@ public static class TabletServices
         services.AddSingleton(new WorkFiles<CapturedCall>(settings, "calls", TabletJson.Default.CapturedCall));
         services.AddSingleton(new WorkFiles<CapturedOrder>(settings, "orders", TabletJson.Default.CapturedOrder));
         services.AddSingleton(new WorkFiles<CapturedLead>(settings, "leads", TabletJson.Default.CapturedLead));
+        services.AddSingleton(new WorkFiles<CapturedLeadUpdate>(
+            settings, "lead-updates", TabletJson.Default.CapturedLeadUpdate));
         services.AddSingleton(new WorkFiles<CapturedProspect>(settings, "prospects", TabletJson.Default.CapturedProspect));
         services.AddSingleton(new WorkFiles<CapturedPosition>(settings, "positions", TabletJson.Default.CapturedPosition));
         services.AddSingleton(new WorkFiles<CapturedMove>(settings, "moves", TabletJson.Default.CapturedMove));
@@ -44,6 +46,7 @@ public static class TabletServices
         services.AddSingleton<CallBook>();
         services.AddSingleton<OrderBook>();
         services.AddSingleton<LeadBook>();
+        services.AddSingleton<LeadUpdateBook>();
         services.AddSingleton<ProspectBook>();
         services.AddSingleton<PositionBook>();
         services.AddSingleton<MoveBook>();

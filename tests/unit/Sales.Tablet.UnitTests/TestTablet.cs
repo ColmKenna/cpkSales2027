@@ -243,7 +243,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                 return answer;
             case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
                 return await SaveOrderAsync(request, cancellationToken);
-            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions" or "visit-moves" or "sequence"
+            case { } address when Path.GetFileName(address) is "leads" or "lead-updates" or "prospects" or "positions" or "visit-moves" or "sequence"
                 or "captured-branch-orders":
                 return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
             case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):

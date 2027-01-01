@@ -55,6 +55,25 @@ internal enum CaptureLeadStatus
 
 internal readonly record struct CaptureLeadResult(CaptureLeadStatus Status, int? LeadId = null);
 
+/// <summary>That a rep followed up or closed a lead with a tablet, already checked by <see cref="LeadEndpoints" />.</summary>
+/// <param name="LeadSubmissionId">See <see cref="Lead.SubmissionId" />. The tablet can have captured the lead itself.</param>
+/// <param name="ClosedReason">Why they closed it, or null when they followed it up.</param>
+internal sealed record LeadUpdate(Guid LeadSubmissionId, string? ClosedReason, OfflineCapture Captured);
+
+internal enum UpdateLeadStatus
+{
+    Saved,
+
+    /// <summary>The snapshot that the update names is not the rep's.</summary>
+    NotInSnapshot,
+
+    /// <summary>The rep has no such lead.</summary>
+    NotFound
+}
+
+/// <param name="Saved">Has a value when it was saved.</param>
+internal readonly record struct UpdateLeadResult(UpdateLeadStatus Status, SavedCapture? Saved = null);
+
 /// <param name="Lead">The lead as it is now, or null when the rep has no such lead.</param>
 /// <param name="IsSaved">False when the lead's state doesn't allow the change.</param>
 internal sealed record LeadChange(LeadSummary? Lead, bool IsSaved);
@@ -165,6 +184,36 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
             cancellationToken);
         LeadSummary? closed = await FindAsync(repId, id, cancellationToken);
         return new LeadChange(closed, closed?.ClosedReason == reason);
+    }
+
+    /// <summary>
+    ///     Saves that the rep followed up or closed a lead with a tablet, for the moment when they did. What they did last
+    ///     counts, so a lead that they followed up on the website since then stays open. Sending the same again changes
+    ///     nothing.
+    /// </summary>
+    public async Task<UpdateLeadResult> UpdateOfflineAsync(
+        string repId, LeadUpdate update, CancellationToken cancellationToken = default)
+    {
+        if (await db.FindCapturedAtAsync(
+                repId, update.Captured, locationId: null, timeProvider.GetUtcNow(), cancellationToken) is not { } at)
+            return new UpdateLeadResult(UpdateLeadStatus.NotInSnapshot);
+
+        IQueryable<Lead> lead = db.Leads.Where(l => l.RepId == repId && l.SubmissionId == update.LeadSubmissionId);
+        IQueryable<Lead> changing = lead.Where(l =>
+            l.ClosedAtUtc == null && l.ConvertedAtUtc == null && (l.FollowedUpAtUtc == null || l.FollowedUpAtUtc <= at));
+        if (update.ClosedReason is { } reason)
+            await changing.ExecuteUpdateAsync(
+                l => l.SetProperty(x => x.ClosedAtUtc, at).SetProperty(x => x.ClosedReason, reason), cancellationToken);
+        else
+            await changing.ExecuteUpdateAsync(l => l.SetProperty(x => x.FollowedUpAtUtc, at), cancellationToken);
+
+        if (await lead.AsNoTracking().SingleOrDefaultAsync(cancellationToken) is not { } now)
+            return new UpdateLeadResult(UpdateLeadStatus.NotFound);
+
+        bool isOpen = now is { ClosedAtUtc: null, ConvertedAtUtc: null };
+        bool counts = update.ClosedReason is null ? now.FollowedUpAtUtc >= at : now.ClosedReason == update.ClosedReason;
+        return new UpdateLeadResult(UpdateLeadStatus.Saved, new SavedCapture(
+            now.Id, counts ? [] : [isOpen ? CaptureChange.LeadFollowedUp : CaptureChange.LeadSettled]));
     }
 
     /// <summary>

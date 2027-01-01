@@ -36,7 +36,7 @@ public sealed record UploadResult(
 /// <param name="Changes">
 ///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
 ///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled, CannotInvite,
-///     SequencedLater or DayPassed. It was saved all the same.
+///     SequencedLater, DayPassed or LeadFollowedUp. It was saved all the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
@@ -61,6 +61,8 @@ public sealed record SentWork(int Id, string[] Changes)
         "VisitSettled" when kind == "Visit move" => "The visit had been made or missed already, so it did not move.",
         "VisitSettled" => "The one-off or campaign visit had been made, missed or cancelled already, so this Call did not complete it.",
         "OverFreeAllowance" => "With this Order you have given more free of charge this month than you may, because something else used your allowance since your Sync. The Order is saved all the same. Tell your Sales Manager.",
+        "LeadSettled" when kind == "Lead update" => "This Lead had been archived or had become a Prospect already, so this changed nothing.",
+        "LeadFollowedUp" => "You followed up this Lead on the website after you archived it here, so it stays open.",
         "LeadSettled" => "The Lead had been closed or converted already, or never arrived. The Prospect is saved without it.",
         "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
         "VisitMovedLater" => "You chose another day for this visit on the website after this, so that one counts.",

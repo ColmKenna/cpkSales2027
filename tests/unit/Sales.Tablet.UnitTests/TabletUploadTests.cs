@@ -51,21 +51,22 @@ public sealed class TabletUploadTests : TabletTestBase
             await Day.Positions.TakeAsync(Snapshot, shop, new ReadPositionDto(52.9, -6.2, 12));
             await Day.Calls.FinishAsync(call);
             await Day.Leads.FinishAsync(lead);
+            await Day.LeadUpdates.SaveAsync(Snapshot, Snapshot.Leads[0]);
             await Day.Moves.MoveAsync(Snapshot, Day.Today, shop, new VisitStopDto(1, null), Day.Today, Day.Today.AddDays(1));
         });
-        Assert.Equal(7, Day.Unsent.Length);
+        Assert.Equal(8, Day.Unsent.Length);
         HoldUploads();
 
         Task sync = OnScreenAsync(Day.SyncAsync);
 
         await AnswerStageAsync("visit-moves", "leads");
-        await AnswerStageAsync("calls", "prospects");
+        await AnswerStageAsync("calls", "lead-updates", "prospects");
         await AnswerStageAsync("captured-orders", "captured-branch-orders", "positions");
         await sync;
         Assert.Empty(_held);
         Assert.Empty(Day.Unsent);
         Assert.Contains(
-            "1 Call, 1 Order, 1 Multi-branch order, 1 Lead, 1 Prospect, 1 Position and 1 Visit move sent.", Day.Message!.Text);
+            "1 Call, 1 Order, 1 Multi-branch order, 1 Lead, 1 Lead update, 1 Prospect, 1 Position and 1 Visit move sent.", Day.Message!.Text);
 
         async Task AnswerStageAsync(params string[] kinds)
         {
@@ -401,8 +402,11 @@ public sealed class TabletUploadTests : TabletTestBase
         return await held.Answered;
     };
 
+    /// <summary>The id of what is sent. What a rep did with a Lead has none: the server tells a repeat by what it says.</summary>
     private static async Task<Guid> SubmissionOfAsync(HttpRequestMessage request) =>
-        JsonElement.Parse(await request.Content!.ReadAsStringAsync()).GetProperty("submissionId").GetGuid();
+        JsonElement.Parse(await request.Content!.ReadAsStringAsync()).TryGetProperty("submissionId", out JsonElement id)
+            ? id.GetGuid()
+            : Guid.Empty;
 
     private async Task<HeldUpload[]> TakeHeldAsync(int count)
     {

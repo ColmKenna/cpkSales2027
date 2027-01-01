@@ -9,6 +9,10 @@
     {
         @:The Prospect that you saved from this Lead stays.
     }
+    else if (Work is CapturedLeadUpdate { IsArchived: true })
+    {
+        @:The Lead is then open again.
+    }
     <div class="actions">
         <button type="button" class="btn btn-primary" @onclick="DeleteAsync">Delete the @Work.Kind</button>
         <button type="button" class="btn btn-secondary" @onclick="Keep">Keep it</button>

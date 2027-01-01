@@ -1,8 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using Sales.Api.Auth;
 using Sales.Api.Data;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.Tablet;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.UnitTests;
 
@@ -118,6 +122,85 @@ public sealed class LeadStoreTests : OrderingTestBase
     }
 
     [Fact]
+    public async Task Should_CountFromWhenTheRepFollowedUp_When_ATabletSendsItLater()
+    {
+        (LeadEntry entry, Guid snapshot) = await AddLeadOnTabletAsync();
+        _clock.Advance(TimeSpan.FromDays(20));
+        DateTimeOffset followedUp = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromDays(1));
+        LeadUpdate update = new(entry.SubmissionId, null, new OfflineCapture(snapshot, followedUp));
+
+        UpdateLeadResult first = await _store.UpdateOfflineAsync(Colm, update);
+        UpdateLeadResult again = await _store.UpdateOfflineAsync(Colm, update);
+
+        Assert.Empty(first.Saved!.Changes);
+        Assert.Equal((first.Saved.Id, 0), (again.Saved!.Id, again.Saved.Changes.Count));
+        Lead saved = await _db.Leads.AsNoTracking().SingleAsync();
+        Assert.Equal((followedUp, null), (saved.FollowedUpAtUtc, saved.ClosedAtUtc));
+
+        // One that arrives late does not hide a later one.
+        await _store.FollowUpAsync(Colm, saved.Id);
+        Assert.Empty((await _store.UpdateOfflineAsync(Colm, update)).Saved!.Changes);
+        Assert.Equal(_clock.GetUtcNow(), (await _db.Leads.AsNoTracking().SingleAsync()).FollowedUpAtUtc);
+    }
+
+    [Fact]
+    public async Task Should_CloseTheLeadOnceForWhenTheRepDid_When_ATabletSendsItLater()
+    {
+        (LeadEntry entry, Guid snapshot) = await AddLeadOnTabletAsync();
+        _clock.Advance(TimeSpan.FromHours(2));
+        DateTimeOffset closed = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromDays(1));
+        LeadUpdate update = new(entry.SubmissionId, "Unit never opened", new OfflineCapture(snapshot, closed));
+
+        Assert.Empty((await _store.UpdateOfflineAsync(Colm, update)).Saved!.Changes);
+        Assert.Empty((await _store.UpdateOfflineAsync(Colm, update)).Saved!.Changes);
+        Assert.Equal(
+            [CaptureChange.LeadSettled],
+            (await _store.UpdateOfflineAsync(Colm, update with { ClosedReason = "Now a bank" })).Saved!.Changes);
+        Assert.Equal(
+            [CaptureChange.LeadSettled],
+            (await _store.UpdateOfflineAsync(Colm, update with { ClosedReason = null })).Saved!.Changes);
+
+        Lead saved = await _db.Leads.AsNoTracking().SingleAsync();
+        Assert.Equal((closed, "Unit never opened", null), (saved.ClosedAtUtc, saved.ClosedReason, saved.FollowedUpAtUtc));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_KeepWhatCameLater_When_ATabletClosesALeadThatWentOn(bool isConverted)
+    {
+        (LeadEntry entry, Guid snapshot) = await AddLeadOnTabletAsync();
+        DateTimeOffset closed = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromHours(1));
+        int id = (await _db.Leads.AsNoTracking().SingleAsync()).Id;
+        if (isConverted)
+            await _db.Leads.ExecuteUpdateAsync(lead => lead.SetProperty(l => l.ConvertedAtUtc, _clock.GetUtcNow()));
+        else
+            await _store.FollowUpAsync(Colm, id);
+
+        UpdateLeadResult result = await _store.UpdateOfflineAsync(
+            Colm, new LeadUpdate(entry.SubmissionId, "Unit never opened", new OfflineCapture(snapshot, closed)));
+
+        Assert.Equal([isConverted ? CaptureChange.LeadSettled : CaptureChange.LeadFollowedUp], result.Saved!.Changes);
+        Assert.Null((await _db.Leads.AsNoTracking().SingleAsync()).ClosedAtUtc);
+    }
+
+    [Fact]
+    public async Task Should_ChangeNothing_When_TheLeadOrTheSnapshotOfAnUpdateIsNotTheReps()
+    {
+        (LeadEntry entry, Guid snapshot) = await AddLeadOnTabletAsync();
+        LeadUpdate update = new(entry.SubmissionId, "Mine now", new OfflineCapture(snapshot, _clock.GetUtcNow()));
+
+        Assert.Equal(UpdateLeadStatus.NotInSnapshot, (await _store.UpdateOfflineAsync("rep-aoife", update)).Status);
+        Assert.Equal(
+            UpdateLeadStatus.NotFound,
+            (await _store.UpdateOfflineAsync(Colm, update with { LeadSubmissionId = Guid.NewGuid() })).Status);
+        Assert.Null((await _db.Leads.AsNoTracking().SingleAsync()).ClosedAtUtc);
+    }
+
+    [Fact]
     public async Task Should_RefuseTheChange_When_TheLeadIsScheduledOrAnotherReps()
     {
         LeadSummary scheduled = (await _store.CaptureAsync(Colm, Entry(Oct(10))))!;
@@ -134,6 +217,18 @@ public sealed class LeadStoreTests : OrderingTestBase
         new(db, _clock, Options.Create(new LeadOptions { StaleAfterWeeks = 3 }));
 
     private static DateOnly Oct(int day) => new(2026, 10, day);
+
+    /// <summary>A lead of Colm's, and the id of a snapshot that a tablet of theirs took at the same moment.</summary>
+    private async Task<(LeadEntry Lead, Guid Snapshot)> AddLeadOnTabletAsync()
+    {
+        LeadEntry entry = Entry();
+        await _store.CaptureAsync(Colm, entry);
+        await new RepStore(_db).SaveAsync(new StaffMember(Colm, "Colm", null));
+        var snapshot = new RepSnapshot { Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = [] };
+        _db.RepSnapshots.Add(snapshot);
+        await _db.SaveChangesAsync();
+        return (entry, snapshot.Id);
+    }
 
     private static LeadEntry Entry(DateOnly? actionableFrom = null) =>
         new(Guid.NewGuid(), "New chemist, Main Street Arklow", "Mentioned by Murphy's Rathdrum", actionableFrom);

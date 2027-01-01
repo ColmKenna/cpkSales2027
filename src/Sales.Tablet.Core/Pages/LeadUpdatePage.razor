@@ -1,0 +1,37 @@
+@page "/lead-updates/{Id:guid}"
+@inherits DayView
+
+@if (Day.LeadUpdates.Find(Id) is not { } update)
+{
+    <ScreenHeading Text="Lead update not on this tablet" />
+    <p>A Lead update stays here for a week after it was sent. <a href="leads">See your Leads</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="leads">Leads and Prospects</a>
+        <span aria-current="page">@update.Title</span>
+    </nav>
+    <ScreenHeading Text="@update.Title" />
+    <WorkActions @key="update.Id" Work="update" />
+    <section class="card">
+        <h2>Details</h2>
+        <dl class="summary">
+            <dt>Lead</dt>
+            <dd>@update.Description</dd>
+            @if (update.ClosedReason is { } reason)
+            {
+                <dt>Reason</dt>
+                <dd>@reason</dd>
+            }
+            <dt>Recorded</dt>
+            <dd>@WorkText.Format(update.SavedAt ?? update.StartedAt)</dd>
+        </dl>
+    </section>
+    <p><a href="leads">See your Leads</a></p>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

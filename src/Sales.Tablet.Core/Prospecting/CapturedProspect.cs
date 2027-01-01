@@ -50,6 +50,9 @@ public sealed class CapturedProspect : CapturedWork
     [JsonIgnore] public override string Page => $"prospects/{Id}";
     [JsonIgnore] internal override string WebsitePage => $"rep/prospects/{ServerId}";
 
+    /// <summary>It goes after what the rep did with its Lead before they visited it.</summary>
+    [JsonIgnore] internal override object Queue => LeadId ?? Id;
+
     /// <summary>What keeps it from being saved, by the field that it is about. The rules are the website's.</summary>
     public Dictionary<string, string> FindProblems()
     {

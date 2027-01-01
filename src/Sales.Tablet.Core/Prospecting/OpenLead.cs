@@ -21,10 +21,10 @@ public sealed record OpenLead(
     /// <summary>Whether the rep has to wait before they can visit it.</summary>
     public bool IsScheduledOn(DateOnly today) => ActionableFrom > today;
 
-    /// <summary>Such as "No activity for 9 weeks". Null unless it is Stale.</summary>
+    /// <summary>Such as "No activity for 9 weeks — follow up or archive". Null unless it is Stale.</summary>
     [JsonIgnore]
     public string? StaleText =>
-        WeeksQuiet is { } weeks ? $"No activity for {weeks} {(weeks == 1 ? "week" : "weeks")}" : null;
+        WeeksQuiet is { } weeks ? $"No activity for {weeks} {(weeks == 1 ? "week" : "weeks")} — follow up or archive" : null;
 
     /// <summary>Such as "Actionable from Mon 1 Feb 2027 · Added Sat 26 Dec 2026".</summary>
     [JsonIgnore]

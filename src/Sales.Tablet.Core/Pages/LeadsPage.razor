@@ -5,15 +5,19 @@
 @{
     CapturedWork[] unfinished = [.. Day.Work.Where(item => item is CapturedLead or CapturedProspect && item.State == WorkState.InProgress)];
     CapturedWork[] prospects = [.. Day.Prospects.All.Where(prospect => prospect.State != WorkState.InProgress)];
-    ILookup<bool, OpenLead> leads = Day.Leads.FindOpen(Day.Snapshot!).ToLookup(lead => lead.IsScheduledOn(Day.Today));
-    OpenLead[] open = [.. leads[false]];
+    ILookup<bool, OpenLead> leads = Day.OpenLeads.ToLookup(lead => lead.IsScheduledOn(Day.Today));
+    OpenLead[] open = [.. leads[false].OrderByDescending(lead => lead.WeeksQuiet ?? 0)];
     OpenLead[] scheduled = [.. leads[true].OrderBy(lead => lead.ActionableFrom)];
 }
 <nav class="path" aria-label="Breadcrumb">
     <a href="">Home</a>
     <span aria-current="page">Leads and Prospects</span>
 </nav>
-<ScreenHeading Text="Leads and Prospects" />
+<ScreenHeading @ref="_heading" Text="Leads and Prospects" />
+@if (_message is not null && _announcedOn == Day.Snapshot)
+{
+    <div class="alert alert-success" id="lead-changed" role="status">@_message @(Day.LeadUpdates.Unsent.Any() ? "It is saved on this tablet, and goes at your next Sync." : null)</div>
+}
 <p class="actions">
     <button type="button" class="btn btn-primary" @onclick="() => Navigation.NavigateTo(Day.Leads.Start(Day.Snapshot!).Page)">Add a Lead</button>
     <button type="button" class="btn btn-secondary" @onclick="() => Navigation.NavigateTo(Day.Prospects.Start(Day.Snapshot!).Page)">New Prospect</button>
@@ -25,14 +29,30 @@
     {
         <p>You have no Leads to visit.</p>
     }
-    <LeadList Leads="open" />
+    <LeadList Leads="open" Changed="AnnounceAsync" />
 </section>
 @if (scheduled.Length > 0)
 {
     <section class="card" id="scheduled-leads">
         <h2>Scheduled Leads (@scheduled.Length)</h2>
-        <LeadList Leads="scheduled" />
+        <LeadList Leads="scheduled" Changed="AnnounceAsync" />
     </section>
 }
 <WorkList Title="Prospects from this tablet" Items="prospects" />
-<p>To follow up or archive a Lead, or to see your other Prospects, use the website.</p>
+<p>To see your Dead and Converted Leads, or your other Prospects, use the website.</p>
+
+@code {
+    private ScreenHeading _heading = null!;
+    private string? _message;
+
+    /// <summary>The snapshot when the message was true. A Sync sends what it is about.</summary>
+    private RepSnapshot? _announcedOn;
+
+    private async Task AnnounceAsync(string message)
+    {
+        (_message, _announcedOn) = (message, Day.Snapshot);
+
+        // The Lead has left the list or is somewhere else in it.
+        await _heading.FocusAsync();
+    }
+}

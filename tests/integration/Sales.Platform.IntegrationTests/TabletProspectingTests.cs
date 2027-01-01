@@ -95,6 +95,56 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains("Dead (1)</h2>", await browser.GetStringAsync("/rep/leads?show=dead"));
     }
 
+    [Fact]
+    public async Task Should_CloseTheLeadWithItsReason_When_TheRepCapturedFollowedUpAndArchivedItOffline()
+    {
+        (StaffSite.Account rep, _, string town) = await AddTownAsync();
+        RepSnapshot day = await site.DownloadAsync(rep);
+        CapturedLead lead = await SaveLeadAsync(day, $"New unit, {town}");
+        LeadUpdateBook updates = LeadUpdates();
+        Assert.True(await updates.SaveAsync(day, lead.ToOpen()));
+        Assert.True(await updates.SaveAsync(day, lead.ToOpen(), "Unit never opened"));
+        CapturedLeadUpdate[] inOrder = [.. updates.All.OrderBy(update => update.SavedAt)];
+        Assert.Equal([false, true], inOrder.Select(update => update.IsArchived));
+
+        // The server can't know the Lead before it has it.
+        Assert.Equal((int)HttpStatusCode.NotFound, (await site.SendAsync(inOrder[0], rep)).RefusedWith);
+        int id = (await site.SendAcceptedAsync(lead, rep)).Id;
+        foreach (CapturedLeadUpdate update in inOrder.Append(inOrder[1]))
+        {
+            SentWork sent = await site.SendAcceptedAsync(update, rep);
+            Assert.Equal((id, 0), (sent.Id, sent.Changes.Length));
+        }
+
+        using HttpClient browser = site.Browser(rep);
+        string dead = await browser.GetStringAsync("/rep/leads?show=dead");
+        Assert.Contains("Dead (1)</h2>", dead);
+        Assert.Contains("Unit never opened", dead);
+        Assert.Empty((await site.DownloadAsync(rep)).Leads);
+    }
+
+    [Fact]
+    public async Task Should_SayWhatCountsInstead_When_TheRepDidSomethingElseWithTheLeadOnTheWebsite()
+    {
+        (StaffSite.Account rep, _, string town) = await AddTownAsync();
+        int leadId = (await site.SendAcceptedAsync(
+            await SaveLeadAsync(await site.DownloadAsync(rep), $"New unit, {town}"), rep)).Id;
+        RepSnapshot day = await site.DownloadAsync(rep);
+        LeadUpdateBook updates = LeadUpdates();
+        Assert.True(await updates.SaveAsync(day, Assert.Single(day.Leads), "Unit never opened"));
+        CapturedLeadUpdate archived = Assert.Single(updates.All);
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        LeadStore leads = scope.ServiceProvider.GetRequiredService<LeadStore>();
+        await leads.FollowUpAsync(rep.Subject, leadId);
+
+        Assert.Equal(["LeadFollowedUp"], (await site.SendAcceptedAsync(archived, rep)).Changes);
+        Assert.Single((await site.DownloadAsync(rep)).Leads);
+        await leads.CloseAsync(rep.Subject, leadId, "Now a bank");
+
+        Assert.Equal(["LeadSettled"], (await site.SendAcceptedAsync(archived, rep)).Changes);
+        Assert.NotEqual(SentWork.Describe("LeadSettled", "Prospect"), SentWork.Describe("LeadSettled", archived.Kind));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -242,6 +292,11 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
 
     private LeadBook Leads() => new(
         new WorkFiles<CapturedLead>(RepTablet.Settings(_folder), "leads", TabletJson.Default.CapturedLead),
+        TimeProvider.System);
+
+    private LeadUpdateBook LeadUpdates() => new(
+        new WorkFiles<CapturedLeadUpdate>(
+            RepTablet.Settings(_folder), "lead-updates", TabletJson.Default.CapturedLeadUpdate),
         TimeProvider.System);
 
     private ProspectBook Prospects() => new(

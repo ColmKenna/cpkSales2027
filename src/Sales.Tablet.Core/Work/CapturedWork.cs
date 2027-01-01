@@ -107,6 +107,10 @@ public abstract class CapturedWork
         _ => MayHaveArrived ? "Ready to send. The last try was interrupted" : "Ready to send"
     };
 
+    /// <summary>Names this to something that waits for it, such as "the Lead that it comes from".</summary>
+    internal string DescribeWaiting(CapturedWork work) =>
+        $"the {Kind} that it {(work.Kind == "Prospect" ? "comes from" : "is for")}";
+
     /// <summary>What the server is asked to save, and at which of the reps' addresses.</summary>
     internal abstract (string Path, JsonContent Content) ToRequest();
 
@@ -116,7 +120,10 @@ public abstract class CapturedWork
 
     /// <summary>What a rep can record here, in the order in which it is counted.</summary>
     private static readonly string[] Kinds =
-        ["Call", "Order", "Multi-branch order", "Lead", "Prospect", "Position", "Visit move", "Visit sequence", "Invitation"];
+    [
+        "Call", "Order", "Multi-branch order", "Lead", "Lead update", "Prospect", "Position", "Visit move",
+        "Visit sequence", "Invitation"
+    ];
 
     /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>
     internal static string Count(IEnumerable<CapturedWork> work) =>

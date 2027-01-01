@@ -107,7 +107,7 @@ internal enum CaptureChange
 
     /// <summary>
     ///     The prospect does not come from the lead that the rep visited, because that was closed or converted already, or
-    ///     never arrived.
+    ///     never arrived. Or the rep followed up or closed a lead that was closed or converted already.
     /// </summary>
     LeadSettled,
 
@@ -135,7 +135,10 @@ internal enum CaptureChange
     SequencedLater,
 
     /// <summary>The day that the rep put in sequence is not today any more, so there is nothing to change.</summary>
-    DayPassed
+    DayPassed,
+
+    /// <summary>The rep followed up the lead on the website after they closed it here, so it stays open.</summary>
+    LeadFollowedUp
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
