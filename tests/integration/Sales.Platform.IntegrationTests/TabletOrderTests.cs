@@ -69,6 +69,46 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
             (await site.DownloadAsync(rep)).FindLocation(location)!.RecentOrders);
         Assert.Equal((sent.Id, "Pending", null, 62m), (recent.Id, recent.State, recent.TakenBy, recent.Total));
         Assert.Equal(2, recent.Lines.Length);
+        Assert.Equal((5m, true, "Deliver to the back door."), (recent.OfferDiscount, recent.IsFlagged, recent.FlagNote));
+        var lowered = recent.Lines.Single(line => line.ProductId == products[1]).Override!;
+        Assert.Equal((4m, RepTablet.Reason), (lowered.InsteadOf, lowered.Reason));
+    }
+
+    [Fact]
+    public async Task Should_BringBackWhatBecameOfAnOrder_When_TheRepSyncsAgain()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid[] products = await site.AddProductsAsync($"Balm {location}", $"Gauze {location}");
+        RepSnapshot day = await site.DownloadAsync(rep);
+        int accepted = (await site.SendAcceptedAsync(day.TakeOrder(location, [new(products[0], 6m), new(products[1], 2m)]), rep)).Id;
+        int rejected = (await site.SendAcceptedAsync(day.TakeOrder(location, [new(products[0], 1m)]), rep)).Id;
+        DateOnly today = RepTablet.Today;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            await site.WithDbAsync(db => db.LocationOrders.Where(order => order.Id == accepted).ExecuteUpdateAsync(order => order
+                .SetProperty(o => o.State, LocationOrderState.Accepted).SetProperty(o => o.AcceptedAtUtc, DateTimeOffset.UtcNow)));
+            await scope.ServiceProvider.GetRequiredService<DespatchStore>().RecordAsync(accepted, "office", new NewDespatch(
+                Guid.NewGuid(), await RevisionOfAsync(accepted), today, [new DespatchEntry(products[0], 4m)]));
+            var holds = scope.ServiceProvider.GetRequiredService<OrderHoldStore>();
+            await holds.HoldAsync(rejected, "office", await RevisionOfAsync(rejected), "Check their credit");
+            await holds.RejectAsync(rejected, "office", await RevisionOfAsync(rejected), "Their account is closed");
+        }
+
+        SnapshotOrder[] recent = (await site.DownloadAsync(rep)).FindLocation(location)!.RecentOrders;
+
+        SnapshotOrder refused = recent.Single(order => order.Id == rejected);
+        Assert.Equal(("Rejected", "Their account is closed"), (refused.StateName, refused.RejectionReason));
+        Assert.NotNull(refused.RejectedAt);
+        SnapshotOrder sent = recent.Single(order => order.Id == accepted);
+        Assert.Equal("Accepted, partly despatched", sent.StateName);
+        Assert.NotNull(sent.AcceptedAt);
+        Assert.Equal(
+            [(today, 4m)],
+            sent.Lines.Single(line => line.ProductId == products[0]).Despatches.Select(despatch => (despatch.On, despatch.Quantity)));
+        Assert.Empty(sent.Lines.Single(line => line.ProductId == products[1]).Despatches);
+
+        Task<int> RevisionOfAsync(int order) =>
+            site.WithDbAsync(db => db.LocationOrders.Where(o => o.Id == order).Select(o => o.Revision).SingleAsync());
     }
 
     [Fact]

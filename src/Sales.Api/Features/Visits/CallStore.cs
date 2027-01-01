@@ -129,11 +129,15 @@ internal enum CaptureChange
     /// <summary>Some of the branches that a multi-branch order is for are closed for good or left the chain.</summary>
     BranchesLeft,
 
-    /// <summary>The customer's request for another invitation was answered already, so none was sent for this.</summary>
+    /// <summary>
+    ///     The customer's request for another invitation was answered already, so none was sent for this. Or the contact had an
+    ///     account or a request for one already.
+    /// </summary>
     RequestSettled,
 
     /// <summary>
-    ///     No invitation was sent, because the location is not the rep's or is closed for good, or the contact left it.
+    ///     No invitation was sent, because the location is not the rep's or is closed for good, or the contact left it. Or no
+    ///     account was requested, because the location is closed for good or the contact can't order there.
     /// </summary>
     CannotInvite,
 

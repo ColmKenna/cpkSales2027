@@ -1,0 +1,35 @@
+@page "/account-requests/{Id:guid}"
+@inherits DayView
+
+@if (Day.AccountRequests.Find(Id) is not { } request)
+{
+    <ScreenHeading Text="Account request not on this tablet" />
+    <p>A request stays here for a week after it was sent. <a href="">Home</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <span aria-current="page">@request.Title</span>
+    </nav>
+    <ScreenHeading Text="@request.Title" />
+    <p><LocationLink Id="request.LocationId" Name="@request.Location" />, @request.Place</p>
+    <WorkActions @key="request.Id" Work="request" />
+    <SnapshotNotices Work="request" />
+    <section class="card">
+        <h2>Details</h2>
+        <dl class="summary">
+            <dt>Contact</dt>
+            <dd>@request.Name</dd>
+            <dt>Email</dt>
+            <dd class="typed">@request.Email</dd>
+            <dt>Requested</dt>
+            <dd>@WorkText.Format(request.SavedAt ?? request.StartedAt)</dd>
+        </dl>
+        <p>A Sales Manager approves the account, and then the contact gets an invitation by email. The answer is in Customer requests on Home.@(request.CanDelete ? " To use another address, delete this and request the account again from the Location." : null)</p>
+    </section>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

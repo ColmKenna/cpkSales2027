@@ -184,6 +184,97 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhatBecameOfEachRecord_When_TheLocationHasRecentOnes()
+    {
+        int town = await _geography.AddTownAsync("Arklow");
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Town, town), Colm, "manager", [new ExpectedMove(null, 1)]));
+        var catalog = new CatalogStore(_db, _clock);
+        Guid balm = (await catalog.TryAddAsync("BAL-1", "Balm", 10m)).Item!.Id;
+        Guid secret = (await catalog.TryAddAsync("SEC-1", "Secret", 10m)).Item!.Id;
+        var group = new RestrictionGroup { Name = "Private", NormalizedName = "PRIVATE" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        await new ProductStore(_db, _clock).SetRestrictionGroupAsync(secret, group.Id);
+        LocationOrder first = Order(1, 6m), second = Order(2, 4m);
+        first.NotSuppliedLines.Add(new NotSuppliedLine
+        {
+            ProductId = secret, IsReward = true, Quantity = 2m, Unit = UnitOfMeasure.Each, UnitPrice = 0m,
+            Reason = NotSuppliedReason.Retired, RemovedAtUtc = Morning
+        });
+        var visit = new VisitDue
+        {
+            LocationId = shop, IsOneOff = true, StartsOn = _calendar.Today, EndsOn = _calendar.Today, State = VisitDueState.Open
+        };
+        _db.VisitRequests.Add(new VisitRequest
+        {
+            Visit = visit, Key = Guid.NewGuid(), Reason = null, ReasonTypeId = null, SuggestedOn = null, Minutes = null,
+            CreatedById = "manager", CreatedAtUtc = Morning
+        });
+        await _db.SaveChangesAsync();
+        _db.Calls.Add(new Call
+        {
+            SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = Colm.Id, Channel = CallChannel.InPerson,
+            CapturedAtUtc = Morning, OneOffVisitId = visit.Id
+        });
+        await _db.SaveChangesAsync();
+        var despatches = new DespatchStore(_db, _calendar, _clock);
+        await SendAsync(first, 0, 2m);
+        await SendAsync(first, 1, 1m);
+        await SendAsync(second, 0, 4m);
+
+        SnapshotLocation location = Assert.Single((await CreateSnapshotStore().TakeAsync(Colm)).Locations);
+
+        // Each Order has only its own despatches, and the free piece is sent after those that the Customer pays for.
+        Assert.Equal([second.Id, first.Id], location.RecentOrders.Select(order => order.Id));
+        Assert.Equal([DespatchProgress.Part, DespatchProgress.Part], location.RecentOrders.Select(order => order.Despatched));
+        SnapshotOrder order = location.RecentOrders[1];
+        Assert.Equal([(6m, 3m), (1m, 0m), (1m, 0m)], order.Lines.Select(line => (line.Quantity, line.Despatches.Sum(sent => sent.Quantity))));
+        Assert.Equal([4m, 0m, 0m], location.RecentOrders[0].Lines.Select(line => line.Despatches.Sum(sent => sent.Quantity)));
+        Assert.Equal([false, true, false], order.Lines.Select(line => line.IsReward));
+        Assert.Equal(Morning, order.AcceptedAt);
+
+        // The price counts for the total, but the reason can give away a product that the rep may not see.
+        Assert.Equal(
+            [new SavedOverride(10m, "Matched a rival"), null, new SavedOverride(10m, null)], order.Lines.Select(line => line.Override));
+        RepNotSuppliedLine missing = Assert.Single(order.NotSupplied);
+        Assert.Equal((secret, null, 2m, true), (missing.ProductId, missing.Product, missing.Quantity, missing.IsReward));
+        Assert.Empty(location.RecentOrders[0].NotSupplied);
+        OneOffSummary oneOff = Assert.Single(location.RecentCalls).OneOff!;
+        Assert.Equal((visit.Id, null), (oneOff.Id, oneOff.Reason));
+
+        LocationOrder Order(int minute, decimal quantity)
+        {
+            var added = new LocationOrder
+            {
+                LocationId = shop, RepId = Colm.Id, State = LocationOrderState.Accepted,
+                CapturedAtUtc = Morning.AddMinutes(minute), SubmittedAtUtc = Morning.AddMinutes(minute), AcceptedAtUtc = Morning,
+                Lines =
+                [
+                    Line(balm, quantity, "Matched a rival"),
+                    new LocationOrderLine { ProductId = balm, IsReward = true, Quantity = 1m, UnitPrice = 0m },
+                    Line(secret, 1m, "Secret was cheaper elsewhere")
+                ]
+            };
+            _db.LocationOrders.Add(added);
+            return added;
+        }
+
+        static LocationOrderLine Line(Guid product, decimal quantity, string reason) => new()
+        {
+            ProductId = product, Quantity = quantity, UnitPrice = 9m, PriceBeforeOverride = 10m, OverrideReason = reason
+        };
+
+        async Task SendAsync(LocationOrder sent, int revision, decimal quantity) => Assert.Equal(
+            RecordDespatchStatus.Done,
+            (await despatches.RecordAsync(sent.Id, "office", new NewDespatch(
+                Guid.NewGuid(), revision, _calendar.Today, [new DespatchEntry(balm, quantity)]))).Status);
+    }
+
+    [Fact]
     public async Task Should_GiveALocationItsOwnLevels_When_ItHasAThresholdOfItsOwn()
     {
         int town = await _geography.AddTownAsync("Arklow");

@@ -54,7 +54,14 @@ public sealed class RangeReviewTests(StaffSite site) : IClassFixture<StaffSite>
         (int everyday, int christmas, int summer) = await AddChainAsync(master, "Unavailable");
         await ProposeAsync(rep, master, everyday, summer);
         RepSnapshot day = await site.DownloadAsync(rep);
-        Assert.True(day.FindLocation(master)!.Chain!.ReviewedRanges.Single(range => range.Id == summer).IsWaiting);
+        SnapshotChain chain = day.FindLocation(master)!.Chain!;
+        Assert.True(chain.ReviewedRanges.Single(range => range.Id == summer).IsWaiting);
+        var waiting = Assert.Single(chain.Proposals);
+        Assert.Equal(
+            (null, "Unavailable summer", "Unavailable everyday"),
+            (waiting.RepName, Assert.Single(waiting.Assign), Assert.Single(waiting.Remove)));
+        var agreed = Assert.Single(chain.AllAgreedRanges!);
+        Assert.Equal((everyday, "Unavailable everyday", false, 1), (agreed.Id, agreed.Name, agreed.IsArchived, agreed.ProductCount));
         using HttpClient api = site.Api(rep);
         await AssertStatusAsync(HttpStatusCode.PreconditionFailed, SendAsync(before, christmas, "Assign"));
         await AssertStatusAsync(HttpStatusCode.PreconditionFailed, SendAsync(day, christmas, "Remove"));
@@ -215,6 +222,14 @@ public sealed class RangeReviewTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Add: Confirmed", call);
         Assert.Contains("Remove: Rejected", call);
         Assert.Contains("Reason: Contracted until year end", call);
+
+        // The tablet has the same with the chain's recent Calls.
+        var review = Assert.Single((await site.DownloadAsync(rep)).FindLocation(master)!.RecentCalls).RangeReview!;
+        Assert.Equal("Partly Confirmed", review.StatusText);
+        Assert.Equal(
+            [("Decided Christmas", "Add: Confirmed", null), ("Decided summer", "Add: Confirmed", null),
+                ("Decided everyday", "Remove: Rejected", "Contracted until year end")],
+            review.Changes.Select(change => (change.NameText, change.OutcomeText, change.RejectionReason)));
     }
 
     [Fact]

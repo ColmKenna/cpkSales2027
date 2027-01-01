@@ -209,11 +209,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     overflow-wrap: anywhere;
 }
 
-.day h4, .day p {
+.day h3, .day h4, .day p {
     margin: 0;
 }
 
-.day h4 {
+.day h3, .day h4 {
     font-size: 1rem;
 }
 

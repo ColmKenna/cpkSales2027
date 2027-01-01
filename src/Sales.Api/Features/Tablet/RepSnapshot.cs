@@ -137,6 +137,9 @@ internal sealed record SnapshotLocation(
     ///     at the prospect before. Null for any other location.
     /// </summary>
     public Guid? ProspectId { get; init; }
+
+    /// <summary>See <see cref="ContactAccounts.ReadContactAccountsByLocationAsync" />.</summary>
+    public IReadOnlyList<ContactAccount> Contacts { get; init; } = [];
 }
 
 /// <summary>The branches of a Master Location, and what they agreed to stock.</summary>
@@ -152,6 +155,15 @@ internal sealed record SnapshotChain(
 {
     /// <summary>The ranges the rep can review on a call, including changes awaiting Head Office.</summary>
     public IReadOnlyList<ReviewedRange> ReviewedRanges { get; init; } = [];
+
+    /// <summary>AgreedRanges and the archived ones, with when each was agreed. See <see cref="Chain.AgreedRanges" />.</summary>
+    public IReadOnlyList<ChainRange> AllAgreedRanges { get; init; } = [];
+
+    /// <summary>See <see cref="Chain.Proposals" />.</summary>
+    public IReadOnlyList<OpenRangeProposal> Proposals { get; init; } = [];
+
+    /// <summary>See <see cref="Chain.Orders" />.</summary>
+    public IReadOnlyList<ChainOrder> Orders { get; init; } = [];
 }
 
 /// <param name="ProductIds">Its products that are among the snapshot's.</param>
@@ -169,7 +181,21 @@ internal sealed record SnapshotCall(
     bool IsFollowUp,
     string? PitchNotes,
     IReadOnlyList<StockEntry> Stock,
-    IReadOnlyList<string> CompetitorNotes);
+    IReadOnlyList<string> CompetitorNotes)
+{
+    /// <summary>The one-off visit that the call was for, or null.</summary>
+    public OneOffSummary? OneOff { get; init; }
+
+    /// <summary>What the rep recorded about campaigns.</summary>
+    public IReadOnlyList<SnapshotOutcome> Outcomes { get; init; } = [];
+
+    /// <summary>What became of the range changes that it proposed, or null when there were none.</summary>
+    public SavedRangeReview? RangeReview { get; init; }
+}
+
+/// <summary>What a rep recorded on a call about a campaign.</summary>
+/// <param name="CompletedVisit">Whether the campaign's visit was made on this call.</param>
+internal sealed record SnapshotOutcome(string Campaign, string Outcome, bool CompletedVisit);
 
 /// <param name="At">When it was taken, in the reps' local time.</param>
 /// <param name="TakenBy">Who took it, or null when the reader did.</param>
@@ -180,9 +206,40 @@ internal sealed record SnapshotOrder(
     DateTimeOffset At,
     string? TakenBy,
     decimal Total,
-    IReadOnlyList<SnapshotOrderLine> Lines);
+    IReadOnlyList<SnapshotOrderLine> Lines)
+{
+    public DespatchProgress Despatched { get; init; }
+
+    /// <summary>The Master Location that ordered it for this branch, or null when the location did.</summary>
+    public string? OrderedBy { get; init; }
+
+    public DateTimeOffset? AcceptedAt { get; init; }
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>See <see cref="SavedOrderRecord.RejectionReason" />.</summary>
+    public string? RejectionReason { get; init; }
+
+    public bool IsFlagged { get; init; }
+    public string? FlagNote { get; init; }
+
+    /// <summary>What its offers take off together.</summary>
+    public decimal OfferDiscount { get; init; }
+
+    /// <summary>What was taken off at its cut-off. The snapshot names the products, so they have no name here.</summary>
+    public IReadOnlyList<RepNotSuppliedLine> NotSupplied { get; init; } = [];
+}
 
 /// <summary>A product that the reader may not see is not among the snapshot's.</summary>
 /// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
 internal sealed record SnapshotOrderLine(
-    Guid ProductId, decimal Quantity, UnitOfMeasure Unit, decimal UnitPrice, bool IsFree);
+    Guid ProductId, decimal Quantity, UnitOfMeasure Unit, decimal UnitPrice, bool IsFree)
+{
+    /// <summary>Whether it is the free reward of an offer. IsFree is then true too.</summary>
+    public bool IsReward { get; init; }
+
+    /// <summary>Null when the rep did not lower the price.</summary>
+    public SavedOverride? Override { get; init; }
+
+    /// <summary>What was sent of it, earliest first.</summary>
+    public IReadOnlyList<LineDespatch> Despatches { get; init; } = [];
+}

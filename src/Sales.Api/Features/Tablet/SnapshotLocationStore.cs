@@ -51,7 +51,7 @@ internal sealed class SnapshotLocationStore(
         IReadOnlyDictionary<int, SuggestedStock> suggested =
             await suggestions.ReadAtAsync(ids, repId, cancellationToken);
         ILookup<int, SnapshotCall> recent = await ReadRecentCallsAsync(ids, repId, cancellationToken);
-        ILookup<int, SnapshotOrder> recentOrders = await ReadRecentOrdersAsync(ids, repId, cancellationToken);
+        ILookup<int, SnapshotOrder> recentOrders = await ReadRecentOrdersAsync(ids, repId, visible, cancellationToken);
         ILookup<int, UsualQuantity> usual = await orders.ReadUsualQuantitiesAsync(ids, cancellationToken);
         IReadOnlyDictionary<int, RepPosition> taken = await positions.ReadLatestAsync(ids, repId, cancellationToken);
         (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
@@ -68,8 +68,12 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, RepBrand> brands = await ReadSpecialistBrandsAsync(
             ids, repId, [.. countable.SelectMany(product => product.SpecialistBrandIds)], cancellationToken);
 
+        ILookup<int, ContactAccount> contacts =
+            await db.ReadContactAccountsByLocationAsync(ids, repId, calendar.Now, cancellationToken);
+
         var data = new LocationSnapshotData(
-            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf, agreed, brands);
+            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf, agreed, brands,
+            contacts);
         return new SnapshotLocationsBatch(
             BuildSnapshotLocations(matches, details, data),
             levels,
@@ -171,7 +175,8 @@ internal sealed class SnapshotLocationStore(
                     ? [.. data.Agreed[master].Select(range => range.Id)]
                     : [],
                 SpecialistBrandIds = [.. data.SpecialistBrands[match.Id].Select(brand => brand.Id)],
-                ProspectId = detail.ProspectId
+                ProspectId = detail.ProspectId,
+                Contacts = [.. data.Contacts[match.Id]]
             };
         })
     ];
@@ -244,6 +249,10 @@ internal sealed class SnapshotLocationStore(
             .Select(order => order.MasterLocationId)
             .ToHashSetAsync(cancellationToken);
         ILookup<int, ChainBranch> branches = await chains.ReadBranchesByMasterAsync(masterIds, repId, cancellationToken);
+        ILookup<int, ChainRange> ranges = await chains.ReadAgreedByMasterAsync(masterIds, repId, cancellationToken);
+        ILookup<int, OpenRangeProposal> proposals =
+            await chains.ReadProposalsByMasterAsync(masterIds, repId, cancellationToken);
+        ILookup<int, ChainOrder> orders = await chains.ReadOrdersByMasterAsync(masterIds, repId, cancellationToken);
         Dictionary<int, SnapshotChain> chainOf = [];
         foreach ((int masterId, int count) in branchesOf)
         {
@@ -254,7 +263,10 @@ internal sealed class SnapshotLocationStore(
                 [.. agreed[masterId]],
                 started.Contains(masterId))
             {
-                ReviewedRanges = [.. reviews[masterId]]
+                ReviewedRanges = [.. reviews[masterId]],
+                AllAgreedRanges = [.. ranges[masterId]],
+                Proposals = [.. proposals[masterId]],
+                Orders = [.. orders[masterId]]
             };
         }
 
@@ -264,13 +276,14 @@ internal sealed class SnapshotLocationStore(
     private async Task<ILookup<int, SnapshotCall>> ReadRecentCallsAsync(
         int[] locationIds, string repId, CancellationToken cancellationToken)
     {
-        List<int> recent = await db.Locations.Where(l => locationIds.Contains(l.Id))
+        int[] recent = await db.Locations.Where(l => locationIds.Contains(l.Id))
             .SelectMany(l => db.Calls.Where(call => call.LocationId == l.Id)
                 .OrderByDescending(call => call.CapturedAtUtc)
                 .ThenByDescending(call => call.Id)
                 .Take(SnapshotStore.RecentCalls)
                 .Select(call => call.Id))
-            .ToListAsync(cancellationToken);
+            .ToArrayAsync(cancellationToken);
+        IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
         var rows = await db.Calls.AsNoTracking()
             .Where(call => recent.Contains(call.Id))
             .OrderByDescending(call => call.CapturedAtUtc)
@@ -284,6 +297,7 @@ internal sealed class SnapshotLocationStore(
                 call.RepId,
                 RepName = call.Rep.Name,
                 IsFollowUp = call.FollowUpOfId != null,
+                OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == call.OneOffVisitId),
                 call.PitchNotes,
                 Stock = call.StockLines.OrderBy(line => line.Product.Name).ThenBy(line => line.Product.Sku)
                     .Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit)).ToList(),
@@ -291,6 +305,9 @@ internal sealed class SnapshotLocationStore(
             })
             .AsSplitQuery()
             .ToListAsync(cancellationToken);
+        ILookup<int, SnapshotOutcome> outcomes = await ReadOutcomesAsync(recent, cancellationToken);
+        IReadOnlyDictionary<int, SavedRangeReview> reviews =
+            await SavedRangeReview.ReadByCallAsync(db, products.NameableTo(repId), recent, cancellationToken);
         return rows.ToLookup(call => call.LocationId, call => new SnapshotCall(
             call.Id,
             call.Channel,
@@ -299,20 +316,46 @@ internal sealed class SnapshotLocationStore(
             call.IsFollowUp,
             call.PitchNotes,
             call.Stock,
-            call.Notes));
+            call.Notes)
+        {
+            OneOff = call.OneOff,
+            Outcomes = [.. outcomes[call.Id]],
+            RangeReview = reviews.GetValueOrDefault(call.Id)
+        });
     }
 
-    private async Task<ILookup<int, SnapshotOrder>> ReadRecentOrdersAsync(
-        int[] locationIds, string repId, CancellationToken cancellationToken)
+    /// <summary>Reads what was recorded on calls about campaigns, first deadline first.</summary>
+    private async Task<ILookup<int, SnapshotOutcome>> ReadOutcomesAsync(int[] callIds, CancellationToken cancellationToken)
     {
-        List<int> recent = await db.Locations.Where(l => locationIds.Contains(l.Id))
+        IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
+        var rows = await (
+                from outcome in db.CallOutcomes.AsNoTracking()
+                where callIds.Contains(outcome.CallId)
+                join due in db.VisitDues on outcome.VisitDueId equals due.Id
+                join campaign in campaigns on due.CampaignId equals campaign.Id
+                join choice in db.CampaignOutcomes on outcome.OutcomeId equals choice.Id
+                orderby due.EndsOn, due.Id
+                select new
+                {
+                    outcome.CallId,
+                    Outcome = new SnapshotOutcome(campaign.Name, choice.Name, due.CallId == outcome.CallId)
+                })
+            .ToListAsync(cancellationToken);
+        return rows.ToLookup(row => row.CallId, row => row.Outcome);
+    }
+
+    /// <param name="visible">The products that the snapshot has.</param>
+    private async Task<ILookup<int, SnapshotOrder>> ReadRecentOrdersAsync(
+        int[] locationIds, string repId, HashSet<Guid> visible, CancellationToken cancellationToken)
+    {
+        int[] recent = await db.Locations.Where(l => locationIds.Contains(l.Id))
             .SelectMany(l => db.LocationOrders
                 .Where(order => order.LocationId == l.Id && order.State != LocationOrderState.Draft)
                 .OrderByDescending(order => order.CapturedAtUtc)
                 .ThenByDescending(order => order.Id)
                 .Take(SnapshotStore.RecentOrders)
                 .Select(order => order.Id))
-            .ToListAsync(cancellationToken);
+            .ToArrayAsync(cancellationToken);
         var rows = await db.LocationOrders.AsNoTracking()
             .Where(order => recent.Contains(order.Id))
             .OrderByDescending(order => order.CapturedAtUtc)
@@ -329,21 +372,62 @@ internal sealed class SnapshotLocationStore(
                     .OrderBy(line => line.Product.Name)
                     .ThenBy(line => line.Product.Sku)
                     .ThenBy(line => line.IsFree || line.IsReward)
-                    .Select(line => new SnapshotOrderLine(
-                        line.ProductId, line.Quantity, line.Unit, line.UnitPrice ?? 0m, line.IsFree || line.IsReward))
+                    .Select(line => new OrderedLine(
+                        line.ProductId, line.IsFree, line.Quantity, line.Unit, line.UnitPrice, line.PriceBeforeOverride,
+                        line.OverrideReason) { IsReward = line.IsReward })
                     .ToList(),
-                Discounts = order.Offers.Select(offer => offer.Discount).ToList()
+                Discounts = order.Offers.Select(offer => offer.Discount).ToList(),
+                order.Despatched,
+                OrderedBy = order.OrderedBy!.Name,
+                order.AcceptedAtUtc,
+                order.RejectedAtUtc,
+                order.RejectionReason,
+                order.IsFlagged,
+                order.FlagNote,
+                NotSupplied = order.NotSuppliedLines
+                    .OrderBy(line => line.Product.Name)
+                    .ThenBy(line => line.Product.Sku)
+                    .ThenBy(line => line.IsFree || line.IsReward)
+                    .Select(line => new RepNotSuppliedLine(line.ProductId, null, line.Quantity, line.Unit, line.Reason)
+                    {
+                        IsFree = line.IsFree, IsReward = line.IsReward
+                    })
+                    .ToList()
             })
             .AsSplitQuery()
             .ToListAsync(cancellationToken);
+        IReadOnlyDictionary<int, ILookup<Guid, LineDespatch>> despatches =
+            await DespatchStore.ReadByOrderAsync(db, recent, cancellationToken);
         return rows.ToLookup(order => order.LocationId, order => new SnapshotOrder(
             order.Id,
             order.State,
             BusinessCalendar.ToLocal(order.CapturedAtUtc),
             order.RepId == repId ? null : order.TakenBy,
-            order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice)) - order.Discounts.Sum(),
-            order.Lines));
+            order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice ?? 0m)) - order.Discounts.Sum(),
+            order.Lines.ConvertAll(line => new SnapshotOrderLine(
+                line.ProductId, line.Quantity, line.Unit, line.UnitPrice ?? 0m, line.IsFree || line.IsReward)
+            {
+                IsReward = line.IsReward,
+                Override = line.PriceBeforeOverride is { } before
+                    ? new SavedOverride(before, visible.Contains(line.ProductId) ? line.OverrideReason : null)
+                    : null,
+                Despatches = DespatchStore.ShareOf(line, order.Lines, despatches[order.Id])
+            }))
+        {
+            Despatched = order.Despatched,
+            OrderedBy = order.OrderedBy,
+            AcceptedAt = ToLocalOrNull(order.AcceptedAtUtc),
+            RejectedAt = ToLocalOrNull(order.RejectedAtUtc),
+            RejectionReason = order.RejectionReason,
+            IsFlagged = order.IsFlagged,
+            FlagNote = order.FlagNote,
+            OfferDiscount = order.Discounts.Sum(),
+            NotSupplied = order.NotSupplied
+        });
     }
+
+    private static DateTimeOffset? ToLocalOrNull(DateTimeOffset? value) =>
+        value is { } utc ? BusinessCalendar.ToLocal(utc) : null;
 
     /// <summary>
     ///     Hundreds of locations share a few combinations of profiles, so each combination is settled once. A location
@@ -409,5 +493,6 @@ internal sealed class SnapshotLocationStore(
         IReadOnlyDictionary<int, RepPosition> Positions,
         IReadOnlyDictionary<int, SnapshotChain> Chains,
         ILookup<int, SnapshotRange> Agreed,
-        ILookup<int, RepBrand> SpecialistBrands);
+        ILookup<int, RepBrand> SpecialistBrands,
+        ILookup<int, ContactAccount> Contacts);
 }

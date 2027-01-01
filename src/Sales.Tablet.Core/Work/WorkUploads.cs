@@ -88,7 +88,9 @@ public sealed record SentWork(int Id, string[] Changes)
         "DayPassed" => "The day had passed when this was sent, so it changed nothing.",
         "OrderMerged" => "You had a multi-branch order for this chain on the website already, so this one was added to it. For a product that is on both, the quantities from this tablet count for the branches here. Check it on the website before you save the Draft Orders.",
         "BranchesLeft" => "Some of these branches have been closed for good or have left the chain. They get no Draft Order.",
+        "RequestSettled" when kind == "Account request" => "This contact had an account or a request for one already, so that stays as it is. See the Location's contacts after your next Sync.",
         "RequestSettled" => "The customer's request had been answered already, so no other invitation was sent.",
+        "CannotInvite" when kind == "Account request" => "The account was not requested. This Location is closed for good, or the contact is no longer active there.",
         "CannotInvite" => "No invitation was sent. This customer's Location is no longer yours or is closed for good, or they are no longer a contact there.",
         _ => null
     };

@@ -8,10 +8,10 @@
     PlannedLocationDto[] planned = [.. planner.On(Day.Today)];
 
     // What was scheduled for today at the last Sync, and is not any more.
-    TodaysVisitDto[] left = [.. day.Today.Visits.Where(visit => !Array.Exists(planned, stop => stop.Stop == visit.Stop) && !Day.IsMissed(visit.LocationId, visit.Due))];
-    CoveredVisitDto[] covering = [.. day.Covering.Where(visit => !Day.IsMissed(visit.LocationId, visit.Due))];
-    LeftVisitDto[] toFinish = [.. day.Left.Where(visit => !Day.IsMissed(visit.LocationId, visit.Due))];
-    UpcomingVisitDto[] upcoming = [.. day.Upcoming.Where(visit => !Day.IsMissed(visit.LocationId, visit.Due))];
+    TodaysVisitDto[] left = [.. day.Today.Visits.Where(visit => !Array.Exists(planned, stop => stop.Stop == visit.Stop) && !Day.IsSettled(visit.LocationId, visit.Due))];
+    CoveredVisitDto[] covering = [.. day.Covering.Where(visit => !Day.IsSettled(visit.LocationId, visit.Due))];
+    LeftVisitDto[] toFinish = [.. day.Left.Where(visit => !Day.IsSettled(visit.LocationId, visit.Due))];
+    UpcomingVisitDto[] upcoming = [.. day.Upcoming.Where(visit => !Day.IsSettled(visit.LocationId, visit.Due))];
 }
 <p class="eyebrow">Field salesperson</p>
 <ScreenHeading Text="Home" />
@@ -79,13 +79,14 @@
                 {
                     <li>
                         @(town.FirstNumber + i). <LocationLink Id="visit.LocationId" Name="@visit.Location" />
-                        <TodaysVisitDetails Visit="visit" Date="day.Today.Date" Now="FindDay(planner, visit.Stop, visit.Due, day.Today.Date)" />
+                        <TodaysVisitDetails Visit="Day.Update(visit, planner)" Date="day.Today.Date" Now="FindDay(planner, visit.Stop, visit.Due, day.Today.Date)" />
                     </li>
                 }
             </ol>
         }
     }
 </section>
+<RecordedToday Today="Day.Today" />
 @if (covering.Length > 0)
 {
     <section class="card">

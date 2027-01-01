@@ -61,43 +61,6 @@ public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep,
         : $"You are a Specialist here for {string.Join(", ", Brands.Select(brand => brand.Name))}";
 }
 
-/// <summary>One of a location's contacts, and how far they are with ordering online.</summary>
-/// <param name="Status">
-///     None, AwaitingApproval, NotSent, Declined, Invited, Expired, RenewalRequested, Active or Suspended.
-/// </param>
-/// <param name="ExpiresOn">The last day of an invitation that was sent, or null when there is none.</param>
-/// <param name="CanSetUp">Whether the rep can ask for the account now, for the first time or again.</param>
-/// <param name="CanRenew">Whether the rep can send the new invitation that the contact asked for, from their home page.</param>
-public sealed record ContactAccountDto(
-    int Id, string Name, string Status, string? DeclineReason, DateOnly? ExpiresOn, bool CanSetUp, bool CanRenew)
-{
-    public bool IsDeclined => Status == "Declined";
-
-    public string StatusText => Status switch
-    {
-        "None" => "Not set up",
-        "AwaitingApproval" => "Awaiting approval",
-        "NotSent" => "Set up by a manager, but the invitation is not sent yet",
-        "Declined" => $"Declined — {DeclineReason}",
-        "Invited" => "Invited, but not signed in yet",
-        "Expired" => "Invitation expired",
-        "RenewalRequested" => "Invitation expired, and they asked for a new one",
-        "Active" => "Active",
-        "Suspended" => "Suspended, because the contact is inactive",
-        _ => Status
-    };
-
-    /// <summary>What to know about the invitation, or null when there is nothing to add.</summary>
-    public string? InvitationText => Status switch
-    {
-        "Invited" => $"The invitation expires on {ExpiresText}.",
-        "Expired" => $"It expired on {ExpiresText}. They can ask for a new one with the link in their email.",
-        _ => null
-    };
-
-    private string? ExpiresText => ExpiresOn?.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
-}
-
 /// <param name="IsAssigned">False when the location was the rep's before but is not now.</param>
 /// <param name="Specialist">Null unless the rep is a Specialist there.</param>
 /// <param name="Cover">Null unless the rep covers a visit there.</param>
@@ -443,19 +406,7 @@ public sealed record SavedOrderRecordDto(
     public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
 
     /// <summary>What the state means for the location.</summary>
-    public string? StateText => (State, Despatched) switch
-    {
-        ("Pending", _) => "Submitted, and waiting for the order cut-off.",
-        ("Held", _) => "On hold — we'll be in touch",
-        ("Rejected", _) => "Rejected by Head Office. Nothing on this Order will be supplied.",
-        (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
-        (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
-        ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
-        ("Cancelled", _) when NotSupplied is not null =>
-            "Cancelled at the order cut-off, because every product on it was Unavailable by then. Nothing on it will be supplied.",
-        ("Cancelled", _) => "Nothing on this Order will be supplied.",
-        _ => null
-    };
+    public string? StateText => SavedOrderStates.Explain(State, Despatched, NotSupplied is not null);
 
     public decimal Total => Lines.Sum(line => line.Total) - Offers.Sum(offer => offer.Discount);
 }

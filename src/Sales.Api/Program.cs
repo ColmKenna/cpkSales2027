@@ -207,6 +207,7 @@ rep.MapCapturedMoveEndpoints();
 rep.MapCapturedSequenceEndpoints();
 rep.MapBranchOrderHandoverEndpoints();
 rep.MapCapturedInvitationEndpoints();
+rep.MapCapturedAccountRequestEndpoints();
 rep.MapCapturedNotSuppliedEndpoints();
 rep.MapCapturedClosureEndpoints();
 rep.MapCapturedDurationEndpoints();

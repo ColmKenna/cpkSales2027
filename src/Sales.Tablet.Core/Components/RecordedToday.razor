@@ -1,0 +1,59 @@
+@* The Calls and Orders that the rep recorded today, on this tablet or on the website, as on the website's Home. *@
+@inherits DayView
+
+@{
+    DayRecord[] records = DayRecord.On(Today, Day);
+}
+<section class="card" id="recorded">
+    <h2>Calls and Orders today</h2>
+    @if (records.Length == 0)
+    {
+        <p>You have no Calls or Orders today.</p>
+    }
+    else
+    {
+        <ol class="day" role="list">
+            @foreach (DayRecord record in records)
+            {
+                <li>
+                    <time datetime="@record.At.ToString("yyyy-MM-ddTHH:mmzzz", CultureInfo.InvariantCulture)">@record.At.ToString("HH:mm", CultureInfo.InvariantCulture)</time>
+                    <div>
+                        <h3>
+                            @if (record.Page is { } address)
+                            {
+                                <a href="@address">@record.Location</a>
+                            }
+                            else
+                            {
+                                @record.Location
+                            }
+                        </h3>
+                        <p>@record.Place</p>
+                        @if (record.Call is { } call)
+                        {
+                            <p>@Line(call, record)</p>
+                        }
+                        @foreach (RecordLine order in record.Orders)
+                        {
+                            <p>@Line(order, record)</p>
+                        }
+                    </div>
+                </li>
+            }
+        </ol>
+    }
+</section>
+
+@code {
+    /// <summary>A parameter, so that the list is drawn again when a new day begins while Home is open.</summary>
+    [Parameter, EditorRequired] public DateOnly Today { get; set; }
+
+    private static RenderFragment Line(RecordLine line, DayRecord record) =>
+        @<text>
+            @line.Text@(line.State is null ? null : ": ")<strong>@line.State</strong>
+            @if (line.Page is { } address)
+            {
+                @(" ")<a href="@address" aria-label="@($"View {line.Text} at {record.Location}")">View</a>
+            }
+        </text>;
+}

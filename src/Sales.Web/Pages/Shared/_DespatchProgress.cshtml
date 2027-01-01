@@ -1,5 +1,5 @@
 @using System.Globalization
-@model Sales.Web.Services.SavedOrderLineDto
+@model SavedOrderLineDto
 @foreach (LineDespatchDto despatch in Model.Despatches)
 {
     <text>@Units.Describe(despatch.Quantity, Model.Unit) despatched <time datetime="@despatch.On.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@despatch.On.ToString("d MMM", CultureInfo.InvariantCulture)</time></text>

@@ -1,7 +1,5 @@
 @* What became of something that the rep finished, and what the rep can still do with it. *@
 @inherits DayView
-@inject ITabletDevice Device
-@inject TabletSettings Settings
 @inject NavigationManager Navigation
 
 @if (Work.State == WorkState.Sent)
@@ -13,15 +11,10 @@
     }
     @Outcome
     <div class="actions">
-        <button type="button" class="btn btn-secondary" aria-disabled="@(Device.HasConnection ? null : "true")"
-                aria-describedby="@(Device.HasConnection ? null : "needs-connection")" @onclick="OpenAsync">Open on website</button>
+        <WebsiteButton Page="@Work.WebsitePage" />
         @if (Work is LocationWork placed && Day.FindLocation(placed) is { Match.IsClosed: false } location)
         {
             @Next?.Invoke(location)
-        }
-        @if (!Device.HasConnection)
-        {
-            <span id="needs-connection">Needs a connection</span>
         }
     </div>
 }
@@ -72,20 +65,4 @@ else
 
     /// <summary>Buttons for what the rep can do next at an open Location, once this was sent.</summary>
     [Parameter] public RenderFragment<SnapshotLocation>? Next { get; set; }
-
-    protected override void OnInitialized()
-    {
-        base.OnInitialized();
-        Device.ConnectionChanged += Refresh;
-    }
-
-    public override void Dispose()
-    {
-        Device.ConnectionChanged -= Refresh;
-        base.Dispose();
-    }
-
-    private Task OpenAsync() => Device.HasConnection
-        ? Device.OpenAsync(new Uri(Settings.Website, Work.WebsitePage))
-        : Task.CompletedTask;
 }
