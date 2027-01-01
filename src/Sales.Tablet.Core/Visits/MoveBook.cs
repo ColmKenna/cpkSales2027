@@ -4,7 +4,7 @@ using Sales.Tablet.Core.Work;
 namespace Sales.Tablet.Core.Visits;
 
 /// <summary>The visits that the signed-in rep moved with this tablet.</summary>
-public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timeProvider)
+public sealed class MoveBook(WorkFiles<CapturedMove> files, ClosureBook closures, TimeProvider timeProvider)
     : WorkBook<CapturedMove>("Visit move", files, timeProvider)
 {
     /// <summary>
@@ -68,7 +68,9 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timePro
         return true;
     }
 
-    /// <summary>The snapshot's planner as it is today, with what the rep moved here since.</summary>
+    /// <summary>
+    ///     The snapshot's planner as it is today, with what the rep moved here since, and when they closed Locations.
+    /// </summary>
     /// <param name="except">Moves to leave out, or null.</param>
     /// <param name="sequence">The sequence that the rep chose here for a day, or null.</param>
     internal PlannerDto Plan(
@@ -85,17 +87,31 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timePro
             today,
             planner.WeekStartsOn,
             planner.WorkingDay,
-            [.. planner.Locations.Select(stop => stop with { Visits = [.. stop.Visits.Select(visit => Place(stop.Stop, Update(visit)))] })])
+            [
+                .. planner.Locations.Select(stop => stop with
+                {
+                    Closure = closures.Find(snapshot, today, stop.Location.Id, stop.Closure),
+                    Visits = [.. stop.Visits.Select(visit => Place(stop.Stop, Update(stop.Location.Id, visit)))]
+                })
+            ])
         {
             Absences = planner.Absences, HandedOver = planner.HandedOver, Conflicts = planner.Conflicts
         };
 
-        PlannedVisitDto Update(PlannedVisitDto visit)
+        PlannedVisitDto Update(int locationId, PlannedVisitDto visit)
         {
             if (visit.State != "Open")
                 return visit;
+            DateTimeOffset? movedAt = null;
             if (moved.TryGetValue(visit.Id, out (DateOnly? Day, DateTimeOffset At) move))
+            {
                 visit = visit with { ScheduledOn = move.Day, ScheduledAtUtc = move.At, SequenceNumber = null };
+                movedAt = move.At;
+            }
+
+            // Nobody can visit on a day that is closed now, so it needs another.
+            if (visit.ScheduledOn is { } on && on >= today && closures.HasClosed(snapshot, locationId, on, movedAt))
+                visit = visit with { ScheduledOn = null, SequenceNumber = null };
             return visit with
             {
                 IsOverdue = visit.EndsOn < today, NeedsDay = visit.ScheduledOn is not { } day || day < today

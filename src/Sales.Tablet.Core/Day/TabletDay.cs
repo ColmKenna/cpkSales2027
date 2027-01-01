@@ -48,6 +48,7 @@ public sealed class TabletDay(
     ProspectBook prospects,
     ProspectUpdateBook prospectUpdates,
     PositionBook positions,
+    ClosureBook closures,
     MoveBook moves,
     SequenceBook sequences,
     BranchOrderBook branchOrders,
@@ -62,15 +63,19 @@ public sealed class TabletDay(
 
     // Everything that the rep records here.
     private readonly WorkBook[] _books =
-        [moves, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates, positions, invitations, answers];
+    [
+        moves, closures, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates, positions,
+        invitations, answers
+    ];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
     // that an Order was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that
-    // completes it, and before the sequence of that day. What the rep did with a Lead goes before the Prospect that it
-    // became: they share a queue. A Prospect goes before the Calls and Orders there.
+    // completes it, and before the sequence of that day. A Prospect goes before the Calls and Orders there. Within a stage,
+    // what shares a queue goes in the order in which the rep saved it: what they did with a Lead before the Prospect that it
+    // became, and a Location's closures among the visits that they moved there.
     private readonly WorkBook[][] _stages =
     [
-        [moves, leads],
+        [moves, closures, leads],
         [leadUpdates, prospects],
         [sequences, calls, prospectUpdates],
         [orders, branchOrders, positions, invitations, answers]
@@ -162,6 +167,36 @@ public sealed class TabletDay(
 
     /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
     public MoveBook Moves => moves;
+
+    /// <summary>The temporary closures that the rep entered here. It is empty while the day is closed.</summary>
+    public ClosureBook Closures => closures;
+
+    /// <summary>
+    ///     Finds when a Location is closed for a while, now or later, with what the rep entered here since the last Sync. Null
+    ///     when it isn't.
+    /// </summary>
+    public ClosedDaysDto? FindClosure(SnapshotLocation location) =>
+        closures.Find(Snapshot!, Today, location.Match.Id, location.Closure);
+
+    /// <summary>Finds the chain of a Master Location, with the closures that the rep entered here. Null at any other.</summary>
+    internal SnapshotChain? FindChain(SnapshotLocation location) => location.Chain is { } chain
+        ? chain with
+        {
+            Branches =
+            [
+                .. chain.Branches.Select(branch => branch with
+                {
+                    Closure = closures.Find(Snapshot!, Today, branch.Id, branch.Closure)
+                })
+            ]
+        }
+        : null;
+
+    /// <summary>Saves when a Location is closed. See <see cref="ClosureBook.SaveAsync" />.</summary>
+    /// <param name="days">Null when it is open again, or won't close after all.</param>
+    internal Task<bool> SetClosureAsync(SnapshotLocation location, ClosedDaysDto? days) => closures.SaveAsync(
+        Snapshot!, Today, location, days,
+        moves.Unsent.Where(move => move.LocationId == location.Match.Id).Max(move => move.SavedAt));
 
     /// <summary>The sequences that the rep chose here. It is empty while the day is closed.</summary>
     public SequenceBook Sequences => sequences;
@@ -619,7 +654,11 @@ public sealed class TabletDay(
         foreach (WorkBook book in _books)
             await book.ForgetSentAsync();
 
-        CapturedWork[][] stages = [.. _stages.Select(books => books.SelectMany(book => book.WorkToSend).ToArray())];
+        CapturedWork[][] stages =
+        [
+            .. _stages.Select(books =>
+                books.SelectMany(book => book.WorkToSend).OrderBy(work => work.SavedAt).ToArray())
+        ];
         int count = stages.Sum(stage => stage.Length), before = 0;
         List<CapturedWork> sent = [], refused = [], failed = [], waiting = [];
         foreach (CapturedWork[] stage in stages.Where(stage => stage.Length > 0))

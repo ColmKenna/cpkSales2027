@@ -145,8 +145,11 @@ public sealed class TabletVisitTests(StaffSite site) : IClassFixture<StaffSite>,
 
     private async Task<CapturedMove> MoveAsync(RepSnapshot day, int location, DateOnly to)
     {
+        TabletSettings settings = RepTablet.Settings(_folder);
         MoveBook book = new(
-            new WorkFiles<CapturedMove>(RepTablet.Settings(_folder), "moves", TabletJson.Default.CapturedMove),
+            new WorkFiles<CapturedMove>(settings, "moves", TabletJson.Default.CapturedMove),
+            new ClosureBook(
+                new WorkFiles<CapturedClosure>(settings, "closures", TabletJson.Default.CapturedClosure), TimeProvider.System),
             TimeProvider.System);
         Assert.True(await book.MoveAsync(
             day, RepTablet.Today, day.FindLocation(location)!, new(location), RepTablet.Today, to));

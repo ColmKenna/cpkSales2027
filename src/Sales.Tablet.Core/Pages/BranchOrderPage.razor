@@ -10,7 +10,7 @@
 else
 {
     SnapshotLocation? location = Day.Snapshot!.FindLocation(order.LocationId);
-    SnapshotChain? chain = location?.Chain;
+    SnapshotChain? chain = location is null ? null : Day.FindChain(location);
     <nav class="path" aria-label="Breadcrumb">
         <a href="">Home</a>
         <a href="locations">Find a Location</a>

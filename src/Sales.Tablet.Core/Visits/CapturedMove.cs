@@ -45,6 +45,8 @@ public sealed class CapturedMove : LocationWork
     [JsonIgnore] public override string Page => $"moves/{Id}";
     [JsonIgnore] internal override string WebsitePage => $"rep/planner?selected={LocationId}";
 
+    [JsonIgnore] internal override object Queue => CapturedClosure.PlanQueueOf(LocationId);
+
     /// <summary>The rep moves the visit again instead.</summary>
     [JsonIgnore] public override bool CanEdit => false;
 

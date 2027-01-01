@@ -28,7 +28,7 @@ else
     {
         <div class="alert alert-warning"><strong>Closed for good</strong></div>
     }
-    else if (location.DescribeClosure(Day.Today) is { } closed)
+    else if (Day.FindClosure(location)?.Describe(Day.Today) is { } closed)
     {
         <div class="alert alert-warning"><strong>@closed</strong><br />You can still record Calls and take Orders.</div>
     }
@@ -98,6 +98,10 @@ else
     }
     <WorkList Title="On this tablet" Items="[.. Day.Work.OfType<LocationWork>().Where(item => item.IsAt(location))]" />
     <PositionCard @key="Id" Location="location" />
+    @if (!match.IsClosed)
+    {
+        <ClosureCard @key="(nameof(ClosureCard), Id)" Location="location" />
+    }
     <section class="card" id="recent-calls">
         <h2>Recent Calls</h2>
         @{

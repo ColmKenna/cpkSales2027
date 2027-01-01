@@ -41,6 +41,7 @@ public static class TabletServices
         services.AddSingleton(new WorkFiles<CapturedProspect>(settings, "prospects", TabletJson.Default.CapturedProspect));
         services.AddSingleton(new WorkFiles<CapturedPosition>(settings, "positions", TabletJson.Default.CapturedPosition));
         services.AddSingleton(new WorkFiles<CapturedMove>(settings, "moves", TabletJson.Default.CapturedMove));
+        services.AddSingleton(new WorkFiles<CapturedClosure>(settings, "closures", TabletJson.Default.CapturedClosure));
         services.AddSingleton(new WorkFiles<CapturedSequence>(settings, "sequences", TabletJson.Default.CapturedSequence));
         services.AddSingleton(new WorkFiles<CapturedBranchOrder>(
             settings, "branch-orders", TabletJson.Default.CapturedBranchOrder));
@@ -54,6 +55,7 @@ public static class TabletServices
         services.AddSingleton<ProspectBook>();
         services.AddSingleton<ProspectUpdateBook>();
         services.AddSingleton<PositionBook>();
+        services.AddSingleton<ClosureBook>();
         services.AddSingleton<MoveBook>();
         services.AddSingleton<SequenceBook>();
         services.AddSingleton<BranchOrderBook>();
