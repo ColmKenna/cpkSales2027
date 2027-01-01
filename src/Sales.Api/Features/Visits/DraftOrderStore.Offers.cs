@@ -27,6 +27,43 @@ internal sealed partial class DraftOrderStore
         IReadOnlyList<SpendThresholdPromotion> Thresholds);
 
     /// <summary>
+    ///     Works out the offers that a rep's draft with these lines would have, without storing anything. An order that is
+    ///     taken on a call is stored only with the call, so until then nothing else knows its lines.
+    /// </summary>
+    /// <param name="lines">Without the same product twice.</param>
+    /// <returns>Null when the rep cannot start a draft at the location.</returns>
+    public async Task<UnsavedOrderOffers?> FindUnsavedOffersAsync(
+        int locationId, string repId, IReadOnlyList<OrderEntry> lines, CancellationToken cancellationToken = default)
+    {
+        if (!await CanDraftAsync(locationId, repId, cancellationToken))
+            return null;
+
+        Guid[] productIds = [.. lines.Select(line => line.ProductId)];
+        Dictionary<Guid, RepProduct> visible = (await products.ReadAtAsync(locationId, repId, productIds, cancellationToken))
+            .ToDictionary(product => product.Id);
+        var order = new LocationOrder
+        {
+            LocationId = locationId,
+            RepId = repId,
+            State = LocationOrderState.Draft,
+            CapturedAtUtc = timeProvider.GetUtcNow(),
+            Lines =
+            [
+                .. lines.Select(line => new LocationOrderLine
+                {
+                    ProductId = line.ProductId, Quantity = line.Quantity, Unit = line.Unit
+                })
+            ]
+        };
+        DescribedOffers described = await EvaluateOrderOffersAsync(
+            order, LocationOrderState.Draft, repId, canEdit: true, visible, branch: null, cancellationToken);
+        return new UnsavedOrderOffers(
+            described.Offers,
+            described.WithinReach,
+            [.. described.LineOffers.Select(used => new UnsavedLineOffers(used.Key, [.. used]))]);
+    }
+
+    /// <summary>
     ///     Finds the offers that a change took away. There are none when the customer saves as much as before, because a
     ///     better offer then took their place.
     /// </summary>

@@ -94,9 +94,9 @@
                 <tr>
                     <th scope="row">Address</th>
                     <td class="typed">@(prospect.Address ?? "Not entered yet")</td>
-                    @foreach (LocationMatchDto _ in review.Locations)
+                    @foreach (LocationMatchDto match in review.Locations)
                     {
-                        <td>Not kept for customers</td>
+                        <td class="typed">@(match.Address ?? "Not entered yet")</td>
                     }
                     @foreach (ProspectMatchDto match in review.Prospects)
                     {

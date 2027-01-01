@@ -97,23 +97,29 @@ public sealed record LineOfferDto(int PromotionId, decimal Quantity);
 /// <param name="Terms">What the offer is, or null when the page cannot tell.</param>
 public sealed record LineOfferNote(string Text, PromotionTermsDto? Terms)
 {
+    private const string Unnamed = "Part of an offer on this Order";
+
     /// <summary>Says which offers use a line, and how much of it when that is not everything.</summary>
     /// <param name="offers">The order's offers.</param>
-    internal static LineOfferNote[] ListFor(DraftOrderLineDto line, DraftOrderOfferDto[] offers)
-    {
-        const string unnamed = "Part of an offer on this Order";
-        if (line is { IsInOffer: true, Offers.Length: 0 })
-            return [new LineOfferNote(unnamed, null)];
+    internal static LineOfferNote[] ListFor(DraftOrderLineDto line, DraftOrderOfferDto[] offers) =>
+        line is { IsInOffer: true, Offers.Length: 0 }
+            ? [new LineOfferNote(Unnamed, null)]
+            : ListFor(line.Offers, line.Quantity, line.Unit, offers);
 
-        return Array.ConvertAll(line.Offers, used =>
+    /// <summary>Says it for a line that is not on a stored order.</summary>
+    /// <param name="uses">What the offers use of the line.</param>
+    internal static LineOfferNote[] ListFor(
+        LineOfferDto[] uses, decimal quantity, string unit, DraftOrderOfferDto[] offers) =>
+        Array.ConvertAll(uses, used =>
         {
             PromotionTermsDto? terms = Array.Find(offers, offer => offer.PromotionId == used.PromotionId)?.Terms;
-            string text = terms is null ? unnamed : $"Offer: {terms.Name}";
+            string text = terms is null ? Unnamed : $"Offer: {terms.Name}";
             return new LineOfferNote(
-                used.Quantity < line.Quantity ? $"{text}, on {Units.Format(used.Quantity)} of {line.QuantityText}" : text,
+                used.Quantity < quantity
+                    ? $"{text}, on {Units.Format(used.Quantity)} of {Units.Describe(quantity, unit)}"
+                    : text,
                 terms);
         });
-    }
 }
 
 /// <summary>A lower price that a rep gave a customer for one line, and why.</summary>

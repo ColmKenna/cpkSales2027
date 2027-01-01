@@ -40,6 +40,7 @@ internal sealed record ComparedProspect(
     bool HasRecords);
 
 /// <summary>A location that the prospect is likely to be.</summary>
+/// <param name="Address">Null while Head Office has not entered it.</param>
 /// <param name="MainContact">Null while it has none.</param>
 /// <param name="OwnerId">The rep who has it now, or null when nobody does.</param>
 /// <param name="CanKeep">Whether the prospect can be closed because we have the location. A location that is closed for good is no longer there.</param>
@@ -48,6 +49,7 @@ internal sealed record LocationMatch(
     int MatchId,
     CustomerSummary Customer,
     LocationSummary Location,
+    string? Address,
     string? LocationType,
     string? MainContact,
     string? OwnerId,
@@ -187,6 +189,7 @@ internal sealed class DuplicateStore(
                     l.Name,
                     new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
                     l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)),
+                l.Address,
                 LocationType = l.Type!.Name,
                 MainContact = l.MainContact!.Name
             })
@@ -203,6 +206,7 @@ internal sealed class DuplicateStore(
                         match.Id,
                         location.Customer,
                         location.Location,
+                        location.Address,
                         location.LocationType,
                         location.MainContact,
                         owner.Id,

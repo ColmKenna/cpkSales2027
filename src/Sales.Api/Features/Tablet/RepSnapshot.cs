@@ -96,7 +96,14 @@ internal sealed record SnapshotLocation(
     IReadOnlyList<UsualQuantity> Usual,
     RepPosition? Position,
     GeoPosition? TownPosition,
-    SnapshotChain? Chain);
+    SnapshotChain? Chain)
+{
+    /// <summary>See <see cref="RepLocation.Address" />.</summary>
+    public string? Address { get; init; }
+
+    /// <summary>Its temporary closure that has not ended, which can be still to come, or null.</summary>
+    public ClosedDays? Closure { get; init; }
+}
 
 /// <summary>The branches of a Master Location, and what they agreed to stock.</summary>
 /// <param name="Branches">Those that are not closed for good, in the order in which they are listed.</param>

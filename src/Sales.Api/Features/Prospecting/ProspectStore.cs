@@ -384,8 +384,8 @@ internal sealed class ProspectStore(
 
     /// <summary>
     ///     Replaces the details that a rep adds after the visit. Any of them can still be missing. Saving what is there
-    ///     already always works, so sending a change again is safe. Other prospects that have a new address already are
-    ///     saved as likely duplicates, for Head Office to decide.
+    ///     already always works, so sending a change again is safe. Locations and other prospects that have a new address
+    ///     already are saved as likely duplicates, for Head Office to decide.
     /// </summary>
     /// <param name="revision">The version that the rep changed, so that a page left open does not undo a later change.</param>
     public Task<CompleteProspectResult> CompleteAsync(
@@ -396,7 +396,7 @@ internal sealed class ProspectStore(
         CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync(async cancellation =>
         {
-            if (await db.Prospects.Include(p => p.Town)
+            if (await db.Prospects.Include(p => p.Town.County)
                     .SingleOrDefaultAsync(p => p.Id == prospectId && p.RepId == repId, cancellation) is not { } prospect)
                 return new CompleteProspectResult(CompleteProspectStatus.NotFound);
             if (prospect.Outcome is not null)
@@ -423,8 +423,11 @@ internal sealed class ProspectStore(
                 {
                     Location location = await db.Locations.SingleAsync(l => l.Id == prospect.LocationId, cancellation);
                     // Adding another detail later must not restore an address that Head Office cleared.
-                    if (saved.Address is null)
-                        location.Address ??= details.Address;
+                    if (saved.Address is null && location.Address is null)
+                    {
+                        location.Address = details.Address;
+                        await db.AddSameAddressAsync(location, timeProvider.GetUtcNow(), cancellation);
+                    }
                     await db.CompleteLocationAsync(location, details, cancellation);
                 }
                 await db.SaveChangesAsync(cancellation);
@@ -646,11 +649,21 @@ internal sealed class ProspectStore(
     }
 
     /// <summary>
-    ///     Adds the other open prospects in the town that have the address, unless they were compared with this one before.
-    ///     Locations have no address.
+    ///     Adds the locations in the town that have the address, also the closed ones, and the other open prospects there
+    ///     that have it, unless they were compared with this one before.
     /// </summary>
     private async Task AddSameAddressAsync(Prospect prospect, string address, CancellationToken cancellationToken)
     {
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        var locations = await db.Locations
+            .Where(l => l.TownId == prospect.TownId && !l.Customer.IsProspect && l.Address != null &&
+                !db.DuplicateMatches.Any(match => match.ProspectId == prospect.Id && match.LocationId == l.Id))
+            .Select(l => new { l.Id, Address = l.Address! })
+            .ToListAsync(cancellationToken);
+        db.DuplicateMatches.AddRange(locations
+            .Where(location => IsAlike(location.Address))
+            .Select(location => new DuplicateMatch { ProspectId = prospect.Id, LocationId = location.Id, FoundAtUtc = now }));
+
         var others = await db.Prospects
             .Where(p => p.TownId == prospect.TownId && p.Id != prospect.Id && p.Outcome == null &&
                 p.ConvertedAtUtc == null && p.Address != null &&
@@ -660,10 +673,10 @@ internal sealed class ProspectStore(
             .Select(p => new { p.Id, Address = p.Address! })
             .ToListAsync(cancellationToken);
         db.DuplicateMatches.AddRange(others
-            .Where(other => BusinessAddresses.AreAlike(address, other.Address, prospect.Town.Name))
-            .Select(other => new DuplicateMatch
-            {
-                ProspectId = prospect.Id, EarlierProspectId = other.Id, FoundAtUtc = timeProvider.GetUtcNow()
-            }));
+            .Where(other => IsAlike(other.Address))
+            .Select(other => new DuplicateMatch { ProspectId = prospect.Id, EarlierProspectId = other.Id, FoundAtUtc = now }));
+
+        bool IsAlike(string other) =>
+            BusinessAddresses.AreAlike(address, other, prospect.Town.Name, prospect.Town.County.Name);
     }
 }

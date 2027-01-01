@@ -105,6 +105,36 @@ public sealed class DuplicateReviewTests(StaffSite site) : IClassFixture<StaffSi
     }
 
     [Fact]
+    public async Task Should_ShowBothAddresses_When_AProspectHasTheAddressOfACustomer()
+    {
+        (_, int location) = await site.AddRepAsync();
+        StaffSite.Account rep = site.CreateAccount([StaffRoles.Rep]);
+        using HttpClient office = site.Browser(site.CreateAccount([StaffRoles.HeadOffice])), browser = site.Browser(rep);
+        int customer;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+            customer = await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Locations
+                .Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync();
+        string shop = $"/head-office/customers/{customer}/locations/{location}";
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            office, $"{shop}?handler=SetAddress", await ReadAsync(office, shop), ("Address", "12 Main Street, Co. Wicklow")));
+
+        // The name is like nothing that we have. The rep adds the address after the visit.
+        int id = await SaveAsync(rep, location, "Harbour Vet");
+        string page = $"/head-office/duplicates/{id}", mine = $"{Prospects}/{id}";
+        Assert.DoesNotContain($@"href=""{page}""", await ReadAsync(office, Worklist));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, mine, await ReadAsync(browser, mine), ("Revision", "0"), ("Address", "12 Main St.")));
+
+        Assert.Contains($@"href=""{page}""", await ReadAsync(office, Worklist));
+        Assert.Matches(
+            @"Address</th>\s*<td class=""typed"">12 Main St\.</td>\s*<td class=""typed"">12 Main Street, Co\. Wicklow</td>",
+            await ReadAsync(office, page));
+
+        // The rep isn't told about it.
+        Assert.DoesNotContain("Co. Wicklow", await ReadAsync(browser, mine));
+    }
+
+    [Fact]
     public async Task Should_ShowBothRepsNotes_When_HeadOfficeMergesTwoProspects()
     {
         (_, int location) = await site.AddRepAsync();

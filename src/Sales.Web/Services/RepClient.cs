@@ -187,6 +187,11 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.GetAsync<DraftOrderDto>(
             orderId is { } id ? RepOrderPath(locationId, id) : RepOrdersPath(locationId), cancellationToken);
 
+    /// <summary>Works out the offers that a draft with these lines would have. Nothing is stored.</summary>
+    internal Task<ApiCallResult<UnsavedOrderOffersDto>> FindUnsavedOffersAsync(
+        int locationId, IEnumerable<OrderEntryDto> lines, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<UnsavedOrderOffersDto>($"{RepOrdersPath(locationId)}/offers", new { lines }, cancellationToken);
+
     /// <summary>Starts an order with its first product. Sending the same submission id again starts no other.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> StartOrderAsync(
         int locationId, Guid submissionId, OrderEntryDto line, Guid? replaces, CancellationToken cancellationToken) =>

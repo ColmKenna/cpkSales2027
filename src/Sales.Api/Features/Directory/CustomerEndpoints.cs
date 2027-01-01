@@ -65,7 +65,12 @@ internal static class CustomerEndpoints
     }
 
     private static async Task<IResult> SetAddressAsync(
-        int customerId, int locationId, SetAddress request, CustomerStore store, CancellationToken cancellationToken)
+        int customerId,
+        int locationId,
+        SetAddress request,
+        CustomerStore store,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
     {
         string? address = CustomerDirectory.CleanAddress(request.Address);
         if (address?.Length > CustomerDirectory.MaxAddressLength)
@@ -73,7 +78,8 @@ internal static class CustomerEndpoints
                 nameof(request.Address), $"Use at most {CustomerDirectory.MaxAddressLength} characters.");
 
         string? replaces = CustomerDirectory.CleanAddress(request.Replaces);
-        return await store.SetAddressAsync(customerId, locationId, address, replaces, cancellationToken) switch
+        return await store.SetAddressAsync(
+            customerId, locationId, address, replaces, timeProvider.GetUtcNow(), cancellationToken) switch
         {
             SetAddressStatus.Saved => Results.Ok(new { address }),
             SetAddressStatus.LocationNotFound => Results.NotFound(),

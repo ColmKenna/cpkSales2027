@@ -268,7 +268,47 @@ public sealed class DuplicateStoreTests : OrderingTestBase
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_AskHeadOffice_When_AProspectAndALocationGetTheSameAddress(bool isLocationFirst)
+    {
+        const string address = "12 Main Street\nArklow\nCo. Wicklow";
+        int location = await AddLocationAsync("Byrne Group", "Byrne's");
+        int prospect = await SaveAsync(Colm, "Harbour Vet");
+
+        if (isLocationFirst)
+            await SetAddressAsync(location, null, address);
+        await _prospects.CompleteAsync(Colm, prospect, 0, new ProspectDetails("12 Main St.", null, null));
+        if (!isLocationFirst)
+        {
+            Assert.Equal(0, (await _store.ListWaitingAsync()).Count);
+            await SetAddressAsync(location, null, address);
+        }
+
+        DuplicateReview review = (await _store.FindAsync(prospect))!;
+        LocationMatch match = Assert.Single(review.Locations);
+        Assert.Equal((location, address, "12 Main St."), (match.Location.Id, match.Address, review.Prospect.Address));
+
+        // Once decided, the same two are not compared again, whichever address changes.
+        await _store.DecideAsync(prospect, Office, New(Seen(review)));
+        await SetAddressAsync(location, address, "12 Main Street");
+        await _prospects.CompleteAsync(Colm, prospect, 1, new ProspectDetails("12 Main Street", null, null));
+        Assert.Equal(0, (await _store.ListWaitingAsync()).Count);
+
+        // The same words in another town are another place.
+        County wicklow = await _db.Counties.SingleAsync();
+        int elsewhere = (await new GeographyStore(_db).AddAsync("Bray", wicklow.RegionId, wicklow.Id)).Place!.Id;
+        await _db.Locations.Where(l => l.Id == _murphy).ExecuteUpdateAsync(l => l.SetProperty(row => row.TownId, elsewhere));
+        _db.ChangeTracker.Clear();
+        await SetAddressAsync(_murphy, null, "12 Main Street");
+        Assert.Equal(0, (await _store.ListWaitingAsync()).Count);
+    }
+
+    [Theory]
     [InlineData("12 Main Street", "12 Main St., Arklow", true)]
+    [InlineData("12 Main Street", "12 Main Street, Arklow, Co. Wicklow", true)]
+    [InlineData("12 Main Street, Wicklow", "12 Main Street, County Wicklow, Ireland", true)]
+    [InlineData("12 Main Street, Co. Wicklow", "14 Main Street, Co. Wicklow", false)]
     [InlineData("12 Main Street", "14 Main Street", false)]
     [InlineData("Main Street", "Main Street", false)]
     [InlineData("12 Main Street\nY14 AB12", "y14ab12", true)]
@@ -277,8 +317,8 @@ public sealed class DuplicateStoreTests : OrderingTestBase
     [InlineData("Unit 4, Bridgewater Centre", "Bridgewater Centre, Unit 4", true)]
     public void Should_TellWhetherTwoAddressesAreAlike_When_TheyAreInOneTown(string address, string other, bool expected)
     {
-        Assert.Equal(expected, BusinessAddresses.AreAlike(address, other, "Arklow"));
-        Assert.Equal(expected, BusinessAddresses.AreAlike(other, address, "Arklow"));
+        Assert.Equal(expected, BusinessAddresses.AreAlike(address, other, "Arklow", "Wicklow"));
+        Assert.Equal(expected, BusinessAddresses.AreAlike(other, address, "Arklow", "Wicklow"));
     }
 
     [Theory]
@@ -309,6 +349,14 @@ public sealed class DuplicateStoreTests : OrderingTestBase
 
     private async Task<LocationMatch> ReadLocationMatchAsync(int prospectId) =>
         Assert.Single((await _store.FindAsync(prospectId))!.Locations);
+
+    private async Task SetAddressAsync(int location, string? from, string address) =>
+        Assert.Equal(SetAddressStatus.Saved, await new CustomerStore(_db).SetAddressAsync(
+            await _db.Locations.Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync(),
+            location,
+            address,
+            from,
+            _clock.GetUtcNow()));
 
     private async Task<int> SaveAsync(string repId, string name = "Murphy's Pharmacy") =>
         (await _prospects.CreateAsync(repId, new ProspectEntry(

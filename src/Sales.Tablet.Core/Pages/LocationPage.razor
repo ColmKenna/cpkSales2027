@@ -22,10 +22,18 @@ else
         <span aria-current="page">@match.Name</span>
     </nav>
     <ScreenHeading Text="@match.Name" />
+    @if (location.Address is { } address)
+    {
+        <p class="typed">Address: @address</p>
+    }
     <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
     @if (match.IsClosed)
     {
         <div class="alert alert-warning"><strong>Closed for good</strong></div>
+    }
+    else if (location.DescribeClosure(Day.Today) is { } closed)
+    {
+        <div class="alert alert-warning"><strong>@closed</strong><br />You can still record Calls and take Orders.</div>
     }
     @if (match.IsSpecialist)
     {

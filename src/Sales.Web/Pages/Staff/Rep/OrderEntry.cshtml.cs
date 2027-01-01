@@ -493,8 +493,11 @@ public sealed class OrderEntryModel(RepClient api) : StaffDataPageModel
     ///     The route values that open the popover for a product that an offer still needs. One that is not on the order is
     ///     found on the order pad by its code.
     /// </summary>
-    internal Dictionary<string, string> At(MissingProductDto missing) =>
+    private Dictionary<string, string> At(MissingProductDto missing) =>
         OrderEntryRoutes.AtMissing(CurrentRouteState(), Cursor, missing);
+
+    internal OfferSummary ListOffers() =>
+        new(Order.Offers, Order.WithinReach, missing => Url.Page("./OrderEntry", At(missing))) { Lost = LostOffers ?? [] };
 
     /// <summary>The route values of a tab. A missing order id is left out, because an empty one makes no address.</summary>
     internal Dictionary<string, string> AtTab(string tab) => OrderEntryRoutes.AtTab(LocationId, OrderId, tab);

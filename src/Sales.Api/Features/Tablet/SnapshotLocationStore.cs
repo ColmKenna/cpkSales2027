@@ -30,7 +30,8 @@ internal sealed class SnapshotLocationStore(
         IQueryable<Location> assigned = locations.SearchableBy(repId);
         List<RepLocationMatch> matches =
             await locations.Describe(assigned.InListOrder(), repId).ToListAsync(cancellationToken);
-        Dictionary<int, LocationDetails> details = await ReadLocationDetailsAsync(assigned, cancellationToken);
+        Dictionary<int, LocationDetails> details =
+            await ReadLocationDetailsAsync(assigned, calendar.Today, cancellationToken);
         ILookup<int, VisitDueSummary> visitsDue =
             await ReadOpenVisitsAsync(assigned, repId, calendar.Today, cancellationToken);
 
@@ -61,7 +62,7 @@ internal sealed class SnapshotLocationStore(
     }
 
     private Task<Dictionary<int, LocationDetails>> ReadLocationDetailsAsync(
-        IQueryable<Location> assigned, CancellationToken cancellationToken) =>
+        IQueryable<Location> assigned, DateOnly today, CancellationToken cancellationToken) =>
         assigned
             .Select(l => new LocationDetails
             {
@@ -72,7 +73,14 @@ internal sealed class SnapshotLocationStore(
                 Longitude = l.Town.Longitude,
                 MainContact = l.MainContact == null
                     ? null
-                    : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive)
+                    : new RepMainContact(l.MainContact.Name, l.MainContact.IsActive),
+                Address = l.Customer.IsProspect
+                    ? db.Prospects.Where(p => p.LocationId == l.Id).Select(p => p.Address).FirstOrDefault()
+                    : l.Address,
+                Closure = db.TemporaryClosures
+                    .Where(c => c.LocationId == l.Id && c.EndsOn >= today)
+                    .Select(c => new ClosedDays(c.StartsOn, c.EndsOn))
+                    .FirstOrDefault()
             })
             .ToDictionaryAsync(l => l.Id, cancellationToken);
 
@@ -133,7 +141,11 @@ internal sealed class SnapshotLocationStore(
                 [.. data.Usual[match.Id]],
                 data.Positions.GetValueOrDefault(match.Id),
                 townPosition,
-                data.Chains.GetValueOrDefault(match.Id));
+                data.Chains.GetValueOrDefault(match.Id))
+            {
+                Address = detail.Address,
+                Closure = detail.Closure
+            };
         })
     ];
 
@@ -311,6 +323,8 @@ internal sealed class SnapshotLocationStore(
         public required double? Latitude { get; init; }
         public required double? Longitude { get; init; }
         public required RepMainContact? MainContact { get; init; }
+        public required string? Address { get; init; }
+        public required ClosedDays? Closure { get; init; }
     }
 
     private sealed record LocationSnapshotData(

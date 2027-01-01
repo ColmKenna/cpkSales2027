@@ -13,7 +13,16 @@ internal sealed record StockEntry(
     Guid ProductId, decimal? Count, bool IsLow, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
 /// <summary>How much of a product the location orders. Unit is what the rep saw the product in.</summary>
-internal sealed record OrderEntry(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
+internal sealed record OrderEntry(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each)
+{
+    /// <summary>Says what is wrong with the lines that a request has for one order, or null when nothing is.</summary>
+    public static string? FindProblem(IReadOnlyList<OrderEntry> lines) =>
+        lines.Any(line => line is null) ? "Leave out empty lines."
+        : lines.DistinctBy(line => line.ProductId).Count() != lines.Count ? "Enter each product once."
+        : lines.Any(line => !Enum.IsDefined(line.Unit) || !ProductMeasure.AnyIn(line.Unit).Allows(line.Quantity))
+            ? $"Enter a quantity up to {CallLimits.MaxOrderQuantity}, in whole numbers for Each."
+        : null;
+}
 
 /// <summary>Says that the location orders one product instead of another. See <see cref="OrderReplacement" />.</summary>
 internal readonly record struct ReplacedProduct(Guid ProductId, Guid ReplacementId);

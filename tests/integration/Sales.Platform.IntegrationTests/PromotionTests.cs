@@ -103,6 +103,103 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
     }
 
     [Fact]
+    public async Task Should_ShowTheOffersWhileACallIsRecorded_When_ItsOrderEarnsThem()
+    {
+        Guid trigger = await AddProductAsync("Call offer SPF30", 10m), reward = await AddProductAsync("Call offer Aftersun", 8m);
+        Guid balm = await AddProductAsync("Call offer Balm", 5m);
+        await CreateAsync(new
+        {
+            name = "Call summer", triggerProductId = trigger, triggerQuantity = 10, rewardProductId = reward,
+            rewardQuantity = 2
+        });
+        await CreateAsync(new
+        {
+            name = "Call set", price = 11,
+            items = new[] { new { productId = reward, quantity = 1 }, new { productId = balm, quantity = 1 } }
+        }, "bundles");
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{location}/calls/new";
+        List<(string, string)> call =
+        [
+            ("SubmissionId", $"{Guid.NewGuid()}"), ("Channel", "InPerson"),
+            ("Stock[0].ProductId", $"{trigger}"), ("Stock[0].IsLow", "true"), ("Stock[0].Count", "1")
+        ];
+        string html = await PostPageAsync(browser, $"{page}?handler=Edit", await ReadAsync(browser, page), [.. call]);
+        Assert.DoesNotContain(@"id=""offers""", html);
+
+        // Close to an offer, and then far enough.
+        html = await PostPageAsync(browser, SetOrder(trigger), html, [.. call, ("OrderQuantity", "8")]);
+        Assert.Contains($"Add 2 more Call offer SPF30 to get 2 Call offer Aftersun free, worth {16m:C}", html);
+        Assert.Contains($@"formaction=""{page}?productId={trigger}&handler=Order#order-{trigger}"">Change Call offer SPF30</button>", html);
+        Assert.DoesNotContain("Offer: Call summer", html);
+        call.AddRange([("Order[0].ProductId", $"{trigger}"), ("Order[0].Quantity", "8")]);
+        html = await PostPageAsync(browser, SetOrder(trigger), html, [.. call, ("OrderQuantity", "12")]);
+        call[^1] = ("Order[0].Quantity", "12");
+        Assert.Contains($"Offers save the Customer <strong>{16m:C}</strong> on this Order.", html);
+        Assert.Contains($"<span>2 Call offer Aftersun free: <strong>worth {16m:C}</strong></span>", html);
+        Assert.Contains(@"<div class=""source"">Offer: Call summer, on 10 of 12</div>", html);
+
+        // An offer can need a product that is not on the Call yet.
+        html = await PostPageAsync(browser, SetOrder(balm), html, [.. call, ("OrderQuantity", "1")]);
+        call.AddRange([("Order[1].ProductId", $"{balm}"), ("Order[1].Quantity", "1")]);
+        Assert.Contains($@"<li id=""order-{balm}"">", html);
+        Assert.Contains(">Add Call offer Aftersun</button>", html);
+        string popover = await PostPageAsync(browser, $"{page}?handler=Order&productId={reward}", html, [.. call]);
+        Assert.Contains($@"id=""order-{reward}""", popover[popover.IndexOf("<dialog", StringComparison.Ordinal)..]);
+        Assert.Contains("Offers on this Order", popover);
+        html = await PostPageAsync(browser, SetOrder(reward), popover, [.. call, ("OrderQuantity", "1")]);
+        call.AddRange([("Order[2].ProductId", $"{reward}"), ("Order[2].Quantity", "1")]);
+        Assert.Contains($"<strong>{2m:C} off</strong>", html);
+        Assert.Contains($"Offers save the Customer <strong>{18m:C}</strong> on this Order.", html);
+        string refused = await PostPageAsync(browser, $"{page}?handler=Order&productId={Guid.NewGuid()}", html, [.. call]);
+        Assert.Contains("that product can no longer be ordered here", refused);
+        Assert.DoesNotContain("<dialog", refused);
+
+        string summary = await PostPageAsync(browser, page, html, [.. call]);
+        Assert.Contains("<dt>Offers on this Order</dt>", summary);
+        Assert.Contains($"Call summer: <strong>2 Call offer Aftersun free, worth {16m:C}</strong>", summary);
+        Assert.Contains($"{2m:C} off</strong>", summary);
+
+        // The offers are extra, so the Call goes on without them.
+        using (new ApiFailure(site, $"/api/v1/staff/rep/locations/{location}/orders/offers"))
+            foreach (string path in new[] { page, $"{page}?handler=Edit" })
+            {
+                string without = await PostPageAsync(browser, path, html, [.. call]);
+                Assert.Contains("The offers on this Order can't be shown right now.", without);
+                Assert.DoesNotContain("Offers on this Order", without);
+            }
+
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, page, summary, [.. call, ("confirmed", "true")]));
+        string hub = await ReadAsync(browser, $"/rep/locations/{location}");
+        string draft = await ReadAsync(browser, $"/rep/locations/{location}/orders/{OrderOn(hub)}?tab=review");
+        Assert.Contains($"Offers save the Customer <strong>{18m:C}</strong> on this Order.", draft);
+
+        string SetOrder(Guid product) => $"{page}?handler=SetOrder&productId={product}";
+        static string OrderOn(string hub) => hub.Split("/orders/")[1].Split('"', '?', '#')[0];
+    }
+
+    [Fact]
+    public async Task Should_RefuseToFindOffers_When_TheLinesOrTheLocationAreWrong()
+    {
+        Guid product = await AddProductAsync("Offers refused", 10m);
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        (StaffSite.Account other, _) = await site.AddRepAsync();
+        string offers = $"/api/v1/staff/rep/locations/{location}/orders/offers";
+        object line = new { productId = product, quantity = 2, unit = "Each" };
+        using HttpClient api = site.Api(rep);
+        await AssertStatusAsync(HttpStatusCode.OK, api.PostAsJsonAsync(offers, new { lines = new[] { line } }));
+        foreach (object?[] lines in new object?[][]
+                 {
+                     [], [null], [line, line], [new { productId = product, quantity = 1.5, unit = "Each" }],
+                     [new { productId = product, quantity = 0, unit = "Each" }]
+                 })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(offers, new { lines }));
+        using HttpClient theirs = site.Api(other);
+        await AssertStatusAsync(HttpStatusCode.NotFound, theirs.PostAsJsonAsync(offers, new { lines = new[] { line } }));
+    }
+
+    [Fact]
     public async Task Should_TakeTheDiscountOffAndExplainWhyNoOtherApplies_When_TheRewardHasALowerPrice()
     {
         Guid trigger = await AddProductAsync("Half price SPF30", 10m), reward = await AddProductAsync("Half price Aftersun", 8m);
@@ -834,10 +931,27 @@ public sealed class PromotionTests(StaffSite site) : IClassFixture<StaffSite>
             .CreateAsync(name, products.ToHashSet())).Range!.Id;
     }
 
-    private async Task CreateAsync(object promotion)
+    private async Task CreateAsync(object promotion, string? kind = null)
     {
         using HttpClient api = site.Api(site.CreateAccount([StaffRoles.HeadOffice]));
-        await AssertStatusAsync(HttpStatusCode.Created, api.PostAsJsonAsync(PromotionsApi, promotion));
+        await AssertStatusAsync(
+            HttpStatusCode.Created, api.PostAsJsonAsync(kind is null ? PromotionsApi : $"{PromotionsApi}/{kind}", promotion));
+    }
+
+    /// <summary>Lets every request to one address of the API fail, in a way that the website does not try again.</summary>
+    private sealed class ApiFailure : IDisposable
+    {
+        private readonly StaffSite _site;
+
+        public ApiFailure(StaffSite site, string path)
+        {
+            _site = site;
+            site.ApiInterceptor = (request, _, next) => request.RequestUri!.AbsolutePath == path
+                ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest))
+                : next();
+        }
+
+        public void Dispose() => _site.ApiInterceptor = null;
     }
 
     private static async Task<string> StartAsync(HttpClient browser, int location, Guid product, string quantity)
