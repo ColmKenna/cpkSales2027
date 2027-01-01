@@ -8,12 +8,14 @@ namespace Sales.Api.Features.Tablet;
 
 /// <param name="AgreedRanges">Those of the branches among the locations.</param>
 /// <param name="SpecialistBrands">Those that the rep is a specialist for at any of the locations.</param>
+/// <param name="Drafts">See <see cref="DraftOrderStore.ReadDraftsAsync" />. Their locations need not be among these.</param>
 internal sealed record SnapshotLocationsBatch(
     IReadOnlyList<SnapshotLocation> Locations,
     IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
     IReadOnlyList<SnapshotRange> AgreedRanges,
     IReadOnlyList<RepBrand> SpecialistBrands,
-    ILookup<int, int> TiersOf);
+    ILookup<int, int> TiersOf,
+    IReadOnlyList<WaitingDraft> Drafts);
 
 /// <summary>Reads location-scoped history, visits, profiles, chains, and tiers for a rep's tablet snapshot.</summary>
 internal sealed class SnapshotLocationStore(
@@ -81,7 +83,8 @@ internal sealed class SnapshotLocationStore(
             levels,
             [.. mastersOfBranches.SelectMany(id => agreed[id]).DistinctBy(range => range.Id)],
             [.. brands.SelectMany(group => group).DistinctBy(brand => brand.Id)],
-            tiersOf);
+            tiersOf,
+            await orders.ReadDraftsAsync(repId, cancellationToken));
     }
 
     private Task<Dictionary<int, LocationDetails>> ReadLocationDetailsAsync(
@@ -348,31 +351,43 @@ internal sealed class SnapshotLocationStore(
                 call.CapturedAtUtc,
                 call.RepId,
                 RepName = call.Rep.Name,
-                IsFollowUp = call.FollowUpOfId != null,
+                call.FollowUpOfId,
                 OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == call.OneOffVisitId),
                 call.PitchNotes,
                 Stock = call.StockLines.OrderBy(line => line.Product.Name).ThenBy(line => line.Product.Sku)
                     .Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit)).ToList(),
-                Notes = call.CompetitorNotes.OrderBy(note => note.Number).Select(note => note.Text).ToList()
+                Notes = call.CompetitorNotes.OrderBy(note => note.Number).Select(note => new LinkedNote(
+                    note.Number,
+                    note.Text,
+                    note.Link,
+                    note.Products.Select(product => product.ProductId).ToList(),
+                    note.CategoryId,
+                    note.RangeId)).ToList()
             })
             .AsSplitQuery()
             .ToListAsync(cancellationToken);
         ILookup<int, SnapshotOutcome> outcomes = await ReadOutcomesAsync(recent, cancellationToken);
         IReadOnlyDictionary<int, SavedRangeReview> reviews =
             await SavedRangeReview.ReadByCallAsync(db, products.NameableTo(repId), recent, cancellationToken);
+        ILookup<int, SavedCompetitorNote> notes = await products.DescribeNotesByIdAsync(
+            repId, [.. rows.SelectMany(call => call.Notes, (call, note) => (call.Id, note))], cancellationToken);
+        IReadOnlyDictionary<int, FollowedUpCall> followedUp = await suggestions.ReadFollowedUpAsync(
+            [.. rows.Select(call => call.FollowUpOfId ?? call.Id).Distinct()], repId, cancellationToken);
         return rows.ToLookup(call => call.LocationId, call => new SnapshotCall(
             call.Id,
             call.Channel,
             BusinessCalendar.ToLocal(call.CapturedAtUtc),
             call.RepId == repId ? null : call.RepName,
-            call.IsFollowUp,
+            call.FollowUpOfId is not null,
             call.PitchNotes,
             call.Stock,
-            call.Notes)
+            call.Notes.ConvertAll(note => note.Text))
         {
             OneOff = call.OneOff,
             Outcomes = [.. outcomes[call.Id]],
-            RangeReview = reviews.GetValueOrDefault(call.Id)
+            Notes = [.. notes[call.Id]],
+            RangeReview = reviews.GetValueOrDefault(call.Id),
+            FollowUp = followedUp[call.FollowUpOfId ?? call.Id]
         });
     }
 
@@ -430,11 +445,23 @@ internal sealed class SnapshotLocationStore(
                     .ToList(),
                 order.Despatched,
                 OrderedBy = order.OrderedBy!.Name,
+                Call = order.Call == null
+                    ? null
+                    : new { order.Call.Id, order.Call.Channel, order.Call.CapturedAtUtc, order.Call.RepId, RepName = order.Call.Rep.Name },
+                order.SubmittedAtUtc,
                 order.AcceptedAtUtc,
                 order.RejectedAtUtc,
                 order.RejectionReason,
                 order.IsFlagged,
                 order.FlagNote,
+
+                // An order loses all its lines at once, so each of them says the same about the whole order.
+                RemovedAtUtc = order.NotSuppliedLines.Max(line => (DateTimeOffset?)line.RemovedAtUtc),
+                ToldAtUtc = order.NotSuppliedLines.Max(line => line.ToldAtUtc),
+                SettledAtUtc = db.Calls
+                    .Where(call => call.LocationId == order.LocationId &&
+                        call.CapturedAtUtc > order.NotSuppliedLines.Max(line => (DateTimeOffset?)line.RemovedAtUtc))
+                    .Min(call => (DateTimeOffset?)call.CapturedAtUtc),
                 NotSupplied = order.NotSuppliedLines
                     .OrderBy(line => line.Product.Name)
                     .ThenBy(line => line.Product.Sku)
@@ -447,6 +474,10 @@ internal sealed class SnapshotLocationStore(
             })
             .AsSplitQuery()
             .ToListAsync(cancellationToken);
+        HashSet<int> owned = await db.OwnersNow()
+            .Where(owner => owner.RepId == repId && locationIds.Contains(owner.Location.Id))
+            .Select(owner => owner.Location.Id)
+            .ToHashSetAsync(cancellationToken);
         IReadOnlyDictionary<int, ILookup<Guid, LineDespatch>> despatches =
             await DespatchStore.ReadByOrderAsync(db, recent, cancellationToken);
         ILookup<int, LocationOrderOffer> offers =
@@ -470,6 +501,14 @@ internal sealed class SnapshotLocationStore(
         {
             Despatched = order.Despatched,
             OrderedBy = order.OrderedBy,
+            Call = order.Call is { } call
+                ? new LinkedCall(
+                    call.Id, call.Channel, BusinessCalendar.ToLocal(call.CapturedAtUtc), call.RepId == repId ? null : call.RepName)
+                : null,
+            SubmittedAt = ToLocalOrNull(order.SubmittedAtUtc),
+            CutOffAt = order is { State: LocationOrderState.Pending, SubmittedAtUtc: { } pendingSince }
+                ? orders.CutOffAfter(pendingSince)
+                : null,
             AcceptedAt = ToLocalOrNull(order.AcceptedAtUtc),
             RejectedAt = ToLocalOrNull(order.RejectedAtUtc),
             RejectionReason = order.RejectionReason,
@@ -477,7 +516,15 @@ internal sealed class SnapshotLocationStore(
             FlagNote = order.FlagNote,
             OfferDiscount = offers[order.Id].Sum(offer => offer.Discount),
             Offers = SavedOffer.FromAll([.. offers[order.Id]], visible.Contains, order.Lines),
-            NotSupplied = order.NotSupplied
+            NotSupplied = order.NotSupplied,
+            Telling = order.RemovedAtUtc is { } removedAt
+                ? new SnapshotTelling(
+                    BusinessCalendar.ToLocal(removedAt),
+                    ToLocalOrNull(order.ToldAtUtc),
+                    ToLocalOrNull(order.SettledAtUtc),
+                    order.RepId is { } owner ? owner == repId : owned.Contains(order.LocationId),
+                    order.RepId is null)
+                : null
         });
     }
 

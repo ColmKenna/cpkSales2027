@@ -24,6 +24,9 @@ internal sealed partial class DraftOrderStore(
     /// <summary>How many offers within reach an order shows at most, so that they stay a help.</summary>
     public const int MaxWithinReach = 5;
 
+    /// <summary>When an order that is submitted at a moment is accepted, in the reps' local time.</summary>
+    public DateTimeOffset CutOffAfter(DateTimeOffset submittedAt) => BusinessCalendar.ToLocal(cutOff.NextAfter(submittedAt));
+
     /// <summary>How many of a location's submitted orders decide what it usually orders.</summary>
     public const int UsualOrders = 20;
 

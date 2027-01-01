@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using Bunit;
+using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Prospecting;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.UnitTests;
@@ -27,7 +29,7 @@ public sealed class OfflineProspectUpdateTests : TabletTestBase
         await GoAsync(BayVet);
         Assert.Equal("Bay Vet", _screen.Find("h1").TextContent);
         Assert.Contains("Medium · Since Wed 23 Dec 2026New ownerHigh · From Wed 16 Dec 2026", Text("#susceptibility"));
-        Assert.Contains("Rival flea drops", Text("#visit"));
+        Assert.Contains("Rival flea dropsCategory: Health > First Aid", Text("#visit"));
 
         await ClickAsync("Complete details");
         Assert.Equal("1 Bay Road", _screen.Find("#address").GetAttribute("value"));
@@ -175,6 +177,146 @@ public sealed class OfflineProspectUpdateTests : TabletTestBase
         Assert.DoesNotContain("Complete details", _screen.Markup);
         await GoAsync("leads");
         Assert.Contains("Other Prospects from this tablet", _screen.Markup);
+    }
+
+    [Fact]
+    public async Task Should_SayWhatHeadOfficeDecided_When_ThereIsNoConnection()
+    {
+        // The day from before the update doesn't say.
+        await GoAsync("leads");
+        Assert.Contains("Your earlier Prospects that became customers or that Head Office decided on are on the website.", Text("#earlier-prospects"));
+
+        DateOnly today = DateOnly.FromDateTime(_tablet.Clock.GetUtcNow().Date);
+        TownDto arklow = new(2, "Arklow", "Wicklow", "East");
+        OpenProspect bayVet = Day.Snapshot!.Prospects[0];
+        SettledProspect covered = Decided("Quay Vet", new ProspectOutcomeDto("KeptWithRep", today, "Aoife Byrne", false, null, null, null, null));
+        SettledProspect merged = Decided("Bay Vets", new ProspectOutcomeDto(
+            "Merged", today, null, true, null, null, null, new ProspectDto(9, "Bay Vet", arklow))) with { MergedIntoId = Days.BayVet };
+        SettledProspect handedOver = Decided("Harbour Shop", new ProspectOutcomeDto(
+            "HandedOver", today, null, false, new CustomerDto(4, "Byrne Ltd"), new LocationDto(2, "Harbour Chemist", arklow),
+            new DateOnly(2026, 3, 14), null));
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with
+        {
+            Prospects =
+            [
+                bayVet with
+                {
+                    Merged =
+                    [
+                        new MergedVisit("Aoife Byrne", false, today.AddDays(-3), new ProspectRatingDto("Low", "Has a contract", today),
+                            SavedNote.FromTexts(["Rival wormer"]), "Closes early", null)
+                    ]
+                }
+            ],
+            SettledProspects = new SettledProspects([covered, merged, handedOver], false)
+        };
+        await ClickAsync("Sync");
+        _tablet.IsOnline = false;
+
+        await GoAsync("leads");
+        Assert.Empty(_screen.FindAll("#earlier-prospects"));
+        Assert.Contains("Has the notes of another Prospect too", Text("#to-finish"));
+        Assert.Contains("3 Prospects", Text("#decided"));
+        Assert.Contains("Already covered by Aoife Byrne", Text("#decided"));
+        Assert.DoesNotContain("To complete", Text("#decided"));
+        Assert.Contains("Already a customer — now assigned to you, last ordered 14 Mar 2026", Text("#decided"));
+        Assert.Equal("Byrne Ltd: Harbour Chemist, Arklow, Wicklow", _screen.Find("#decided a[href='locations/2']").TextContent);
+        Assert.Equal("Bay Vet in Arklow, Wicklow", _screen.FindAll($"#decided a[href='{BayVet}']")[^1].TextContent);
+
+        // Its page shows what the rep saved, and has nothing to change.
+        await GoAsync(covered.Prospect.Page);
+        Assert.Contains("Already covered by Aoife ByrneDecided by Head Office on 28 Dec 2026", Text("#outcome"));
+        Assert.Contains("Medium · Since", Text("#susceptibility"));
+        Assert.DoesNotContain("You can't change it in the app any more.", _screen.Markup);
+        Assert.Empty(_screen.FindAll("#records"));
+        Assert.DoesNotContain(_screen.FindAll("button"), button => button.TextContent.Contains("details", StringComparison.Ordinal));
+
+        await GoAsync(BayVet);
+        Assert.Contains("Aoife Byrne, 25 Dec 2026", Text("#merged"));
+        Assert.Contains("Susceptibility: Low. Has a contract", Text("#merged"));
+        Assert.Contains("Rival wormer", Text("#merged"));
+        Assert.Contains("Notes: Closes early", Text("#merged"));
+
+        SettledProspect Decided(string name, ProspectOutcomeDto outcome) =>
+            new(bayVet with { SubmissionId = Guid.NewGuid(), Name = name }, outcome.DecidedOn, outcome, null);
+    }
+
+    [Fact]
+    public async Task Should_AddOnlyWhatIsMissing_When_TheProspectBecameACustomer()
+    {
+        OpenProspect bayVet = Day.Snapshot!.Prospects[0];
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(3, row => row with { ProspectId = Days.BayVet }) with
+        {
+            Prospects = [],
+            SettledProspects = new SettledProspects([new SettledProspect(bayVet, new DateOnly(2026, 12, 18), null, null)], false)
+        };
+        await ClickAsync("Sync");
+        _tablet.IsOnline = false;
+        await GoAsync("leads");
+        Assert.Contains("1 Prospect, 1 to complete", Text("#customers"));
+        Assert.Contains("A customer since Fri 18 Dec 2026", Text("#customers"));
+        Assert.Contains("To complete: contact details, location type", Text("#customers"));
+
+        await GoAsync(BayVet);
+        Assert.Contains("A customer since Fri 18 Dec 2026", Text("#customer"));
+        Assert.Single(_screen.FindAll("#customer a[href='locations/3']"));
+        await ClickAsync("Complete details");
+        Assert.True(_screen.Find("#address").HasAttribute("readonly"));
+        Assert.False(_screen.Find("#contact").HasAttribute("readonly"));
+        Assert.Empty(_screen.FindAll("#susceptibility-high"));
+        Assert.Contains("Ask Head Office to change what is here already.", Text("main"));
+        await _screen.Find("#contact").InputAsync("Tom Byrne");
+        await ClickAsync("Save changes");
+
+        await GoAsync(BayVet);
+        Assert.Contains("1 Bay Road Main Contact Tom Byrne Location Type None", Text("#details"));
+        await ClickAsync("Complete details");
+        Assert.Equal("Tom Byrne", _screen.Find("#contact").GetAttribute("value"));
+        await _screen.Find("#type").ChangeAsync("22");
+        await ClickAsync("Save changes");
+
+        // Nothing is missing now, and the rep can't change what is there.
+        await GoAsync(BayVet);
+        Assert.DoesNotContain("To complete", Text("#details"));
+        Assert.DoesNotContain(_screen.FindAll("button"), button => button.TextContent.Contains("details", StringComparison.Ordinal));
+        await GoAsync("leads");
+        Assert.DoesNotContain("to complete", Text("#customers"));
+
+        _tablet.IsOnline = true;
+        await ClickAsync("Sync");
+        JsonElement sent = Assert.Single(_tablet.OthersSent).Work;
+        Assert.Equal("Tom Byrne", sent.GetProperty("chosen").GetProperty("mainContact").GetString());
+        Assert.Equal(22, sent.GetProperty("chosen").GetProperty("locationTypeId").GetInt32());
+        Assert.Equal(JsonValueKind.Null, sent.GetProperty("seen").GetProperty("mainContact").ValueKind);
+    }
+
+    [Fact]
+    public async Task Should_KeepWhatTheCustomerHas_When_TheRepChangedItBeforeTheProspectBecameOne()
+    {
+        OpenProspect bayVet = Day.Snapshot!.Prospects[0];
+        _tablet.IsOnline = false;
+        await GoAsync(BayVet);
+        await ClickAsync("Complete details");
+        await _screen.Find("#address").InputAsync("2 Bay Road");
+        await _screen.Find("#susceptibility-low").ChangeAsync("Low");
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with
+        {
+            Prospects = [],
+            SettledProspects = new SettledProspects([new SettledProspect(bayVet, new DateOnly(2026, 12, 18), null, null)], false)
+        };
+        _tablet.IsOnline = true;
+        await GoAsync("sync");
+        await ClickAsync("Sync");
+
+        // What they chose before is still there to see and to save.
+        await GoAsync(Assert.Single(Day.ProspectUpdates.All).Page);
+        Assert.True(_screen.Find("#susceptibility-low").HasAttribute("checked"));
+        _tablet.IsOnline = false;
+        await ClickAsync("Save changes");
+        await GoAsync(BayVet);
+        Assert.Contains("1 Bay Road", Text("#details"));
+        Assert.Contains("Its Location is assigned to someone else now.", Text("#customer"));
+        Assert.Contains("Low · Since", Text("#susceptibility"));
     }
 
     /// <summary>Saves a Prospect from a Lead. Its page is open after that.</summary>

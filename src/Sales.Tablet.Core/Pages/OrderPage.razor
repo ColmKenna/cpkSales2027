@@ -58,7 +58,7 @@ else
             <section class="card" id="progress">
                 <h2>@saved.StateName</h2>
                 <p>Order @saved.Id, as at your last Sync.</p>
-                <OrderProgress Order="saved" />
+                <OrderProgress Order="saved" LocationId="Day.FindLocationId(order)" />
             </section>
         }
         <section class="card" id="agreed">

@@ -1,0 +1,44 @@
+@* Prospects that the rep can't go on with any more, and why. It shows nothing when there are none. *@
+@{
+    int toComplete = Prospects.Count(settled => settled.IsCustomer && settled.Prospect.ToCompleteText is not null);
+}
+@if (Prospects.Length > 0)
+{
+    <section class="card" id="@Id">
+        <h2>@Title</h2>
+        <details>
+            <summary>@(Prospects.Length == 1 ? "1 Prospect" : $"{Prospects.Length} Prospects")@(toComplete == 0 ? null : $", {toComplete} to complete")</summary>
+            <p>@Meaning</p>
+            <ul class="visits" role="list">
+                @foreach (SettledProspect settled in Prospects)
+                {
+                    <li @key="settled.Prospect.SubmissionId">
+                        <ProspectSummary Prospect="settled.Prospect" />
+                        @if (settled.Outcome is { } outcome)
+                        {
+                            <DecidedOutcome Outcome="outcome" MergedIntoId="settled.MergedIntoId" />
+                        }
+                        else
+                        {
+                            <div><strong>A customer since @VisitDueDto.Format(settled.SettledOn)</strong></div>
+                            @if (settled.Prospect.ToCompleteText is { } missing)
+                            {
+                                <div><strong>To complete:</strong> @missing</div>
+                            }
+                        }
+                    </li>
+                }
+            </ul>
+        </details>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    /// <summary>What it means for the rep that they are in this list.</summary>
+    [Parameter, EditorRequired] public string Meaning { get; set; } = "";
+
+    [Parameter, EditorRequired] public SettledProspect[] Prospects { get; set; } = [];
+}

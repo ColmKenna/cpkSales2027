@@ -1,0 +1,18 @@
+@* What Head Office decided about a Prospect that is a duplicate. It names a customer only when that is the rep's. *@
+<div><strong>@Outcome.Text</strong></div>
+@if (Outcome.Location is { } location)
+{
+    <div><LocationLink Id="location.Id" Name="@($"{Outcome.Customer!.Name}: {location.FullName}")" /></div>
+}
+else if (MergedIntoId is { } kept)
+{
+    <div><ProspectLink Id="kept" Name="@Outcome.MergedInto!.Text" /></div>
+}
+<div>@Outcome.DecidedText</div>
+
+@code {
+    [Parameter, EditorRequired] public ProspectOutcomeDto Outcome { get; set; } = null!;
+
+    /// <summary>See <see cref="SettledProspect.MergedIntoId" />.</summary>
+    [Parameter] public Guid? MergedIntoId { get; set; }
+}

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Day;
@@ -250,6 +251,47 @@ public sealed class OfflineBranchOrderTests : TabletTestBase
 
         Assert.Contains("Temporarily closed until 8 Jan 2027", Text("#branches"));
         Assert.Contains("Your Location", Text("#branches"));
+    }
+
+    [Fact]
+    public async Task Should_SaveTheCallAndGoOnToTheBranches_When_TheRepAsksForBoth()
+    {
+        await SignInAsync();
+        _tablet.IsOnline = false;
+        await GoAsync("locations/1");
+        await ClickAsync("Record a Call");
+        await _screen.Find("#channel-phone").ChangeAsync("Phone");
+        const string start = "Save Call, then start multi-branch order";
+
+        // It is checked first, as for Save Call.
+        await ClickAsync(start);
+        Assert.NotEmpty(Text("#pitch-error"));
+        await _screen.Find("#pitch-notes").InputAsync("All branches want the cream.");
+        await ClickAsync(start);
+        Assert.Equal("Multi-branch order", Text("h1"));
+        Assert.Equal(WorkState.Ready, Assert.Single(Day.Calls.All).State);
+        await ClickAsync("Choose products");
+        await AddAsync(Days.Cream);
+        CapturedBranchOrder order = Assert.Single(Orders.All);
+
+        // An in-person Call offers it on its summary, and goes on with the order that is there.
+        await GoAsync("locations/1");
+        await ClickAsync("Record a Call");
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        await _screen.Find("#pitch-notes").InputAsync("Visited.");
+        Assert.DoesNotContain(_screen.FindAll("button"), button => button.TextContent.Contains("multi-branch", StringComparison.Ordinal));
+        Assert.Contains("From there you can also go on to an order for the branches.", Text("main"));
+        await ClickAsync("Save Call");
+        await ClickAsync("Save Call, then continue multi-branch order");
+        Assert.EndsWith(order.Page, _app.Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        Assert.Equal(2, Day.Calls.Ready.Count());
+        Assert.Single(Orders.All);
+
+        // Only a Master Location with a branch has it.
+        await GoAsync("locations/2");
+        await ClickAsync("Record a Call");
+        await _screen.Find("#channel-phone").ChangeAsync("Phone");
+        Assert.DoesNotContain(_screen.FindAll("button"), button => button.TextContent.Contains("multi-branch", StringComparison.Ordinal));
     }
 
     private static RepSnapshot WithChain(RepSnapshot day, params ChainBranchDto[] branches) =>

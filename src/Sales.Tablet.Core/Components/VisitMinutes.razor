@@ -3,7 +3,7 @@
 
 @if (_problem is not null)
 {
-    <div id="@ProblemId" class="alert alert-error" role="alert">@_problem</div>
+    <div id="@_problemId" class="alert alert-error" role="alert">@_problem</div>
 }
 @if (_saved is { } saved && saved.On == Day.Snapshot)
 {
@@ -14,7 +14,7 @@
         <label>
             Minutes for this visit@(Stop.Minutes is { } usual ? $" (usually {usual})" : null)
             <input type="number" name="minutes" min="@LocationProfileRules.MinVisitMinutes" max="@LocationProfileRules.MaxVisitMinutes" placeholder="@Stop.Minutes"
-                   aria-describedby="@(_problem is null ? null : ProblemId)" aria-invalid="@(_problem is null ? null : "true")"
+                   aria-describedby="@(_problem is null ? null : _problemId)" aria-invalid="@(_problem is null ? null : "true")"
                    @bind:get="Entered" @bind:set="value => _entered = value" />
         </label>
         <button type="submit" class="btn btn-secondary" aria-label="Save the minutes for @Stop.Name">Save</button>
@@ -27,6 +27,9 @@
 
     private string? _problem;
 
+    // A page can have the same stop several times: on several days, and for its pin on the map.
+    private readonly string _problemId = $"minutes-error-{Guid.NewGuid():N}";
+
     /// <summary>What was saved. After a Sync, the website can have other minutes.</summary>
     private (string Text, RepSnapshot On)? _saved;
 
@@ -34,9 +37,6 @@
 
     /// <summary>The day that the visit is on.</summary>
     [Parameter, EditorRequired] public DateOnly On { get; set; }
-
-    /// <summary>A page can have several stops, and the same stop on several days.</summary>
-    private string ProblemId => $"minutes-error-{Stop.Location.Id}-{Stop.OneOff?.Id}-{On:yyyyMMdd}";
 
     private string Entered => _entered ?? Stop.OwnMinutesOn(On)?.ToString(CultureInfo.InvariantCulture) ?? "";
 

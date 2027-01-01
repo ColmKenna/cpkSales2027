@@ -303,6 +303,195 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhatAFollowUpAddsTo_When_TheFirstCallIsNotAmongTheRecentOnes()
+    {
+        StaffMember aoife = new("rep-aoife", "Aoife", null);
+        await _reps.SaveAsync(aoife);
+        int shop = await AddShopAsync();
+        var catalog = new CatalogStore(_db, _clock);
+        Guid balm = (await catalog.TryAddAsync("BAL-1", "Balm", 10m)).Item!.Id;
+        Guid soap = (await catalog.TryAddAsync("SOA-1", "Soap", 10m)).Item!.Id;
+        Call first = Add(0, aoife, null, Line(balm, null), Line(soap, null));
+        await _db.SaveChangesAsync();
+        Call counted = Add(1, Colm, first.Id, Line(soap, 2m));
+        Call alone = Add(2, Colm, null, Line(balm, null), Line(soap, null));
+        Call later = Add(3, aoife, first.Id);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        SnapshotLocation location = Assert.Single((await CreateSnapshotStore().TakeAsync(Colm)).Locations);
+
+        Assert.Equal([later.Id, alone.Id, counted.Id], location.RecentCalls.Select(call => call.Id));
+        Assert.Equal([true, false, true], location.RecentCalls.Select(call => call.IsFollowUp));
+        Assert.Equal([first.Id, alone.Id, first.Id], location.RecentCalls.Select(call => call.FollowUp!.Original.Id));
+        Assert.Equal(["Aoife", null, "Aoife"], location.RecentCalls.Select(call => call.FollowUp!.Original.RepName));
+
+        // The soap was counted on a follow-up. What another Call found says nothing about this one.
+        Assert.Equal([balm], location.RecentCalls[0].FollowUp!.NotChecked);
+        Assert.Equal(new[] { balm, soap }.Order(), location.RecentCalls[1].FollowUp!.NotChecked.Order());
+
+        // The website starts a follow-up from the same.
+        FollowUpStart page = (await new StockSuggestionStore(_db, _coverage, _repProducts)
+            .ReadFollowUpAsync(shop, Colm.Id, later.Id))!;
+        Assert.Equal(location.RecentCalls[0].FollowUp!.Original, page.Original);
+        Assert.Equal([balm], page.NotChecked.Select(product => product.Id));
+
+        Call Add(int minute, StaffMember rep, int? followUpOf, params CallStockLine[] lines)
+        {
+            var call = new Call
+            {
+                SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = rep.Id, Channel = CallChannel.InPerson,
+                CapturedAtUtc = Morning.AddMinutes(minute), FollowUpOfId = followUpOf, StockLines = [.. lines]
+            };
+            _db.Calls.Add(call);
+            return call;
+        }
+
+        static CallStockLine Line(Guid product, decimal? count) => new()
+        {
+            ProductId = product, Count = count, IsLow = false
+        };
+    }
+
+    [Fact]
+    public async Task Should_SayWhatNotesAreLinkedTo_When_TheRepMaySeeThat()
+    {
+        int shop = await AddShopAsync();
+        int town = await _db.Towns.Select(row => row.Id).SingleAsync();
+        var skin = new Category { Name = "Skin", NormalizedName = "SKIN" };
+        var balms = new Category { Name = "Balms", NormalizedName = "BALMS", Parent = skin };
+        var controlled = new Category { Name = "Controlled", NormalizedName = "CONTROLLED" };
+        _db.Categories.AddRange(skin, balms, controlled);
+        var group = new RestrictionGroup { Name = "Private", NormalizedName = "PRIVATE" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        var catalog = new CatalogStore(_db, _clock);
+        Guid balm = (await catalog.TryAddAsync("BAL-1", "Balm", 10m)).Item!.Id;
+        Guid secret = (await catalog.TryAddAsync("SEC-1", "Secret", 10m)).Item!.Id;
+        await _db.CatalogItems.Where(item => item.Id == balm)
+            .ExecuteUpdateAsync(item => item.SetProperty(row => row.CategoryId, balms.Id));
+        await _db.CatalogItems.Where(item => item.Id == secret)
+            .ExecuteUpdateAsync(item => item.SetProperty(row => row.CategoryId, controlled.Id));
+        await new ProductStore(_db, _clock).SetRestrictionGroupAsync(secret, group.Id);
+        int summer = (await new ProductRangeStore(_db).CreateAsync("Summer", new HashSet<Guid> { balm })).Range!.Id;
+        await _db.ProductRanges.Where(range => range.Id == summer)
+            .ExecuteUpdateAsync(range => range.SetProperty(row => row.IsArchived, true));
+        _db.Calls.AddRange(
+            new Call
+            {
+                SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = Colm.Id, Channel = CallChannel.Phone,
+                CapturedAtUtc = Morning.AddMinutes(1),
+                CompetitorNotes =
+                [
+                    Note(2, CompetitorNoteLink.Category, category: balms.Id),
+                    Note(1, CompetitorNoteLink.Products, [balm, secret]),
+                    Note(3, CompetitorNoteLink.Category, category: controlled.Id)
+                ]
+            },
+            new Call
+            {
+                SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = Colm.Id, Channel = CallChannel.Phone,
+                CapturedAtUtc = Morning, CompetitorNotes = [Note(1, CompetitorNoteLink.Range, range: summer)]
+            });
+        for (int i = 0; i < 2; i++)
+            _db.Prospects.Add(new Prospect
+            {
+                SubmissionId = Guid.NewGuid(), RepId = Colm.Id, LeadId = null, Name = $"Prospect {i}", TownId = town,
+                Notes = null, CreatedAtUtc = Morning.AddMinutes(-i),
+                SellingNotes =
+                [
+                    new SellingNote
+                    {
+                        Number = 1, Text = $"Sells {i}", Link = CompetitorNoteLink.Products,
+                        Products = [new SellingNoteProduct { ProductId = i == 0 ? balm : secret }]
+                    }
+                ]
+            });
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+
+        IReadOnlyList<SnapshotCall> calls = Assert.Single(content.Locations).RecentCalls;
+        Assert.Equal(["Note 1", "Note 2", "Note 3"], calls[0].CompetitorNotes);
+        Assert.Equal(["Note 1", "Note 2", "Note 3"], calls[0].Notes.Select(note => note.Text));
+        Assert.Equal(["Balm", null], calls[0].Notes[0].Products.Select(product => product?.Name));
+        Assert.Equal(["Skin", "Balms"], calls[0].Notes[1].CategoryPath);
+        Assert.Equal((CompetitorNoteLink.Category, null), (calls[0].Notes[2].Link, calls[0].Notes[2].CategoryPath));
+        Assert.Equal(new SavedNoteRange("Summer", true), Assert.Single(calls[1].Notes).Range);
+        Assert.Equal(
+            [("Sells 0", "Balm"), ("Sells 1", null)],
+            content.Prospects.Select(prospect => Assert.Single(prospect.SellingNotes))
+                .Select(note => (note.Text, Assert.Single(note.Products)?.Name)));
+
+        static CompetitorNote Note(
+            int number, CompetitorNoteLink link, Guid[]? products = null, int? category = null, int? range = null) => new()
+        {
+            Number = number, Text = $"Note {number}", Link = link, CategoryId = category, RangeId = range,
+            Products = [.. (products ?? []).Select(id => new CompetitorNoteProduct { ProductId = id })]
+        };
+    }
+
+    [Fact]
+    public async Task Should_SayWhetherTheCustomerKnows_When_OrdersLostProductsAtTheirCutOff()
+    {
+        StaffMember aoife = new("rep-aoife", "Aoife", null);
+        await _reps.SaveAsync(aoife);
+        int shop = await AddShopAsync();
+        int customer = await _db.Customers.Select(row => row.Id).SingleAsync();
+        Guid balm = (await new CatalogStore(_db, _clock).TryAddAsync("BAL-1", "Balm", 10m)).Item!.Id;
+        var mary = new Contact { CustomerId = customer, Name = "Mary", NormalizedName = "MARY" };
+        Call before = Call(-180), after = Call(-60);
+        _db.AddRange(mary, before, after);
+        await _db.SaveChangesAsync();
+        LocationOrder told = Order(1, Colm.Id, LocationOrderState.Accepted, Lost(-120, toldAt: -90));
+        LocationOrder settled = Order(2, aoife.Id, LocationOrderState.Accepted, Lost(-120));
+        LocationOrder online = Order(3, null, LocationOrderState.Cancelled, Lost(-30));
+        LocationOrder pending = Order(4, Colm.Id, LocationOrderState.Pending);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        Dictionary<int, SnapshotOrder> orders = Assert.Single((await CreateSnapshotStore().TakeAsync(Colm)).Locations)
+            .RecentOrders.ToDictionary(order => order.Id);
+
+        // The first Call after the cut-off settles it, and not the one before.
+        Assert.Equal(new SnapshotTelling(At(-120), At(-90), At(-60), true, false), orders[told.Id].Telling);
+        Assert.Equal(new SnapshotTelling(At(-120), null, At(-60), false, false), orders[settled.Id].Telling);
+        Assert.Equal(new SnapshotTelling(At(-30), null, null, true, true), orders[online.Id].Telling);
+        Assert.Null(orders[pending.Id].Telling);
+        Assert.Equal(new LinkedCall(before.Id, CallChannel.Phone, At(-180), "Aoife"), orders[pending.Id].Call);
+        Assert.Null(orders[told.Id].Call);
+        Assert.Equal((At(4), _orders.CutOffAfter(At(4))), (orders[pending.Id].SubmittedAt, orders[pending.Id].CutOffAt));
+        Assert.Equal((At(1), null), (orders[told.Id].SubmittedAt, orders[told.Id].CutOffAt));
+
+        Call Call(int minute) => new()
+        {
+            SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = aoife.Id, Channel = CallChannel.Phone, CapturedAtUtc = At(minute)
+        };
+
+        LocationOrder Order(int minute, string? rep, LocationOrderState state, params NotSuppliedLine[] lost)
+        {
+            var order = new LocationOrder
+            {
+                LocationId = shop, RepId = rep, CustomerContactId = rep is null ? mary.Id : null, State = state,
+                CallId = state == LocationOrderState.Pending ? before.Id : null,
+                CapturedAtUtc = At(minute), SubmittedAtUtc = At(minute), NotSuppliedLines = [.. lost],
+                Lines = [new LocationOrderLine { ProductId = balm, Quantity = 1m, UnitPrice = 10m }]
+            };
+            _db.LocationOrders.Add(order);
+            return order;
+        }
+
+        NotSuppliedLine Lost(int minute, int? toldAt = null) => new()
+        {
+            ProductId = balm, Quantity = 2m, Unit = UnitOfMeasure.Each, UnitPrice = 10m, Reason = NotSuppliedReason.Retired,
+            RemovedAtUtc = At(minute), ToldAtUtc = toldAt is { } at ? At(at) : null
+        };
+
+        static DateTimeOffset At(int minute) => Morning.AddMinutes(minute);
+    }
+
+    [Fact]
     public async Task Should_GiveALocationItsOwnLevels_When_ItHasAThresholdOfItsOwn()
     {
         int town = await _geography.AddTownAsync("Arklow");
@@ -493,6 +682,57 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_HaveTheLatestDeadAndConvertedLeads_When_TakingSnapshot()
+    {
+        await _reps.SaveAsync(Colm);
+        int town = await _geography.AddTownAsync("Arklow");
+        Lead converted = AddLead(0, convertedAt: 60);
+        AddLead(1, closedAt: 30);
+        AddLead(2);
+        AddLead(3, closedAt: 90, rep: "rep-aoife");
+        for (int i = 0; i < LeadStore.MaxSettled - 2; i++)
+            AddLead(10 + i, closedAt: -i);
+        await _db.SaveChangesAsync();
+        Prospect prospect = new()
+        {
+            SubmissionId = Guid.NewGuid(), RepId = Colm.Id, LeadId = converted.Id, Name = "Main Street Pharmacy", TownId = town,
+            Notes = null, CreatedAtUtc = At(60)
+        };
+        _db.Prospects.Add(prospect);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+
+        Assert.Equal("Lead 2", Assert.Single(content.Leads).Description);
+        Assert.Equal((LeadStore.MaxSettled, false), (content.SettledLeads.Latest.Count, content.SettledLeads.HasEarlier));
+        Assert.Equal(["Lead 0", "Lead 1", "Lead 10"], content.SettledLeads.Latest.Take(3).Select(settled => settled.Lead.Description));
+        SettledLead first = content.SettledLeads.Latest[0], second = content.SettledLeads.Latest[1];
+        Assert.Equal((prospect.SubmissionId, "Arklow", null), (first.Prospect!.SubmissionId, first.Prospect.Town.Name, first.ClosedReason));
+        Assert.Equal((new DateOnly(2026, 7, 1), "Gone", null), (second.SettledOn, second.ClosedReason, second.Prospect));
+
+        AddLead(99, closedAt: -9999);
+        await _db.SaveChangesAsync();
+        content = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.Equal((LeadStore.MaxSettled, true), (content.SettledLeads.Latest.Count, content.SettledLeads.HasEarlier));
+        Assert.DoesNotContain(content.SettledLeads.Latest, settled => settled.Lead.Description == "Lead 99");
+
+        Lead AddLead(int number, int? closedAt = null, int? convertedAt = null, string? rep = null)
+        {
+            Lead lead = new()
+            {
+                SubmissionId = Guid.NewGuid(), RepId = rep ?? Colm.Id, Description = $"Lead {number}", Source = "Mary",
+                ActionableFrom = null, CapturedAtUtc = Morning.AddDays(-9), ClosedAtUtc = closedAt is { } closed ? At(closed) : null,
+                ClosedReason = closedAt is null ? null : "Gone", ConvertedAtUtc = convertedAt is { } then ? At(then) : null
+            };
+            _db.Leads.Add(lead);
+            return lead;
+        }
+
+        static DateTimeOffset At(int minute) => Morning.AddMinutes(minute);
+    }
+
+    [Fact]
     public async Task Should_SkipReplacementRead_When_NoProductsAreLeaving()
     {
         await _db.CatalogItems.ExecuteUpdateAsync(items =>
@@ -501,6 +741,18 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         SnapshotContent snapshot = await CreateSnapshotStore().TakeAsync(Colm);
         Assert.Empty(snapshot.Replacements);
         Assert.DoesNotContain(_sql.Commands, sql => sql.Contains("ProductReplacements"));
+    }
+
+    /// <summary>Adds a location in a town that the rep has.</summary>
+    private async Task<int> AddShopAsync()
+    {
+        int town = await _geography.AddTownAsync("Arklow");
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Town, town), Colm, "manager", [new ExpectedMove(null, 1)]));
+        return shop;
     }
 
     private RepLocationStore CreateLocationStore() => new(

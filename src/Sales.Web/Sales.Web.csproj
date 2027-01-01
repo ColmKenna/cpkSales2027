@@ -39,6 +39,7 @@
         <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />
         <Compile Include="..\Shared\OidcClientAuthenticationExtensions.cs" Link="Shared\OidcClientAuthenticationExtensions.cs" />
         <Compile Include="..\Shared\OneOffRules.cs" Link="Shared\OneOffRules.cs" />
+        <Compile Include="..\Shared\PlannerMap.cs" Link="Shared\PlannerMap.cs" />
         <Compile Include="..\Shared\PlannerModels.cs" Link="Shared\PlannerModels.cs" />
         <Compile Include="..\Shared\PositionModels.cs" Link="Shared\PositionModels.cs" />
         <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />

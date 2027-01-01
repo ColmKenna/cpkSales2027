@@ -59,8 +59,24 @@ public sealed record RepSnapshot(
     /// <summary>The brands that the rep is a Specialist for, once for all Locations. See <see cref="FindSpecialistBrands" />.</summary>
     public RepBrandDto[] SpecialistBrands { get; init; } = [];
 
+    /// <summary>The rep's Draft Orders on the website, latest first. A day saved by an older app has none.</summary>
+    public WaitingDraft[] Drafts { get; init; } = [];
+
+    /// <summary>
+    ///     The rep's latest Dead and Converted Leads. Those that they archived here since are in
+    ///     <see cref="TabletDay.SettledLeads" /> too. Null in a day saved by an older app.
+    /// </summary>
+    public SettledLeads? SettledLeads { get; init; }
+
     /// <summary>The Prospects that the rep can go on with, newest first. A day saved by an older app has none.</summary>
     public OpenProspect[] Prospects { get; init; } = [];
+
+    /// <summary>The rep's latest Prospects that they can't go on with. Null in a day saved by an older app.</summary>
+    public SettledProspects? SettledProspects { get; init; }
+
+    /// <summary>Finds a Prospect that became a customer, as it was at the last Sync.</summary>
+    internal OpenProspect? FindCustomer(Guid prospectId) => Array.Find(
+        SettledProspects?.Latest ?? [], settled => settled.IsCustomer && settled.Prospect.SubmissionId == prospectId)?.Prospect;
 
     /// <summary>The Location Types that a Prospect can have, by name.</summary>
     public TypeChoiceDto[] LocationTypes { get; init; } = [];
@@ -395,6 +411,9 @@ public sealed record SnapshotCall(
     StockEntryDto[] Stock,
     string[] CompetitorNotes)
 {
+    /// <summary>The Competitor Notes, with what each is linked to, or only the texts in a day saved by an older app.</summary>
+    public SavedNote[] Notes { get => field ?? SavedNote.FromTexts(CompetitorNotes); init; }
+
     /// <summary>The one-off visit that the Call was for, or null.</summary>
     public OneOffDto? OneOff { get; init; }
 
@@ -403,11 +422,27 @@ public sealed record SnapshotCall(
 
     /// <summary>What became of the Range changes that it proposed, or null when there were none.</summary>
     public SavedRangeReviewDto? RangeReview { get; init; }
+
+    /// <summary>What a follow-up to it starts from. Null in a day saved by an older app.</summary>
+    public SnapshotFollowUp? FollowUp { get; init; }
 }
+
+/// <param name="Original">The Call that it adds to: the one that it is recorded from, or the first when that is a follow-up.</param>
+/// <param name="NotChecked">The products that nobody had checked on that Call or on its follow-ups.</param>
+public sealed record SnapshotFollowUp(LinkedCallDto Original, Guid[] NotChecked);
 
 /// <summary>What was recorded on a Call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on the Call.</param>
 public sealed record SnapshotOutcome(string Campaign, string Outcome, bool CompletedVisit);
+
+/// <summary>A Draft Order that waited on the website when the rep synced. Its Location can be somebody else's by now.</summary>
+/// <param name="At">When the rep started it.</param>
+/// <param name="Products">How many products are on it.</param>
+/// <param name="OrderedBy">The Master Location that ordered it for this branch, or null when the Location did.</param>
+/// <param name="CanContinue">Whether the rep could still submit it. Otherwise they can only delete it.</param>
+public sealed record WaitingDraft(
+    int Id, int LocationId, string Location, string Customer, string Town, DateTimeOffset At, int Products, string? OrderedBy,
+    bool CanContinue);
 
 /// <summary>An Order that the server had when the rep synced.</summary>
 /// <param name="State">Pending, Accepted, Held, Rejected or Cancelled.</param>
@@ -421,6 +456,15 @@ public sealed record SnapshotOrder(
 
     /// <summary>The Master Location that ordered it for this branch, or null when the Location did.</summary>
     public string? OrderedBy { get; init; }
+
+    /// <summary>The Call that it was taken on, or null when there was none, and in a day saved by an older app.</summary>
+    public LinkedCallDto? Call { get; init; }
+
+    /// <summary>Null in a day saved by an older app.</summary>
+    public DateTimeOffset? SubmittedAt { get; init; }
+
+    /// <summary>When it is accepted, or null unless it was Pending.</summary>
+    public DateTimeOffset? CutOffAt { get; init; }
 
     public DateTimeOffset? AcceptedAt { get; init; }
     public DateTimeOffset? RejectedAt { get; init; }
@@ -440,9 +484,24 @@ public sealed record SnapshotOrder(
     /// <summary>What was taken off at the order cut-off. The snapshot has the names of the products.</summary>
     public NotSuppliedLineDto[] NotSupplied { get; init; } = [];
 
+    /// <summary>
+    ///     Whether the customer knew at the last Sync what was taken off. What the rep did here since is in
+    ///     <see cref="TabletDay.DescribeTelling" />. Null when nothing was, and in a day saved by an older app.
+    /// </summary>
+    public SnapshotTelling? Telling { get; init; }
+
     [JsonIgnore] public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
     [JsonIgnore] public string? StateText => SavedOrderStates.Explain(State, Despatched, NotSupplied.Length > 0);
 }
+
+/// <summary>What became of telling a customer what was taken off an Order at its cut-off.</summary>
+/// <param name="RemovedAt">When it was taken off.</param>
+/// <param name="ToldAt">When a rep said that they told the customer, or null while they have not.</param>
+/// <param name="SettledAt">When the first Call at the Location after the cut-off was, which settles it too, or null.</param>
+/// <param name="IsReadersToTell">Whether it is for the signed-in rep to tell them.</param>
+/// <param name="IsOnline">Whether the customer placed the Order themselves.</param>
+public sealed record SnapshotTelling(
+    DateTimeOffset RemovedAt, DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, bool IsReadersToTell, bool IsOnline);
 
 /// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
 public sealed record SnapshotOrderLine(Guid ProductId, decimal Quantity, string Unit, decimal UnitPrice, bool IsFree)

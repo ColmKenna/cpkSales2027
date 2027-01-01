@@ -42,6 +42,19 @@ internal sealed record OpenLead(
     DateOnly? FollowedUpOn,
     int? WeeksQuiet);
 
+/// <summary>A lead that is dead or converted, as the rep's tablet shows it.</summary>
+/// <param name="SettledOn">The day in Ireland on which the rep closed it or saved the prospect.</param>
+/// <param name="ClosedReason">Why the rep closed it. Null when it was converted.</param>
+/// <param name="Prospect">What it became. Null when it is dead.</param>
+internal sealed record SettledLead(OpenLead Lead, DateOnly SettledOn, string? ClosedReason, LeadProspect? Prospect);
+
+/// <summary>The prospect that a lead became, by the id that tablets know it by.</summary>
+internal sealed record LeadProspect(Guid SubmissionId, string Name, TownSummary Town);
+
+/// <param name="Latest">Latest first.</param>
+/// <param name="HasEarlier">Whether there are more than those.</param>
+internal sealed record SettledLeads(IReadOnlyList<SettledLead> Latest, bool HasEarlier);
+
 internal enum CaptureLeadStatus
 {
     Saved,
@@ -85,6 +98,9 @@ internal sealed record RepLeads(DateOnly Today, IReadOnlyList<LeadSummary> Leads
 /// <summary>Keeps each rep's own leads. Nobody else's can be read or changed.</summary>
 internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider, IOptions<LeadOptions> options)
 {
+    /// <summary>How many dead and converted leads a tablet gets.</summary>
+    public const int MaxSettled = 50;
+
     private readonly BusinessCalendar _calendar = new(timeProvider);
 
     public async Task<RepLeads> ListAsync(string repId, CancellationToken cancellationToken = default)
@@ -106,13 +122,32 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
             .OrderByDescending(lead => lead.CapturedAtUtc)
             .ThenByDescending(lead => lead.Id)
             .ToListAsync(cancellationToken);
-        return leads.ConvertAll(lead =>
-        {
-            LeadSummary summary = Summarize(lead, today);
-            return new OpenLead(
-                lead.SubmissionId, lead.Description, lead.Source, lead.ActionableFrom, summary.CapturedOn,
-                summary.FollowedUpOn, summary.WeeksQuiet);
-        });
+        return leads.ConvertAll(lead => ForTablet(lead, Summarize(lead, today)));
+    }
+
+    /// <summary>Lists the rep's latest dead and converted leads.</summary>
+    public async Task<SettledLeads> ReadSettledAsync(string repId, CancellationToken cancellationToken = default)
+    {
+        DateOnly today = _calendar.Today;
+        List<Lead> leads = await WithProspects()
+            .Where(lead => lead.RepId == repId && (lead.ClosedAtUtc != null || lead.ConvertedAtUtc != null))
+            .OrderByDescending(lead => lead.ClosedAtUtc ?? lead.ConvertedAtUtc)
+            .ThenByDescending(lead => lead.Id)
+            .Take(MaxSettled + 1)
+            .ToListAsync(cancellationToken);
+        return new SettledLeads(
+            [
+                .. leads.Take(MaxSettled).Select(lead =>
+                {
+                    LeadSummary summary = Summarize(lead, today);
+                    return new SettledLead(
+                        ForTablet(lead, summary), (summary.ClosedOn ?? summary.ConvertedOn)!.Value, summary.ClosedReason,
+                        lead.Prospect is { } prospect
+                            ? new LeadProspect(prospect.SubmissionId, prospect.Name, summary.Prospect!.Town)
+                            : null);
+                })
+            ],
+            leads.Count > MaxSettled);
     }
 
     /// <summary>
@@ -251,6 +286,10 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
 
     private IQueryable<Lead> WithProspects() =>
         db.Leads.AsNoTracking().Include(lead => lead.Prospect!.Town.County.Region);
+
+    private static OpenLead ForTablet(Lead lead, LeadSummary summary) => new(
+        lead.SubmissionId, lead.Description, lead.Source, lead.ActionableFrom, summary.CapturedOn, summary.FollowedUpOn,
+        summary.WeeksQuiet);
 
     private LeadSummary Summarize(Lead lead, DateOnly today)
     {

@@ -13,6 +13,11 @@
 {
     <p>Ordered by @master, for this branch.</p>
 }
+@if (Order.SubmittedAt is { } submittedAt)
+{
+    <p>@(Order.Call is { } call ? $"Taken on the {WorkText.Describe(call)}." : "Taken without a Call.")</p>
+    <p>Submitted @WorkText.Format(submittedAt).@(Order.CutOffAt is { } cutOffAt ? $" The order cut-off is {WorkText.Format(cutOffAt)}." : null)</p>
+}
 @if (Order.AcceptedAt is { } acceptedAt)
 {
     <p>Accepted @WorkText.Format(acceptedAt).</p>
@@ -80,10 +85,17 @@
             <li>@(Day.Snapshot!.FindProduct(line.ProductId)?.Name ?? "Unavailable product"): <strong>@line.Text</strong></li>
         }
     </ul>
+    @if (Day.DescribeTelling(Order, LocationId) is { } told)
+    {
+        <p>@told</p>
+    }
 }
 
 @code {
     [Parameter, EditorRequired] public SnapshotOrder Order { get; set; } = null!;
+
+    /// <summary>The id of the Location that it is for.</summary>
+    [Parameter, EditorRequired] public int LocationId { get; set; }
 
     /// <summary>Such as "6 despatched 29 Dec · 4 outstanding".</summary>
     private static string DescribeDespatches(SavedOrderLineDto line) => string.Join(" · ",

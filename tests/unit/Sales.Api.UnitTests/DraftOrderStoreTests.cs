@@ -86,6 +86,29 @@ public sealed class DraftOrderStoreTests : OrderingTestBase
     }
 
     [Fact]
+    public async Task Should_ListOnlyTheRepsOwnDrafts_When_SomeCanNoLongerBeSubmitted()
+    {
+        int submitted = await StartAsync(Guid.NewGuid(), _plasters, 6);
+        Assert.Equal(DraftOrderStatus.Done, await SubmitAsync(submitted, [new(_plasters, 6, 2m)]));
+        int first = await StartAsync(Guid.NewGuid(), _plasters, 6);
+        await SetAsync(first, _gauze, 1);
+        int second = await StartAsync(Guid.NewGuid(), _gauze, 2);
+
+        IReadOnlyList<WaitingDraft> drafts = await _store.ReadDraftsAsync(Colm);
+
+        Assert.Equal([second, first], drafts.Select(draft => draft.Id));
+        Assert.Equal([1, 2], drafts.Select(draft => draft.Products));
+        Assert.All(drafts, draft => Assert.Equal(
+            (_shop, "Murphy's Pharmacy", "Murphy Group", "Rathdrum", null, true),
+            (draft.LocationId, draft.Location, draft.Customer, draft.Town, draft.OrderedBy, draft.CanContinue)));
+
+        // Another rep who gets the Location doesn't see them, and the first can only delete them.
+        await AssignAsync(_shop, Aoife);
+        Assert.Empty(await _store.ReadDraftsAsync(Aoife));
+        Assert.Equal([false, false], (await _store.ReadDraftsAsync(Colm)).Select(draft => draft.CanContinue));
+    }
+
+    [Fact]
     public async Task Should_NotSubmit_When_TheOrderIsNotWhatTheRepReviewed()
     {
         int order = await StartAsync(Guid.NewGuid(), _plasters, 6);

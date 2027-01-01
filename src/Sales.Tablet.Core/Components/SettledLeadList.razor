@@ -1,0 +1,34 @@
+@* Leads that are Dead or Converted, which the rep can only read. It shows nothing when there are none. *@
+@if (Leads.Length > 0)
+{
+    <section class="card" id="@Id">
+        <h2>@Title</h2>
+        <details>
+            <summary>@(Leads.Length == 1 ? "1 Lead" : $"{Leads.Length} Leads")</summary>
+            <ul class="visits" role="list">
+                @foreach (SettledLead settled in Leads)
+                {
+                    <li @key="settled.Lead.SubmissionId">
+                        <strong>@settled.Lead.Description</strong>
+                        <div>@settled.Lead.Source</div>
+                        <div>@settled.Lead.DatesText</div>
+                        @if (settled.Prospect is { } prospect)
+                        {
+                            <div><strong>Converted @VisitDueDto.Format(settled.SettledOn):</strong> <ProspectLink Id="prospect.SubmissionId" Name="@prospect.Text" /></div>
+                        }
+                        else
+                        {
+                            <div><strong>Closed @VisitDueDto.Format(settled.SettledOn):</strong> @settled.ClosedReason</div>
+                        }
+                    </li>
+                }
+            </ul>
+        </details>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public SettledLead[] Leads { get; set; } = [];
+}

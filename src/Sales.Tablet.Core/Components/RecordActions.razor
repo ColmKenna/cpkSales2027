@@ -5,7 +5,7 @@
 @{
     CapturedCall? unfinished = Day.Calls.All.FirstOrDefault(call => call.State == WorkState.InProgress && call.IsAt(Location));
     CapturedOrder? draft = Day.Orders.All.FirstOrDefault(order => order.State == WorkState.InProgress && order.IsAt(Location));
-    CapturedBranchOrder? started = Day.BranchOrders.All.FirstOrDefault(order => order.State == WorkState.InProgress && order.IsAt(Location));
+    CapturedBranchOrder? started = Day.BranchOrders.FindStarted(Location);
 
     // A chain is ordered for as a whole, so that comes first at its Master Location.
     bool isForChain = Location.Chain is { Branches.Length: > 0 };

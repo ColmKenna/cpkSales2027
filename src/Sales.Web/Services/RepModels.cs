@@ -115,11 +115,6 @@ public sealed record RepProductMatchesDto(RepProductDto[] Items, string? Next)
 /// <summary>One page of products that match a search in an Agreed Range, without those that an older one has.</summary>
 public sealed record AgreedProductsDto(int RangeId, string Name, RepProductDto[] Items, string? Next);
 
-/// <summary>Another call that a call is linked to.</summary>
-/// <param name="Channel">InPerson or Phone.</param>
-/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
-public sealed record LinkedCallDto(int Id, string Channel, DateTimeOffset At, string? RepName);
-
 /// <param name="Original">The call that the follow-up adds to.</param>
 /// <param name="NotChecked">What nobody has checked on that call or its follow-ups.</param>
 public sealed record FollowUpStartDto(LinkedCallDto Original, SuggestedProductDto[] NotChecked);

@@ -102,6 +102,7 @@ else
         <RecordActions Location="location" />
     }
     <NotSuppliedOrders @key="(nameof(NotSuppliedOrders), Id)" LocationId="Id" />
+    <WebsiteDrafts @key="(nameof(WebsiteDrafts), Id)" LocationId="Id" />
     @if (planner.Locations.Where(stop => stop.Location.Id == Id && stop.CanSchedule).ToArray() is { Length: > 0 } stops)
     {
         <section class="card" id="planned">
@@ -158,9 +159,15 @@ else
                             <li>@product.Name: <strong>@SuggestedProductDto.DescribeStock(line.Count, line.Unit, line.IsLow)</strong></li>
                         }
                     }
-                    @foreach (string note in call.CompetitorNotes)
+                    @foreach (SavedNote note in call.Notes)
                     {
-                        <li class="typed">Competitor Note: @note</li>
+                        <li>
+                            <div class="typed">Competitor Note: @note.Text</div>
+                            @if (note.LinkText is { } link)
+                            {
+                                <div class="source">@link</div>
+                            }
+                        </li>
                     }
                     @if (call.OneOff is { } oneOff)
                     {
@@ -174,16 +181,38 @@ else
                 @if (call.RangeReview is { } review)
                 {
                     <p>Range Review: <strong>@review.StatusText</strong></p>
-                    <ul class="counts">
-                        @foreach (SavedRangeChangeDto change in review.Changes)
-                        {
-                            <li>@change.NameText: <strong>@change.OutcomeText</strong>@(change.RejectionReason is { } reason ? $". Reason: {reason}" : null)</li>
-                        }
-                    </ul>
+                    <RangeDecisions Review="review" />
                 }
                 @if (Array.Find(recorded, own => own.ServerId == call.Id) is { } recordedHere)
                 {
                     <p><a href="@recordedHere.Page">Open the Call on this tablet</a></p>
+                }
+                @if (call.FollowUp is { Original: var original })
+                {
+                    SnapshotCall[] later = [.. location.RecentCalls.Where(other => other.IsFollowUp && other.FollowUp?.Original.Id == call.Id).Reverse()];
+                    CapturedCall[] waiting = [.. recorded.Where(own => own.FollowUpOf == call.Id && own.SavedAt is not null && !IsRecent(own, location)).Reverse()];
+                    if (call.IsFollowUp)
+                    {
+                        <p>Follow-up to: @WorkText.Describe(original)</p>
+                    }
+                    if (later.Length + waiting.Length > 0)
+                    {
+                        <p>Follow-up Calls. The latest count of a product is its current one.</p>
+                        <ul class="counts">
+                            @foreach (SnapshotCall followUp in later)
+                            {
+                                <li>@RecordedActivityDto.DescribeCall(followUp.Channel) on @WorkText.Format(followUp.At) by @(followUp.RepName ?? "you")</li>
+                            }
+                            @foreach (CapturedCall own in waiting)
+                            {
+                                <li><a href="@own.Page">@RecordedActivityDto.DescribeCall(own.Channel) on @WorkText.Format(own.SavedAt!.Value)</a>, on this tablet</li>
+                            }
+                        </ul>
+                    }
+                    if (!match.IsClosed)
+                    {
+                        <p><button type="button" class="btn btn-secondary" aria-label="Record follow-up call to the @RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @WorkText.Format(call.At)" @onclick="() => FollowUp(location, call)">Record follow-up call</button></p>
+                    }
                 }
             </details>
         }
@@ -198,10 +227,14 @@ else
         {
             <details @key="order.Id">
                 <summary>Order @order.Id for @order.Total.ToString("C") on @WorkText.Format(order.At) by @(order.TakenBy ?? "you"): @order.StateName</summary>
-                <OrderProgress Order="order" />
+                <OrderProgress Order="order" LocationId="Id" />
                 @if (Array.Find(taken, own => own.ServerId == order.Id) is { } takenHere)
                 {
                     <p><a href="@takenHere.Page">Open the Order on this tablet</a></p>
+                }
+                @if (order is { State: "Pending", TakenBy: null })
+                {
+                    <p><WebsiteButton Text="Edit on website" Label="@($"Edit on website: Order {order.Id}")" Page="@($"rep/locations/{Id}/orders/{order.Id}?tab=review")" /></p>
                 }
             </details>
         }
@@ -216,6 +249,9 @@ else
 
     private void RecordFor(SnapshotLocation location, int oneOffId) =>
         Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, location, oneOffId).Page);
+
+    private void FollowUp(SnapshotLocation location, SnapshotCall call) =>
+        Navigation.NavigateTo(Day.Calls.StartFollowUp(Day.Snapshot!, location, call).Page);
 
     /// <summary>Whether the recent Calls and Orders have it, with what became of it.</summary>
     private static bool IsRecent(LocationWork work, SnapshotLocation location) => work.ServerId is { } id && work switch

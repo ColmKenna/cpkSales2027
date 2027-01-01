@@ -3,6 +3,7 @@ using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
 using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Prospecting;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.UnitTests;
@@ -412,6 +413,8 @@ public sealed class OfflineProspectingTests : TabletTestBase
 
         Assert.Contains("Marked as Dead: Vet opening in spring.", Text("#lead-changed"));
         Assert.Empty(_screen.FindAll("#scheduled-leads"));
+        Assert.Contains("Vet opening in spring", Text("#dead-leads"));
+        Assert.Contains("Closed Mon 28 Dec 2026: Gone to Wexford", Text("#dead-leads"));
         await GoAsync(Assert.Single(Day.Unsent).Page);
         Assert.Contains("Gone to Wexford", Text(".summary"));
         await ClickAsync("Delete");
@@ -421,6 +424,45 @@ public sealed class OfflineProspectingTests : TabletTestBase
         Assert.Empty(Day.Unsent);
         await GoAsync("leads");
         Assert.Contains("Vet opening in spring", _screen.Find("#scheduled-leads").TextContent);
+        Assert.Empty(_screen.FindAll("#dead-leads"));
+    }
+
+    [Fact]
+    public async Task Should_ShowWhatBecameOfEarlierLeads_When_ThereIsNoConnection()
+    {
+        // The day from before the update doesn't say, so the website has them all.
+        await GoAsync("leads");
+        Assert.Contains("Your earlier Dead and Converted Leads are on the website.", Text("main"));
+        Assert.Empty(_screen.FindAll("#converted-leads"));
+
+        DateOnly today = new(2026, 12, 28);
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with
+        {
+            SettledLeads = new SettledLeads(
+                [
+                    new SettledLead(Lead("Bay Vet, Arklow"), today.AddDays(-12), null,
+                        new LeadProspect(Days.BayVet, "Bay Vet", new TownDto(2, "Arklow", "Wicklow", "East"))),
+                    new SettledLead(Lead("Kiosk, Rathdrum"), today.AddDays(-14), "Unit never opened", null)
+                ],
+                false)
+        };
+        await ClickAsync("Sync");
+        _tablet.IsOnline = false;
+        await GoAsync("leads");
+
+        Assert.Contains("Converted Wed 16 Dec 2026: Bay Vet in Arklow, Wicklow", Text("#converted-leads"));
+        Assert.DoesNotContain("Kiosk", Text("#converted-leads"));
+        Assert.Contains("Closed Mon 14 Dec 2026: Unit never opened", Text("#dead-leads"));
+        Assert.Empty(_screen.FindAll("#earlier-leads"));
+
+        // One that the rep archives now comes before those.
+        await _screen.Find("#scheduled-leads input").InputAsync("Gone to Wexford");
+        await ClickAsync("Mark as Dead", "Mark as Dead: Vet opening in spring");
+        Assert.Equal(
+            ["Vet opening in spring", "Kiosk, Rathdrum"],
+            _screen.FindAll("#dead-leads li > strong").Select(description => description.TextContent));
+
+        OpenLead Lead(string description) => new(Guid.NewGuid(), description, "Newspaper", null, today.AddDays(-30), null, null);
     }
 
     [Fact]
@@ -434,6 +476,7 @@ public sealed class OfflineProspectingTests : TabletTestBase
 
         Assert.Empty(Day.Unsent);
         Assert.Empty(_screen.FindAll("#scheduled-leads"));
+        Assert.Contains("Gone to Wexford", Text("#dead-leads"));
         Assert.DoesNotContain("goes at your next Sync", _screen.Markup);
     }
 

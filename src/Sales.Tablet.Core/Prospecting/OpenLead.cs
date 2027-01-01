@@ -35,3 +35,20 @@ public sealed record OpenLead(
         FollowedUpOn is { } day ? $"Followed up {VisitDueDto.Format(day)}" : null
     }.OfType<string>());
 }
+
+/// <summary>A Lead that is Dead or Converted.</summary>
+/// <param name="SettledOn">The day on which the rep archived it or saved the Prospect.</param>
+/// <param name="ClosedReason">Why the rep archived it. Null when it was Converted.</param>
+/// <param name="Prospect">What it became. Null when it is Dead.</param>
+public sealed record SettledLead(OpenLead Lead, DateOnly SettledOn, string? ClosedReason, LeadProspect? Prospect);
+
+/// <summary>The Prospect that a Lead became.</summary>
+public sealed record LeadProspect(Guid SubmissionId, string Name, TownDto Town)
+{
+    /// <summary>Such as "Main Street Pharmacy in Arklow, Wicklow".</summary>
+    [JsonIgnore] public string Text => $"{Name} in {Town.Name}, {Town.County}";
+}
+
+/// <param name="Latest">Latest first.</param>
+/// <param name="HasEarlier">Whether the website has more than those.</param>
+public sealed record SettledLeads(SettledLead[] Latest, bool HasEarlier);

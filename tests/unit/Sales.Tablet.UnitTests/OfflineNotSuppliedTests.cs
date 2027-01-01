@@ -150,6 +150,63 @@ public sealed class OfflineNotSuppliedTests : TabletTestBase
         Assert.Equal("1 Order to tell the customer about", Text("#not-supplied summary"));
     }
 
+    [Fact]
+    public async Task Should_SayOnTheOrderWhetherTheCustomerKnows_When_TheRepToldThemHereOrRecordedACall()
+    {
+        await RecentOrdersAsync(Telling(true, false));
+        await GoAsync("locations/1");
+        Assert.Contains("You have not told the customer yet.", Text("#recent-orders"));
+
+        await ClickAsync("Told them", "Told them about Order 912");
+        Assert.Contains("You told the customer: 28 Dec 2026, 08:00", Text("#recent-orders"));
+        await ClickAsync("Undo", "Undo Told them for Order 912");
+        Assert.Contains("You have not told the customer yet.", Text("#recent-orders"));
+
+        CallBook calls = _app.Services.GetRequiredService<CallBook>();
+        CapturedCall call = calls.Start(Day.Snapshot!, Day.Snapshot!.FindLocation(1)!);
+        (call.Channel, call.PitchNotes) = (CapturedCall.Phone, "Told them about the cream");
+        await _screen.InvokeAsync(() => calls.FinishAsync(call));
+        Assert.Contains("A Call was recorded at the Location after the cut-off: 28 Dec 2026, 08:00", Text("#recent-orders"));
+    }
+
+    [Fact]
+    public async Task Should_NameWhoTellsTheCustomer_When_ThatIsNotTheRep()
+    {
+        await RecentOrdersAsync(
+            Telling(false, false), Telling(false, true), Telling(false, false) with { ToldAt = CutOff.AddHours(1) },
+            Telling(false, false) with { SettledAt = CutOff.AddHours(2) }, null);
+
+        await GoAsync("locations/1");
+
+        string[] orders = [.. _screen.FindAll("#recent-orders details").Select(order => order.TextContent)];
+        Assert.Contains("Aoife Byrne has not told the customer yet.", orders[0]);
+        Assert.Contains("The location's rep has not told the customer yet.", orders[1]);
+        Assert.Contains("Aoife Byrne told the customer: 23 Dec 2026, 18:00", orders[2]);
+        Assert.Contains("A Call was recorded at the Location after the cut-off: 23 Dec 2026, 19:00", orders[3]);
+        Assert.DoesNotContain("told the customer", orders[4]);
+    }
+
+    private static SnapshotTelling Telling(bool isReadersToTell, bool isOnline) => new(CutOff, null, null, isReadersToTell, isOnline);
+
+    /// <summary>Gives Murphy's an Order from 912 down for each, and downloads that.</summary>
+    private async Task RecentOrdersAsync(params SnapshotTelling?[] tellings)
+    {
+        _tablet.Day = rep => Of(rep, _tablet.Clock.GetUtcNow()).With(1, location => location with
+        {
+            RecentOrders =
+            [
+                .. tellings.Select((telling, i) => new SnapshotOrder(
+                    912 - i, "Accepted", CutOff.AddHours(-3), telling?.IsReadersToTell == true ? null : "Aoife Byrne", 8m, [])
+                {
+                    NotSupplied = [new NotSuppliedLineDto(Days.Cream.Id, null, 3m, "Each", "Retired")], Telling = telling
+                })
+            ]
+        });
+        _tablet.IsOnline = true;
+        await ClickAsync("Sync");
+        _tablet.IsOnline = false;
+    }
+
     private async Task ToldOnTheServerAsync()
     {
         Func<string, RepSnapshot> before = _tablet.Day;

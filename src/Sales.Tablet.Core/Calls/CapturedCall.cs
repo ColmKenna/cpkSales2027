@@ -25,7 +25,7 @@ public sealed class CapturedCall : LocationWork
     /// <summary>The Call on the server that it adds to, or null when it stands alone.</summary>
     public int? FollowUpOf { get; init; }
 
-    /// <summary>What that Call was, such as "In-person Call on 28 Dec 2026, 10:05".</summary>
+    /// <summary>What that Call was, such as "In-person Call on 28 Dec 2026, 10:05", and who recorded it if that was someone else.</summary>
     public string? FollowUpText { get; init; }
 
     /// <summary>InPerson or Phone, or null until the rep has said.</summary>
@@ -198,10 +198,19 @@ public sealed class CountedProduct
     };
 }
 
+/// <summary>A note as the app shows it, whether the rep wrote it on this tablet or the server had it.</summary>
+public interface IWrittenNote
+{
+    string? Text { get; }
+
+    /// <summary>What it is linked to, such as "Category: Health > First Aid". Null when that is nothing.</summary>
+    string? LinkText { get; }
+}
+
 /// <summary>
 ///     What the rep noticed about competitors on a Call, or what a Prospect sells. It is linked to one kind of thing at most.
 /// </summary>
-public sealed class CapturedNote
+public sealed class CapturedNote : IWrittenNote
 {
     public string? Text { get; set; }
     public NoteLink Link { get; set; }
@@ -266,3 +275,33 @@ public sealed class CapturedNote
 }
 
 public sealed record LinkedProduct(Guid Id, string Name);
+
+/// <summary>A note that the server had at the last Sync. Its texts are the website's.</summary>
+/// <param name="Products">Has a null for each product that the rep may not see.</param>
+/// <param name="CategoryPath">Null when it is not linked to a category, or the rep may not see that.</param>
+/// <param name="Range">Null when it is not linked to a Range, or the rep may not see that.</param>
+public sealed record SavedNote(
+    string Text, NoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath, SavedNoteRange? Range) : IWrittenNote
+{
+    private const string Hidden = "Not available to you";
+
+    [JsonIgnore]
+    public string? LinkText => Link switch
+    {
+        NoteLink.Products =>
+            "Products: " + string.Join(", ", Products.Select(product => product?.Name ?? "Unavailable product")),
+        NoteLink.Category => $"Category: {(CategoryPath is null ? Hidden : string.Join(" > ", CategoryPath))}",
+        NoteLink.Range => $"Range: {Range?.FullName ?? Hidden}",
+        _ => null
+    };
+
+    /// <summary>Notes of which a day that an older app saved has only the text.</summary>
+    internal static SavedNote[] FromTexts(string[] texts) =>
+        Array.ConvertAll(texts, text => new SavedNote(text, NoteLink.None, [], null, null));
+}
+
+/// <param name="IsArchived">Whether it was archived after the note was linked to it.</param>
+public sealed record SavedNoteRange(string Name, bool IsArchived)
+{
+    [JsonIgnore] public string FullName => IsArchived ? $"{Name} (archived)" : Name;
+}

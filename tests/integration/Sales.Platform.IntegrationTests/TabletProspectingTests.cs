@@ -12,7 +12,9 @@ using Tablet::Sales.Tablet.Core.Positions;
 using Tablet::Sales.Tablet.Core.Prospecting;
 using Tablet::Sales.Tablet.Core.Work;
 using OpenLead = Tablet::Sales.Tablet.Core.Prospecting.OpenLead;
+using SettledLead = Tablet::Sales.Tablet.Core.Prospecting.SettledLead;
 using OpenProspect = Tablet::Sales.Tablet.Core.Prospecting.OpenProspect;
+using SettledProspect = Tablet::Sales.Tablet.Core.Prospecting.SettledProspect;
 using DetailsOnTablet = Tablet::Sales.ProspectDetailsDto;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
 using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
@@ -61,7 +63,12 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains("Rival plasters", page);
         Assert.Contains("52.93390, -6.22440, to within about 13 m", page);
         Assert.Contains("Converted (1)</h2>", await browser.GetStringAsync("/rep/leads?show=converted"));
-        Assert.Empty((await site.DownloadAsync(rep)).Leads);
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.Empty(next.Leads);
+        Assert.False(next.SettledLeads!.HasEarlier);
+        SettledLead converted = Assert.Single(next.SettledLeads.Latest);
+        Assert.Equal((lead.Id, RepTablet.Today, null), (converted.Lead.SubmissionId, converted.SettledOn, converted.ClosedReason));
+        Assert.Equal((prospect.Id, $"Main Street Pharmacy in {name}, {next.Towns.Single(row => row.Id == town).County}"), (converted.Prospect!.SubmissionId, converted.Prospect.Text));
     }
 
     [Fact]
@@ -123,7 +130,10 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         string dead = await browser.GetStringAsync("/rep/leads?show=dead");
         Assert.Contains("Dead (1)</h2>", dead);
         Assert.Contains("Unit never opened", dead);
-        Assert.Empty((await site.DownloadAsync(rep)).Leads);
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.Empty(next.Leads);
+        SettledLead closed = Assert.Single(next.SettledLeads!.Latest);
+        Assert.Equal((lead.Id, "Unit never opened", null), (closed.Lead.SubmissionId, closed.ClosedReason, closed.Prospect));
     }
 
     [Fact]
@@ -176,6 +186,16 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         using HttpClient browser = site.Browser(rep);
         Assert.Contains("Complete (1)</h2>", await browser.GetStringAsync("/rep/prospects"));
         Assert.Contains("New owner", await browser.GetStringAsync($"/rep/prospects/{id}"));
+
+        // Once it is a customer, the tablet still has all that the rep wrote.
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Prospects.Where(row => row.Id == id)
+            .ExecuteUpdateAsync(row => row.SetProperty(p => p.ConvertedAtUtc, DateTimeOffset.UtcNow));
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.Empty(next.Prospects);
+        SettledProspect customer = Assert.Single(next.SettledProspects!.Latest);
+        Assert.Equal((prospect.Id, true, RepTablet.Today), (customer.Prospect.SubmissionId, customer.IsCustomer, customer.SettledOn));
+        Assert.Equal(open.Details, customer.Prospect.Details);
     }
 
     [Theory]
@@ -291,7 +311,11 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         Assert.Equal((ordered.Id, known), await ReadPlaceAsync(order));
         Assert.Contains("it turned out to be", SentWork.Describe("ProspectClosed", order.Kind));
         Assert.DoesNotContain("it turned out to be", SentWork.Describe("ProspectClosed", "Prospect update"));
-        Assert.Empty((await site.DownloadAsync(rep)).Prospects);
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.Empty(next.Prospects);
+        SettledProspect decided = Assert.Single(next.SettledProspects!.Latest);
+        Assert.Equal((prospect.Id, RepTablet.Today, null), (decided.Prospect.SubmissionId, decided.SettledOn, decided.MergedIntoId));
+        Assert.Equal(("Already a customer, without a rep", null), (decided.Outcome!.Text, decided.Outcome.Location));
     }
 
     [Theory]

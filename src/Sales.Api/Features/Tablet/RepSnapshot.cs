@@ -71,8 +71,17 @@ internal sealed record SnapshotContent(
     /// <summary>The brands that <see cref="SnapshotLocation.SpecialistBrandIds" /> name, once for all locations.</summary>
     public IReadOnlyList<RepBrand> SpecialistBrands { get; init; } = [];
 
+    /// <summary>The rep's orders that are not submitted yet. Their locations need not be among the others.</summary>
+    public IReadOnlyList<WaitingDraft> Drafts { get; init; } = [];
+
+    /// <summary>The rep's latest dead and converted leads.</summary>
+    public SettledLeads SettledLeads { get; init; } = new([], false);
+
     /// <summary>The prospects that the rep can go on with, newest first.</summary>
     public IReadOnlyList<OpenProspect> Prospects { get; init; } = [];
+
+    /// <summary>The rep's latest prospects that they can't go on with.</summary>
+    public SettledProspects SettledProspects { get; init; } = new([], false);
 
     /// <summary>Those that a prospect can have. See <see cref="ProspectStore.ReadLocationTypesAsync" />.</summary>
     public IReadOnlyList<TypeChoice> LocationTypes { get; init; } = [];
@@ -187,7 +196,7 @@ internal sealed record SnapshotRange(int Id, string Name, IReadOnlyList<Guid> Pr
 /// <param name="At">In the reps' local time.</param>
 /// <param name="RepName">Who recorded it, or null when the reader did.</param>
 /// <param name="Stock">A product that the reader may not see is not among the snapshot's.</param>
-/// <param name="CompetitorNotes">Their text.</param>
+/// <param name="CompetitorNotes">Their text. Apps from before Notes show only this.</param>
 internal sealed record SnapshotCall(
     int Id,
     CallChannel Channel,
@@ -206,6 +215,12 @@ internal sealed record SnapshotCall(
 
     /// <summary>What became of the range changes that it proposed, or null when there were none.</summary>
     public SavedRangeReview? RangeReview { get; init; }
+
+    /// <summary>The competitor notes, with what each is linked to.</summary>
+    public IReadOnlyList<SavedCompetitorNote> Notes { get; init; } = [];
+
+    /// <summary>What a follow-up to it adds to: the call itself, or the first one when it is a follow-up.</summary>
+    public FollowedUpCall? FollowUp { get; init; }
 }
 
 /// <summary>What a rep recorded on a call about a campaign.</summary>
@@ -228,6 +243,14 @@ internal sealed record SnapshotOrder(
     /// <summary>The Master Location that ordered it for this branch, or null when the location did.</summary>
     public string? OrderedBy { get; init; }
 
+    /// <summary>The call that it was taken on, or null.</summary>
+    public LinkedCall? Call { get; init; }
+
+    public DateTimeOffset? SubmittedAt { get; init; }
+
+    /// <summary>When it is accepted, or null unless it is pending.</summary>
+    public DateTimeOffset? CutOffAt { get; init; }
+
     public DateTimeOffset? AcceptedAt { get; init; }
     public DateTimeOffset? RejectedAt { get; init; }
 
@@ -244,7 +267,19 @@ internal sealed record SnapshotOrder(
 
     /// <summary>What was taken off at its cut-off. The snapshot names the products, so they have no name here.</summary>
     public IReadOnlyList<RepNotSuppliedLine> NotSupplied { get; init; } = [];
+
+    /// <summary>Whether the customer knows what is in NotSupplied, or null when that is nothing.</summary>
+    public SnapshotTelling? Telling { get; init; }
 }
+
+/// <summary>What became of telling a customer what was taken off an order. The times are in the reps' local time.</summary>
+/// <param name="RemovedAt">When it was taken off.</param>
+/// <param name="ToldAt">See <see cref="SavedNotSupplied" />.</param>
+/// <param name="SettledAt">The same.</param>
+/// <param name="IsReadersToTell">See <see cref="SavedOrderRecord.IsReadersToTell" />.</param>
+/// <param name="IsOnline">Whether the customer placed the order themselves.</param>
+internal sealed record SnapshotTelling(
+    DateTimeOffset RemovedAt, DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, bool IsReadersToTell, bool IsOnline);
 
 /// <summary>A product that the reader may not see is not among the snapshot's.</summary>
 /// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>

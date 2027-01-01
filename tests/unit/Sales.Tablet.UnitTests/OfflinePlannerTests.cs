@@ -1,3 +1,4 @@
+using AngleSharp.Dom;
 using Bunit;
 using Sales.Tablet.Core.Day;
 
@@ -101,11 +102,82 @@ public sealed class OfflinePlannerTests : TabletTestBase
         Assert.Empty(_screen.FindAll(".passed-days"));
     }
 
+    [Fact]
+    public async Task Should_ShowTheVisitsOfAWeekOnAMap_When_ThereIsNoConnection()
+    {
+        await OpenAsync((planner, today) => planner with
+        {
+            Locations =
+            [
+                .. planner.Locations.Select(stop => stop with { TownPosition = new PositionDto(52.8, -6.1) }),
+                Days.Stop(3, "Old Mill Stores", "Murphy Group", planner.Locations[0].Location.Town, 30,
+                    new PlannedVisitDto(today, today.AddDays(13), "Open", false, today.AddDays(8), false) { Id = 70 })
+            ]
+        }, day => day.With(1, row => row with { Position = At(52.9, -6.2) }).With(3, row => row with { Position = At(52.7, -6.1) }));
+        _tablet.IsOnline = false;
+
+        // Harbour Chemist has no position, and Old Mill Stores has its visit next week.
+        Assert.Contains("This week: Mon 28 Dec 2026 to Sun 3 Jan 2027", Text("#map-week"));
+        IElement pin = Assert.Single(_screen.FindAll(".pin"));
+        Assert.Equal(("M", "Murphy's Pharmacy, Rathdrum: Monday 28 December"), (pin.TextContent, pin.GetAttribute("aria-label")));
+        Assert.Contains("day-monday", pin.ClassList);
+        Assert.Equal("Rathdrum", _screen.Find(".map-town").TextContent);
+        Assert.Contains("Harbour Chemist", Text("#not-on-map"));
+        Assert.Contains("Choose a pin to see its Location.", Text("#pin-details"));
+
+        await pin.ClickAsync();
+        Assert.Equal("true", _screen.Find(".pin").GetAttribute("aria-expanded"));
+        Assert.Contains("Murphy's Pharmacy, Rathdrum", Text("#pin-details h3"));
+        Assert.Contains("Monday 28 December", Text("#pin-details h4"));
+        await _screen.Find("#pin-details select").ChangeAsync("2026-12-30");
+        await _screen.Find("#pin-details form").SubmitAsync();
+        Assert.Equal("W", _screen.Find(".pin").TextContent);
+        Assert.Contains("Murphy's Pharmacy is on Wednesday 30 December now.", Text("main"));
+        await _screen.Find(".pin").ClickAsync();
+        Assert.Equal("false", _screen.Find(".pin").GetAttribute("aria-expanded"));
+
+        Assert.Equal("true", Button("Zoom out").GetAttribute("aria-disabled"));
+        await ClickAsync("Zoom out");
+        Assert.Equal("width: 100%", _screen.Find(".map").GetAttribute("style"));
+        for (int i = 0; i < 6; i++)
+            await ClickAsync("Zoom in");
+        Assert.Equal("width: 3200%", _screen.Find(".map").GetAttribute("style"));
+        Assert.Equal("true", Button("Zoom in").GetAttribute("aria-disabled"));
+
+        await _screen.Find("#map-week").ChangeAsync("2027-01-04");
+        Assert.Equal("Tu", Assert.Single(_screen.FindAll(".pin")).TextContent);
+        Assert.Equal("width: 100%", _screen.Find(".map").GetAttribute("style"));
+
+        static RepPositionDto At(double latitude, double longitude) => new(5, latitude, longitude, 12, null, DateTimeOffset.UnixEpoch);
+
+        IElement Button(string text) => _screen.FindAll("button").Single(button => button.TextContent == text);
+    }
+
+    [Fact]
+    public async Task Should_PutTheLocationOnTheMap_When_TheRepTookItsPositionWithoutAConnection()
+    {
+        await OpenAsync((planner, _) => planner);
+        _tablet.IsOnline = false;
+        Assert.Empty(_screen.FindAll(".map"));
+        Assert.Contains("Harbour Chemist", Text("#not-on-map"));
+        Assert.True(await Day.Positions.TakeAsync(Day.Snapshot!, Day.Snapshot!.FindLocation(2)!, new ReadPositionDto(52.79, -6.15, 12)));
+
+        await GoAsync("planner");
+
+        IElement pin = Assert.Single(_screen.FindAll(".pin"));
+        Assert.Equal(("", "Harbour Chemist, Arklow: no day yet"), (pin.TextContent, pin.GetAttribute("aria-label")));
+        Assert.Contains("day-none", pin.ClassList);
+        Assert.Equal("500 m", _screen.Find(".map-scale").TextContent);
+        await pin.ClickAsync();
+        Assert.Contains("Needs a day", Text("#pin-details h4"));
+        Assert.DoesNotContain("Harbour Chemist", Text("#not-on-map"));
+    }
+
     /// <summary>Downloads a day with this planner, and opens it.</summary>
-    private async Task OpenAsync(Func<PlannerDto, DateOnly, PlannerDto> change)
+    private async Task OpenAsync(Func<PlannerDto, DateOnly, PlannerDto> change, Func<RepSnapshot, RepSnapshot>? alter = null)
     {
         _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) is var day
-            ? day with { Planner = change(day.Planner, day.Today.Date) }
+            ? (alter?.Invoke(day) ?? day) with { Planner = change(day.Planner, day.Today.Date) }
             : day;
         await ClickAsync("Sign in");
         await GoAsync("planner");

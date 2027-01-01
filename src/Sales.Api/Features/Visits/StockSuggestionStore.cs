@@ -32,6 +32,9 @@ internal sealed record SuggestedStock(DateTimeOffset? LastCheckedAt, IReadOnlyLi
 /// </summary>
 internal sealed record FollowUpStart(LinkedCall Original, IReadOnlyList<SuggestedProduct> NotChecked);
 
+/// <summary>A call that is not itself a follow-up, with what nobody has checked on it or on its follow-ups.</summary>
+internal sealed record FollowedUpCall(LinkedCall Original, IReadOnlyList<Guid> NotChecked);
+
 /// <summary>Suggests what to count at a location, from what any rep last counted there and what it has ordered.</summary>
 internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore coverage, RepProductStore products)
 {
@@ -149,13 +152,34 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
             .Where(call => call.Id == callId && call.LocationId == locationId)
             .Select(call => call.FollowUpOfId ?? call.Id)
             .SingleOrDefaultAsync(cancellationToken);
+        if (!(await ReadFollowedUpAsync([originalId], repId, cancellationToken))
+                .TryGetValue(originalId, out FollowedUpCall? followedUp))
+            return null;
+
+        return new FollowUpStart(
+            followedUp.Original,
+            [
+                .. (await products.ReadAsync(repId, [.. followedUp.NotChecked], cancellationToken))
+                    .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(product => product.Sku, StringComparer.Ordinal)
+                    .Take(CallLimits.MaxProducts)
+                    .Select(product => new SuggestedProduct(
+                        product.Id, product.Sku, product.Name, true, null, product.Measure.Unit, false, false))
+            ]);
+    }
+
+    /// <summary>Reads what follow-ups to calls add to, by the id of the call. None of the calls is a follow-up.</summary>
+    public async Task<IReadOnlyDictionary<int, FollowedUpCall>> ReadFollowedUpAsync(
+        int[] originalIds, string repId, CancellationToken cancellationToken = default)
+    {
         var calls = await db.Calls.AsNoTracking()
-            .Where(call => call.Id == originalId || call.FollowUpOfId == originalId)
+            .Where(call => originalIds.Contains(call.Id) || originalIds.Contains(call.FollowUpOfId!.Value))
             .OrderBy(call => call.CapturedAtUtc)
             .ThenBy(call => call.Id)
             .Select(call => new
             {
                 call.Id,
+                OriginalId = call.FollowUpOfId ?? call.Id,
                 call.Channel,
                 call.CapturedAtUtc,
                 call.RepId,
@@ -164,28 +188,20 @@ internal sealed class StockSuggestionStore(OrderingDbContext db, CoverageStore c
                     .ToList()
             })
             .ToListAsync(cancellationToken);
-        if (calls.Find(call => call.Id == originalId) is not { } original)
-            return null;
-
-        Guid[] notChecked =
-        [
-            .. StockReadings.Combine(calls.SelectMany(call => call.Lines)).Values
-                .Where(StockReadings.IsNotChecked)
-                .Select(line => line.ProductId)
-        ];
-        return new FollowUpStart(
-            new LinkedCall(
-                original.Id,
-                original.Channel,
-                BusinessCalendar.ToLocal(original.CapturedAtUtc),
-                original.RepId == repId ? null : original.RepName),
-            [
-                .. (await products.ReadAsync(repId, notChecked, cancellationToken))
-                    .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(product => product.Sku, StringComparer.Ordinal)
-                    .Take(CallLimits.MaxProducts)
-                    .Select(product => new SuggestedProduct(
-                        product.Id, product.Sku, product.Name, true, null, product.Measure.Unit, false, false))
-            ]);
+        return calls.GroupBy(call => call.OriginalId).ToDictionary(linked => linked.Key, linked =>
+        {
+            var original = linked.Single(call => call.Id == linked.Key);
+            return new FollowedUpCall(
+                new LinkedCall(
+                    original.Id,
+                    original.Channel,
+                    BusinessCalendar.ToLocal(original.CapturedAtUtc),
+                    original.RepId == repId ? null : original.RepName),
+                [
+                    .. StockReadings.Combine(linked.SelectMany(call => call.Lines)).Values
+                        .Where(StockReadings.IsNotChecked)
+                        .Select(line => line.ProductId)
+                ]);
+        });
     }
 }

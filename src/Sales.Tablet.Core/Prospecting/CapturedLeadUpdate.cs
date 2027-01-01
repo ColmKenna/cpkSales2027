@@ -77,8 +77,7 @@ public sealed class LeadUpdateBook(WorkFiles<CapturedLeadUpdate> files, TimeProv
     /// <summary>Shows Leads as they are after what the rep did here. Those that they archived are left out.</summary>
     internal IEnumerable<OpenLead> Apply(IEnumerable<OpenLead> leads, RepSnapshot snapshot)
     {
-        ILookup<Guid, CapturedLeadUpdate> updates =
-            All.Where(update => update.IsAheadOf(snapshot) && update.Changes.Length == 0).ToLookup(update => update.LeadId);
+        ILookup<Guid, CapturedLeadUpdate> updates = Since(snapshot).ToLookup(update => update.LeadId);
         foreach (OpenLead lead in leads)
         {
             CapturedLeadUpdate[] own = [.. updates[lead.SubmissionId]];
@@ -89,6 +88,17 @@ public sealed class LeadUpdateBook(WorkFiles<CapturedLeadUpdate> files, TimeProv
                 : lead;
         }
     }
+
+    /// <summary>The Leads that the rep archived here since the snapshot, latest first.</summary>
+    /// <param name="leads">Those that were open.</param>
+    internal IEnumerable<SettledLead> FindArchived(IEnumerable<OpenLead> leads, RepSnapshot snapshot) =>
+        Since(snapshot).Where(update => update.IsArchived).OrderByDescending(update => update.SavedAt)
+            .Join(leads, update => update.LeadId, lead => lead.SubmissionId, (update, lead) =>
+                new SettledLead(lead, DateOnly.FromDateTime(update.SavedAt!.Value.DateTime), update.ClosedReason, null));
+
+    /// <summary>What the rep did since the snapshot, without what the server did not take.</summary>
+    private IEnumerable<CapturedLeadUpdate> Since(RepSnapshot snapshot) =>
+        All.Where(update => update.IsAheadOf(snapshot) && update.Changes.Length == 0);
 
     /// <summary>What the rep did with one Lead, latest first.</summary>
     internal IEnumerable<CapturedLeadUpdate> Of(Guid leadId) => All.Where(update => update.LeadId == leadId);

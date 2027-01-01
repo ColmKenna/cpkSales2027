@@ -1,0 +1,11 @@
+@* The Range changes that a Call proposed, each with what Head Office decided. *@
+<ul class="counts">
+    @foreach (SavedRangeChangeDto change in Review.Changes)
+    {
+        <li>@change.NameText: <strong>@change.OutcomeText</strong>@(change.RejectionReason is { } reason ? $". Reason: {reason}" : null)</li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public SavedRangeReviewDto Review { get; set; } = null!;
+}

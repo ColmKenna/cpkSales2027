@@ -1,6 +1,5 @@
 namespace Sales.Web.Services;
 
-public sealed record CustomerDto(int Id, string Name);
 public sealed record CustomerListDto(CustomerDto[] Items, string? Next);
 
 /// <param name="PriceTiers">The names of the Price Tiers that all its locations have.</param>

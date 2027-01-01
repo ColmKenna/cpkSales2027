@@ -6,11 +6,15 @@
     CapturedWork[] unfinished = [.. Day.Work.Where(item => item is CapturedLead or CapturedProspect or CapturedProspectUpdate && item.State == WorkState.InProgress)];
     OpenProspect[] prospects = [.. Day.OpenProspects];
 
-    // Head Office has decided on one of these since, or it has become a customer.
-    CapturedWork[] others = [.. Day.Prospects.All.Where(prospect => prospect.State == WorkState.Sent && !Array.Exists(prospects, own => own.SubmissionId == prospect.Id))];
+    ILookup<bool, SettledProspect> gone = Day.SettledProspects.ToLookup(prospect => prospect.IsCustomer);
+
+    // The day that says what became of one of these has not been downloaded yet.
+    HashSet<Guid> known = [.. prospects.Select(prospect => prospect.SubmissionId), .. gone.SelectMany(group => group).Select(settled => settled.Prospect.SubmissionId)];
+    CapturedWork[] others = [.. Day.Prospects.All.Where(prospect => prospect.State == WorkState.Sent && !known.Contains(prospect.Id))];
     ILookup<bool, OpenLead> leads = Day.OpenLeads.ToLookup(lead => lead.IsScheduledOn(Day.Today));
     OpenLead[] open = [.. leads[false].OrderByDescending(lead => lead.WeeksQuiet ?? 0)];
     OpenLead[] scheduled = [.. leads[true].OrderBy(lead => lead.ActionableFrom)];
+    ILookup<bool, SettledLead> settled = Day.SettledLeads.ToLookup(lead => lead.Prospect is null);
 }
 <nav class="path" aria-label="Breadcrumb">
     <a href="">Home</a>
@@ -43,8 +47,19 @@
 }
 <ProspectList Id="to-finish" Title="Prospects to finish" Prospects="[.. prospects.Where(prospect => prospect.ToCompleteText is not null)]" />
 <ProspectList Id="complete" Title="Complete Prospects" Prospects="[.. prospects.Where(prospect => prospect.ToCompleteText is null)]" />
+<SettledProspectList Id="customers" Title="Now customers" Meaning="Their first Order was accepted. You can still add what is missing, and record Calls and take Orders at their Locations." Prospects="[.. gone[true]]" />
+<SettledProspectList Id="decided" Title="Decided by Head Office" Meaning="We knew these businesses already, so there is nothing more to do with the Prospect." Prospects="[.. gone[false]]" />
 <WorkList Title="Other Prospects from this tablet" Items="others" />
-<p>To see your Dead and Converted Leads, or the Prospects that Head Office decided on, use the website.</p>
+<SettledLeadList Id="dead-leads" Title="Dead Leads" Leads="[.. settled[true]]" />
+<SettledLeadList Id="converted-leads" Title="Converted Leads" Leads="[.. settled[false]]" />
+@if (Day.Snapshot!.SettledLeads is not { HasEarlier: false })
+{
+    <p id="earlier-leads">Your earlier Dead and Converted Leads are on the website.</p>
+}
+@if (Day.Snapshot.SettledProspects is not { HasEarlier: false })
+{
+    <p id="earlier-prospects">Your earlier Prospects that became customers or that Head Office decided on are on the website.</p>
+}
 
 @code {
     private ScreenHeading _heading = null!;

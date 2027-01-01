@@ -265,13 +265,17 @@
         </section>
         <OfferSummary Order="priced" Lost="_draft.Quote.Lost" Add="AddMissingAsync" />
     }
-    <p>What you enter is kept on this tablet as you go.@(Call.IsVisit ? " You check a summary before an in-person Call is saved." : null)</p>
+    <p>What you enter is kept on this tablet as you go.@(Call.IsVisit ? " You check a summary before an in-person Call is saved." : null)@(Call.IsVisit && ThenText is not null ? " From there you can also go on to an order for the branches." : null)</p>
     @if (_isDiscarding)
     {
         <DeleteQuestion Work="Call" Deleted="Leave" Keep="() => _isDiscarding = false" />
     }
     <div class="actions">
-        <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save Call</button>
+        <button type="button" class="btn btn-primary" @onclick="() => FinishAsync(Finish)">Save Call</button>
+        @if (Call.Channel == CapturedCall.Phone && ThenText is not null)
+        {
+            <button type="button" class="btn btn-secondary" @onclick="() => FinishAsync(FinishThen)">@ThenText</button>
+        }
         <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
     </div>
 </div>
@@ -306,6 +310,12 @@
 
     /// <summary>Raised when the rep saves a Call that has no problems.</summary>
     [Parameter, EditorRequired] public EventCallback<CapturedCall> Finish { get; set; }
+
+    /// <summary>What the button says that saves a phone Call and goes on to something else, or null when there is none.</summary>
+    [Parameter] public string? ThenText { get; set; }
+
+    /// <summary>Raised for that button instead of <see cref="Finish" />.</summary>
+    [Parameter] public EventCallback<CapturedCall> FinishThen { get; set; }
 
     protected override void OnInitialized()
     {
@@ -346,7 +356,7 @@
         return KeepAsync();
     }
 
-    private Task FinishAsync()
+    private Task FinishAsync(EventCallback<CapturedCall> finish)
     {
         _problems = Call.FindProblems();
         if (_entry is { IsUnused: true } typed)
@@ -355,7 +365,7 @@
             _problems[nameof(Entry)] = $"Add {Day.Snapshot!.FindProduct(typed.ProductId)?.Name ?? "the product"} to the order, or cancel its quantity.";
         }
 
-        return _problems.Count == 0 ? Finish.InvokeAsync(Call) : Task.CompletedTask;
+        return _problems.Count == 0 ? finish.InvokeAsync(Call) : Task.CompletedTask;
     }
 
     private void TypeQuantity(Entry entry, string? value)
