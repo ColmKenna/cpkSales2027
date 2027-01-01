@@ -145,6 +145,19 @@ public sealed class TabletDay(
     /// </summary>
     public PlannerDto? Planner => Snapshot is { } snapshot ? moves.Plan(snapshot, Today) : null;
 
+    /// <summary>
+    ///     Offers to move the visits that a town still has on a day, to where the rep has just moved one. Those at a Location
+    ///     that is not on the tablet are left out, because they could not be sent. Null when none of the others can move.
+    /// </summary>
+    internal TownMove? OfferTownMove(int townId, DateOnly from, DateOnly to)
+    {
+        if (Planner?.OfferTownMove(townId, from, to) is not { } offer)
+            return null;
+
+        TownMoveVisit[] visits = [.. offer.Visits.Where(visit => Snapshot!.FindLocation(visit.Location.Location.Id) is not null)];
+        return Array.Exists(visits, visit => visit.CanMove) ? offer with { Visits = visits } : null;
+    }
+
     /// <summary>Everything that the rep recorded here, latest first.</summary>
     public IEnumerable<CapturedWork> Work =>
         _books.SelectMany(book => book.Work).OrderByDescending(work => work.SavedAt ?? work.StartedAt);

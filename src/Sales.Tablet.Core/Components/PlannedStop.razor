@@ -53,7 +53,7 @@
     [Parameter] public DateOnly? On { get; set; }
 
     /// <summary>See <see cref="MoveVisit.Moved" />.</summary>
-    [Parameter] public EventCallback<string> Moved { get; set; }
+    [Parameter] public EventCallback<VisitMoved> Moved { get; set; }
 
     private int? Minutes => On is { } day ? Stop.MinutesOn(day) : Stop.UnscheduledMinutes;
 

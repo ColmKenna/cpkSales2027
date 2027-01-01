@@ -93,12 +93,37 @@ public sealed record TownMoveVisit(
     PlannedLocationDto Location, DateOnly? MissedDeadline, string? Problem, IReadOnlyList<CampaignDto> LateFor)
 {
     public bool CanMove => Problem is null;
+
+    /// <summary>Whether it moves unless the rep says otherwise. One that will be late is theirs to choose.</summary>
+    public bool IsSuggested => CanMove && MissedDeadline is null;
+
+    /// <summary>Why it can't move or what the rep should know first, or null.</summary>
+    public string? DescribeNotice(DateOnly today) =>
+        Problem ?? (MissedDeadline is { } deadline
+            ? string.Join(" ",
+            [
+                $"{(deadline < today ? "Was due" : "Due")} by {VisitDueDto.Format(deadline)}. The new day is after that.",
+                .. LateFor.Select(campaign =>
+                    $"{campaign.Name}{(campaign.ReasonText is { } reason ? $" ({reason})" : null)} is late then.")
+            ])
+            : null);
 }
 
 /// <summary>The offer to move the other visits in a town to the day that one of them has just moved to.</summary>
 /// <param name="From">The day that they are still on.</param>
 /// <param name="Visits">At least one of them can move.</param>
-public sealed record TownMove(TownDto Town, DateOnly From, DateOnly To, IReadOnlyList<TownMoveVisit> Visits);
+public sealed record TownMove(TownDto Town, DateOnly From, DateOnly To, IReadOnlyList<TownMoveVisit> Visits)
+{
+    public string Question => $"Move your other visits in {Town.Name} to {VisitDueDto.Name(To)} too?";
+
+    /// <summary>Such as "2 more visits are scheduled for Tuesday 13 October."</summary>
+    public static string DescribeMoved(int count, DateOnly day) => count switch
+    {
+        0 => "No other visits were moved.",
+        1 => $"1 more visit is scheduled for {VisitDueDto.Name(day)}.",
+        _ => $"{count} more visits are scheduled for {VisitDueDto.Name(day)}."
+    };
+}
 
 /// <summary>A visit of the rep's own that another rep makes, because the rep is off.</summary>
 /// <param name="ScheduledOn">The day that they chose, or null while they have not.</param>

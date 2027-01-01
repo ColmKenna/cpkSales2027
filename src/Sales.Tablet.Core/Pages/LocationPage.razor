@@ -111,11 +111,11 @@ else
                 {
                     @if (stop.Unscheduled.Any())
                     {
-                        <PlannedStop @key="stop.Stop" Planner="planner" Stop="stop" Moved="text => _moved = (text, Day.Snapshot!)" />
+                        <PlannedStop @key="stop.Stop" Planner="planner" Stop="stop" Moved="move => _moved = (move.Text, Day.Snapshot!)" />
                     }
                     @foreach (DateOnly on in stop.Days.Where(stop.CanMove))
                     {
-                        <PlannedStop @key="(stop.Stop, on)" Planner="planner" Stop="stop" On="on" Moved="text => _moved = (text, Day.Snapshot!)" />
+                        <PlannedStop @key="(stop.Stop, on)" Planner="planner" Stop="stop" On="on" Moved="move => _moved = (move.Text, Day.Snapshot!)" />
                     }
                 }
             </ul>

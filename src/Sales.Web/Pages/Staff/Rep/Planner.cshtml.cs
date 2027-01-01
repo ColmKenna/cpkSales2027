@@ -89,12 +89,7 @@ public sealed class PlannerModel(RepClient api) : StaffDataPageModel
 
         int left = chosen.Length - moved;
         if (moved > 0 || left == 0)
-            Message = moved switch
-            {
-                0 => "No other visits were moved.",
-                1 => $"1 more visit is scheduled for {VisitDueDto.Name(newDay)}.",
-                _ => $"{moved} more visits are scheduled for {VisitDueDto.Name(newDay)}."
-            };
+            Message = TownMove.DescribeMoved(moved, newDay);
         if (left > 0)
             NotMoved = $"{(left == 1 ? "1 visit was not moved. It" : $"{left} visits were not moved. They")} may have been moved, made or given " +
                 $"to another rep since, or can't be made on {VisitDueDto.Name(newDay)} any more. This is your planner now.";

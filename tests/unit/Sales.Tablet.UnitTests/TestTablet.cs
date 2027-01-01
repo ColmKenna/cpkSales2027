@@ -144,6 +144,14 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             File.WriteAllText(file, "{");
     }
 
+    /// <summary>Lets the app save nothing more of a kind, as when the tablet is full.</summary>
+    public void FillUp(string folder)
+    {
+        string path = Path.Combine(_folder, folder);
+        Directory.Delete(path, recursive: true);
+        File.WriteAllText(path, "");
+    }
+
     public string[] Files(string folder) =>
         Directory.GetFiles(Path.Combine(_folder, folder), "*", SearchOption.AllDirectories);
 
