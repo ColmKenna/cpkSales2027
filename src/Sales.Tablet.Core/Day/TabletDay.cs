@@ -171,6 +171,9 @@ public sealed class TabletDay(
         ? prospects.FindOpen(snapshot).Select(prospect => prospectUpdates.Apply(prospect, snapshot))
         : [];
 
+    /// <summary>The Prospects that the rep can't go on with any more, latest first.</summary>
+    public SettledProspect[] SettledProspects => Snapshot?.SettledProspects?.Latest ?? [];
+
     /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
     public PositionBook Positions => positions;
 

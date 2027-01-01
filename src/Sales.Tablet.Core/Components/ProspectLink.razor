@@ -1,0 +1,16 @@
+@* The website can have a Prospect that the tablet has not, such as one from long ago. *@
+@inherits DayView
+
+@if (Day.Prospects.Find(Id) is not null || Day.OpenProspects.Any(prospect => prospect.SubmissionId == Id) || Array.Exists(Day.SettledProspects, settled => settled.Prospect.SubmissionId == Id))
+{
+    <a href="@($"prospects/{Id}")">@Name</a>
+}
+else
+{
+    <span>@Name</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid Id { get; set; }
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+}

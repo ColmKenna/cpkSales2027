@@ -71,6 +71,9 @@ public sealed record RepSnapshot(
     /// <summary>The Prospects that the rep can go on with, newest first. A day saved by an older app has none.</summary>
     public OpenProspect[] Prospects { get; init; } = [];
 
+    /// <summary>The rep's latest Prospects that they can't go on with. Null in a day saved by an older app.</summary>
+    public SettledProspects? SettledProspects { get; init; }
+
     /// <summary>The Location Types that a Prospect can have, by name.</summary>
     public TypeChoiceDto[] LocationTypes { get; init; } = [];
 

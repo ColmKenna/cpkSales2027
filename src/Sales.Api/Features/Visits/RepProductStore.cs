@@ -607,7 +607,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>Describes the notes of several calls or prospects together, by the id that each comes with.</summary>
     public async Task<ILookup<int, SavedCompetitorNote>> DescribeNotesByIdAsync(
-        string repId, IReadOnlyList<(int Id, LinkedNote Note)> notes, CancellationToken cancellationToken = default) =>
+        string? repId, IReadOnlyList<(int Id, LinkedNote Note)> notes, CancellationToken cancellationToken = default) =>
         notes.Zip(await DescribeNotesAsync(repId, [.. notes.Select(row => row.Note)], cancellationToken))
             .ToLookup(row => row.First.Id, row => row.Second);
 

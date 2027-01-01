@@ -29,6 +29,9 @@ public sealed record OpenProspect(
     /// <summary>What it sells, with what each note is linked to, or only the texts in a day saved by an older app.</summary>
     public SavedNote[] SellingNotes { get => field ?? SavedNote.FromTexts(Sells); init; }
 
+    /// <summary>What was written about the Prospects that were merged into it, oldest first. None in a day saved by an older app.</summary>
+    public MergedVisit[] Merged { get; init; } = [];
+
     /// <summary>Its page in the app.</summary>
     [JsonIgnore] public string Page => $"prospects/{SubmissionId}";
 
@@ -52,3 +55,32 @@ public sealed record OpenProspect(
         Address = Details.Address, ProspectId = SubmissionId
     };
 }
+
+/// <summary>What a rep wrote about a Prospect that was merged into another.</summary>
+/// <param name="RepName">Null when it is not known.</param>
+/// <param name="IsOwn">Whether the signed-in rep wrote it.</param>
+/// <param name="Rating">The latest Susceptibility, or null when the rep was not asked.</param>
+public sealed record MergedVisit(
+    string? RepName,
+    bool IsOwn,
+    DateOnly SavedOn,
+    ProspectRatingDto? Rating,
+    SavedNote[] Sells,
+    string? Notes,
+    ProspectPositionDto? Position)
+{
+    /// <summary>Such as "Aoife Byrne, 3 Oct 2026".</summary>
+    [JsonIgnore]
+    public string Text => $"{(IsOwn ? "You" : RepName ?? "Another rep")}, {ProspectOutcomeDto.Format(SavedOn)}";
+}
+
+/// <summary>A Prospect that the rep can't go on with any more.</summary>
+/// <param name="SettledOn">The day on which Head Office closed it.</param>
+/// <param name="Outcome">How Head Office closed it as a duplicate.</param>
+/// <param name="MergedIntoId">The <see cref="OpenProspect.SubmissionId" /> of the rep's own one that goes on, or null.</param>
+public sealed record SettledProspect(
+    OpenProspect Prospect, DateOnly SettledOn, ProspectOutcomeDto? Outcome, Guid? MergedIntoId);
+
+/// <param name="Latest">Latest first.</param>
+/// <param name="HasEarlier">Whether the website has more than those.</param>
+public sealed record SettledProspects(SettledProspect[] Latest, bool HasEarlier);

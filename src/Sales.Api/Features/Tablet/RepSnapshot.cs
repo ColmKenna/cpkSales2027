@@ -80,6 +80,9 @@ internal sealed record SnapshotContent(
     /// <summary>The prospects that the rep can go on with, newest first.</summary>
     public IReadOnlyList<OpenProspect> Prospects { get; init; } = [];
 
+    /// <summary>The rep's latest prospects that they can't go on with.</summary>
+    public SettledProspects SettledProspects { get; init; } = new([], false);
+
     /// <summary>Those that a prospect can have. See <see cref="ProspectStore.ReadLocationTypesAsync" />.</summary>
     public IReadOnlyList<TypeChoice> LocationTypes { get; init; } = [];
 

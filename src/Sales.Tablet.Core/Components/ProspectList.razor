@@ -7,9 +7,7 @@
             @foreach (OpenProspect prospect in Prospects)
             {
                 <li @key="prospect.SubmissionId">
-                    <strong><a href="@prospect.Page">@prospect.Name</a></strong>
-                    <div>@prospect.Town.Name, @prospect.Town.County</div>
-                    <div>@(prospect.Ratings is [{ } rating, ..] ? $"Susceptibility: {rating.Susceptibility} · " : null)Saved @VisitDueDto.Format(prospect.SavedOn)</div>
+                    <ProspectSummary Prospect="prospect" />
                     @if (prospect.ToCompleteText is { } missing)
                     {
                         <div><strong>To complete:</strong> @missing</div>

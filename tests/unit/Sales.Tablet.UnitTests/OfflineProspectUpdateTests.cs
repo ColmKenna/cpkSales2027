@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using Bunit;
+using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Prospecting;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.UnitTests;
@@ -175,6 +177,68 @@ public sealed class OfflineProspectUpdateTests : TabletTestBase
         Assert.DoesNotContain("Complete details", _screen.Markup);
         await GoAsync("leads");
         Assert.Contains("Other Prospects from this tablet", _screen.Markup);
+    }
+
+    [Fact]
+    public async Task Should_SayWhatHeadOfficeDecided_When_ThereIsNoConnection()
+    {
+        // The day from before the update doesn't say.
+        await GoAsync("leads");
+        Assert.Contains("The earlier Prospects that Head Office decided on are on the website.", Text("#earlier-prospects"));
+
+        DateOnly today = DateOnly.FromDateTime(_tablet.Clock.GetUtcNow().Date);
+        TownDto arklow = new(2, "Arklow", "Wicklow", "East");
+        OpenProspect bayVet = Day.Snapshot!.Prospects[0];
+        SettledProspect covered = Decided("Quay Vet", new ProspectOutcomeDto("KeptWithRep", today, "Aoife Byrne", false, null, null, null, null));
+        SettledProspect merged = Decided("Bay Vets", new ProspectOutcomeDto(
+            "Merged", today, null, true, null, null, null, new ProspectDto(9, "Bay Vet", arklow))) with { MergedIntoId = Days.BayVet };
+        SettledProspect handedOver = Decided("Harbour Shop", new ProspectOutcomeDto(
+            "HandedOver", today, null, false, new CustomerDto(4, "Byrne Ltd"), new LocationDto(2, "Harbour Chemist", arklow),
+            new DateOnly(2026, 3, 14), null));
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with
+        {
+            Prospects =
+            [
+                bayVet with
+                {
+                    Merged =
+                    [
+                        new MergedVisit("Aoife Byrne", false, today.AddDays(-3), new ProspectRatingDto("Low", "Has a contract", today),
+                            SavedNote.FromTexts(["Rival wormer"]), "Closes early", null)
+                    ]
+                }
+            ],
+            SettledProspects = new SettledProspects([covered, merged, handedOver], false)
+        };
+        await ClickAsync("Sync");
+        _tablet.IsOnline = false;
+
+        await GoAsync("leads");
+        Assert.Empty(_screen.FindAll("#earlier-prospects"));
+        Assert.Contains("Has the notes of another Prospect too", Text("#to-finish"));
+        Assert.Contains("3 Prospects", Text("#decided"));
+        Assert.Contains("Already covered by Aoife Byrne", Text("#decided"));
+        Assert.DoesNotContain("To complete", Text("#decided"));
+        Assert.Contains("Already a customer — now assigned to you, last ordered 14 Mar 2026", Text("#decided"));
+        Assert.Equal("Byrne Ltd: Harbour Chemist, Arklow, Wicklow", _screen.Find("#decided a[href='locations/2']").TextContent);
+        Assert.Equal("Bay Vet in Arklow, Wicklow", _screen.FindAll($"#decided a[href='{BayVet}']")[^1].TextContent);
+
+        // Its page shows what the rep saved, and has nothing to change.
+        await GoAsync(covered.Prospect.Page);
+        Assert.Contains("Already covered by Aoife ByrneDecided by Head Office on 28 Dec 2026", Text("#outcome"));
+        Assert.Contains("Medium · Since", Text("#susceptibility"));
+        Assert.DoesNotContain("You can't change it in the app any more.", _screen.Markup);
+        Assert.Empty(_screen.FindAll("#records"));
+        Assert.DoesNotContain(_screen.FindAll("button"), button => button.TextContent.Contains("details", StringComparison.Ordinal));
+
+        await GoAsync(BayVet);
+        Assert.Contains("Aoife Byrne, 25 Dec 2026", Text("#merged"));
+        Assert.Contains("Susceptibility: Low. Has a contract", Text("#merged"));
+        Assert.Contains("Rival wormer", Text("#merged"));
+        Assert.Contains("Notes: Closes early", Text("#merged"));
+
+        SettledProspect Decided(string name, ProspectOutcomeDto outcome) =>
+            new(bayVet with { SubmissionId = Guid.NewGuid(), Name = name }, outcome.DecidedOn, outcome, null);
     }
 
     /// <summary>Saves a Prospect from a Lead. Its page is open after that.</summary>

@@ -14,7 +14,7 @@
                         <div>@settled.Lead.DatesText</div>
                         @if (settled.Prospect is { } prospect)
                         {
-                            <div><strong>Converted @VisitDueDto.Format(settled.SettledOn):</strong> @prospect.Text</div>
+                            <div><strong>Converted @VisitDueDto.Format(settled.SettledOn):</strong> <ProspectLink Id="prospect.SubmissionId" Name="@prospect.Text" /></div>
                         }
                         else
                         {

@@ -14,6 +14,7 @@ using Tablet::Sales.Tablet.Core.Work;
 using OpenLead = Tablet::Sales.Tablet.Core.Prospecting.OpenLead;
 using SettledLead = Tablet::Sales.Tablet.Core.Prospecting.SettledLead;
 using OpenProspect = Tablet::Sales.Tablet.Core.Prospecting.OpenProspect;
+using SettledProspect = Tablet::Sales.Tablet.Core.Prospecting.SettledProspect;
 using DetailsOnTablet = Tablet::Sales.ProspectDetailsDto;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
 using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
@@ -300,7 +301,11 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         Assert.Equal((ordered.Id, known), await ReadPlaceAsync(order));
         Assert.Contains("it turned out to be", SentWork.Describe("ProspectClosed", order.Kind));
         Assert.DoesNotContain("it turned out to be", SentWork.Describe("ProspectClosed", "Prospect update"));
-        Assert.Empty((await site.DownloadAsync(rep)).Prospects);
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.Empty(next.Prospects);
+        SettledProspect decided = Assert.Single(next.SettledProspects!.Latest);
+        Assert.Equal((prospect.Id, RepTablet.Today, null), (decided.Prospect.SubmissionId, decided.SettledOn, decided.MergedIntoId));
+        Assert.Equal(("Already a customer, without a rep", null), (decided.Outcome!.Text, decided.Outcome.Location));
     }
 
     [Theory]

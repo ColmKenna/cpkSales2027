@@ -142,7 +142,7 @@ internal sealed record ProspectRecord(
     public IReadOnlyList<ProspectVisit> Merged { get; init; } = [];
 }
 
-/// <summary>A prospect that a rep can go on with, as their tablet shows it.</summary>
+/// <summary>A prospect as its rep's tablet shows it, mostly one that they can go on with.</summary>
 /// <param name="SubmissionId">See <see cref="Prospect.SubmissionId" />. The tablet can have captured the prospect itself.</param>
 /// <param name="Ratings">Latest first. Empty for a prospect that was saved before reps were asked.</param>
 /// <param name="Sells">What it sells, in the rep's words. Apps from before SellingNotes show only this.</param>
@@ -162,7 +162,23 @@ internal sealed record OpenProspect(
 
     /// <summary>What it sells, with what each note is linked to.</summary>
     public IReadOnlyList<SavedCompetitorNote> SellingNotes { get; init; } = [];
+
+    /// <summary>What was written about the prospects that were merged into it, oldest first.</summary>
+    public IReadOnlyList<ProspectVisit> Merged { get; init; } = [];
 }
+
+/// <summary>A prospect that its rep can't go on with any more, as their tablet shows it.</summary>
+/// <param name="SettledOn">The day in Ireland on which Head Office closed it.</param>
+/// <param name="Outcome">
+///     How Head Office closed it. It names the prospect that goes on only when that is the rep's own.
+/// </param>
+/// <param name="MergedIntoId">The <see cref="Prospect.SubmissionId" /> of that one, or null.</param>
+internal sealed record SettledProspect(
+    OpenProspect Prospect, DateOnly SettledOn, ProspectOutcome? Outcome, Guid? MergedIntoId);
+
+/// <param name="Latest">Latest first.</param>
+/// <param name="HasEarlier">Whether there are more than those.</param>
+internal sealed record SettledProspects(IReadOnlyList<SettledProspect> Latest, bool HasEarlier);
 
 /// <summary>What a rep changed about a prospect with a tablet, already checked by <see cref="ProspectEndpoints" />.</summary>
 /// <param name="ProspectSubmissionId">See <see cref="Prospect.SubmissionId" />.</param>
@@ -254,6 +270,9 @@ internal readonly record struct CreateProspectResult(
 internal sealed class ProspectStore(
     OrderingDbContext db, TimeProvider timeProvider, LeadStore leads, GeographyStore geography, RepProductStore products)
 {
+    /// <summary>How many prospects that the rep can't go on with a tablet gets.</summary>
+    public const int MaxSettled = 50;
+
     /// <summary>Lists the rep's prospects, newest first.</summary>
     public async Task<IReadOnlyList<RepProspect>> ListAsync(string repId, CancellationToken cancellationToken = default)
     {
@@ -395,6 +414,10 @@ internal sealed class ProspectStore(
     /// <summary>Reads what the reps wrote about some prospects, oldest first.</summary>
     /// <param name="repId">Who reads it. Null for Head Office, who may see every product.</param>
     public async Task<IReadOnlyList<ProspectVisit>> ReadVisitsAsync(
+        string? repId, IQueryable<Prospect> prospects, CancellationToken cancellationToken) =>
+        [.. (await ReadVisitsByProspectAsync(repId, prospects, cancellationToken)).Select(row => row.Visit)];
+
+    private async Task<List<(Prospect Prospect, ProspectVisit Visit)>> ReadVisitsByProspectAsync(
         string? repId, IQueryable<Prospect> prospects, CancellationToken cancellationToken)
     {
         List<Prospect> rows = await prospects.AsNoTracking()
@@ -408,23 +431,24 @@ internal sealed class ProspectStore(
             .Where(rep => repIds.Contains(rep.Id))
             .ToDictionaryAsync(rep => rep.Id, rep => rep.Name, cancellationToken);
 
-        List<ProspectVisit> visits = [];
-        foreach (Prospect row in rows)
-        {
-            visits.Add(new ProspectVisit(
-                row.Id,
-                row.Name,
-                names.GetValueOrDefault(row.RepId),
-                row.RepId == repId,
-                BusinessCalendar.DayOf(row.CreatedAtUtc),
-                row.ListRatings().FirstOrDefault() is { } latest ? Describe(latest) : null,
-                await products.DescribeNotesAsync(repId, NotesOf(row), cancellationToken),
-                row.Notes,
-                row.Position));
-        }
-
-        return visits;
+        ILookup<int, SavedCompetitorNote> notes = await DescribeNotesAsync(repId, rows, cancellationToken);
+        return rows.ConvertAll(row => (row, new ProspectVisit(
+            row.Id,
+            row.Name,
+            names.GetValueOrDefault(row.RepId),
+            row.RepId == repId,
+            BusinessCalendar.DayOf(row.CreatedAtUtc),
+            row.ListRatings().FirstOrDefault() is { } latest ? Describe(latest) : null,
+            [.. notes[row.Id]],
+            row.Notes,
+            row.Position)));
     }
+
+    /// <summary>Describes what several prospects sell, by prospect.</summary>
+    private Task<ILookup<int, SavedCompetitorNote>> DescribeNotesAsync(
+        string? repId, List<Prospect> prospects, CancellationToken cancellationToken) =>
+        products.DescribeNotesByIdAsync(
+            repId, [.. prospects.SelectMany(NotesOf, (prospect, note) => (prospect.Id, note))], cancellationToken);
 
     private static ProspectRating Describe(SusceptibilityRating rating) =>
         new(rating.Susceptibility, rating.Notes, BusinessCalendar.DayOf(rating.RatedAtUtc));
@@ -546,17 +570,64 @@ internal sealed class ProspectStore(
     public async Task<IReadOnlyList<OpenProspect>> ReadOpenAsync(
         string repId, CancellationToken cancellationToken = default)
     {
-        List<Prospect> prospects = await db.Prospects.AsNoTracking()
-            .Include(p => p.Town.County.Region)
-            .Include(p => p.SusceptibilityRatings)
-            .Include(p => p.SellingNotes).ThenInclude(note => note.Products)
-            .AsSplitQuery()
-            .Where(p => p.RepId == repId && p.Outcome == null && p.ConvertedAtUtc == null)
+        List<Prospect> prospects = await ForTablet(repId)
+            .Where(p => p.Outcome == null && p.ConvertedAtUtc == null)
             .OrderByDescending(p => p.CreatedAtUtc)
             .ThenByDescending(p => p.Id)
             .ToListAsync(cancellationToken);
-        ILookup<int, SavedCompetitorNote> notes = await products.DescribeNotesByIdAsync(
-            repId, [.. prospects.SelectMany(NotesOf, (p, note) => (p.Id, note))], cancellationToken);
+        return await DescribeAsync(repId, prospects, cancellationToken);
+    }
+
+    /// <summary>Lists the rep's latest prospects that Head Office closed as duplicates.</summary>
+    public async Task<SettledProspects> ReadSettledAsync(string repId, CancellationToken cancellationToken = default)
+    {
+        List<Prospect> prospects = await ForTablet(repId)
+            .Include(p => p.MergedInto)
+            .Where(p => p.Outcome != null)
+            .OrderByDescending(p => p.ClosedAtUtc)
+            .ThenByDescending(p => p.Id)
+            .Take(MaxSettled + 1)
+            .ToListAsync(cancellationToken);
+        bool hasEarlier = prospects.Count > MaxSettled;
+        if (hasEarlier)
+            prospects.RemoveAt(MaxSettled);
+
+        int[] ids = [.. prospects.Select(p => p.Id)];
+        Dictionary<int, ProspectOutcome> outcomes =
+            await ReadOutcomesAsync(db.Prospects.Where(p => ids.Contains(p.Id)), cancellationToken);
+        IReadOnlyList<OpenProspect> described = await DescribeAsync(repId, prospects, cancellationToken);
+        return new SettledProspects([.. prospects.Zip(described, Settle)], hasEarlier);
+
+        SettledProspect Settle(Prospect prospect, OpenProspect shown)
+        {
+            Prospect? own = prospect.MergedInto is { } kept && kept.RepId == repId ? kept : null;
+            ProspectOutcome outcome = outcomes[prospect.Id];
+            return new SettledProspect(
+                shown,
+                outcome.DecidedOn,
+                own is null ? outcome with { MergedInto = null } : outcome,
+                own?.SubmissionId);
+        }
+    }
+
+    private IQueryable<Prospect> ForTablet(string repId) => db.Prospects.AsNoTracking()
+        .Include(p => p.Town.County.Region)
+        .Include(p => p.SusceptibilityRatings)
+        .Include(p => p.SellingNotes).ThenInclude(note => note.Products)
+        .AsSplitQuery()
+        .Where(p => p.RepId == repId);
+
+    private async Task<IReadOnlyList<OpenProspect>> DescribeAsync(
+        string repId, List<Prospect> prospects, CancellationToken cancellationToken)
+    {
+        if (prospects.Count == 0)
+            return [];
+
+        ILookup<int, SavedCompetitorNote> notes = await DescribeNotesAsync(repId, prospects, cancellationToken);
+        int[] ids = [.. prospects.Select(p => p.Id)];
+        ILookup<int, ProspectVisit> merged = (await ReadVisitsByProspectAsync(
+                repId, db.Prospects.Where(p => p.MergedIntoId != null && ids.Contains(p.MergedIntoId.Value)), cancellationToken))
+            .ToLookup(row => row.Prospect.MergedIntoId!.Value, row => row.Visit);
         return prospects.ConvertAll(p => new OpenProspect(
             p.SubmissionId,
             p.Name,
@@ -569,7 +640,8 @@ internal sealed class ProspectStore(
             p.Position)
         {
             HasLocation = p.LocationId is not null,
-            SellingNotes = [.. notes[p.Id]]
+            SellingNotes = [.. notes[p.Id]],
+            Merged = [.. merged[p.Id]]
         });
     }
 

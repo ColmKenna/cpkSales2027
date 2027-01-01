@@ -1,0 +1,12 @@
+@* What every list says about a Prospect. *@
+<strong><a href="@Prospect.Page">@Prospect.Name</a></strong>
+<div>@Prospect.Town.Name, @Prospect.Town.County</div>
+<div>@(Prospect.Ratings is [{ } rating, ..] ? $"Susceptibility: {rating.Susceptibility} · " : null)Saved @VisitDueDto.Format(Prospect.SavedOn)</div>
+@if (Prospect.Merged.Length > 0)
+{
+    <div>Has the notes of another Prospect too</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public OpenProspect Prospect { get; set; } = null!;
+}

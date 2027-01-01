@@ -1,12 +1,5 @@
 namespace Sales.Web.Services;
 
-/// <summary>A business that a rep visited and that is not a customer.</summary>
-public sealed record ProspectDto(int Id, string Name, TownDto Town)
-{
-    /// <summary>Such as "Main Street Pharmacy in Arklow, Wicklow".</summary>
-    public string Text => $"{Name} in {Town.Name}, {Town.County}";
-}
-
 /// <summary>A prospect in the rep's own list.</summary>
 /// <param name="Susceptibility">"High", "Medium" or "Low", or null when the rep was not asked.</param>
 /// <param name="ToComplete">What is still missing: "Address", "ContactDetails" or "LocationType".</param>

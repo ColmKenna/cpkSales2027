@@ -6,13 +6,14 @@
     CapturedProspect? captured = Day.Prospects.Find(Id);
     bool isWriting = captured?.State == WorkState.InProgress;
     OpenProspect? open = Day.OpenProspects.FirstOrDefault(prospect => prospect.SubmissionId == Id);
-    OpenProspect? prospect = isWriting ? null : open ?? captured?.ToOpen();
+    SettledProspect? settled = Array.Find(Day.SettledProspects, settled => settled.Prospect.SubmissionId == Id);
+    OpenProspect? prospect = isWriting ? null : open ?? settled?.Prospect ?? captured?.ToOpen();
     string? title = !isWriting ? prospect?.Name : captured!.SavedAt is null ? "New Prospect" : "Edit Prospect";
 }
 @if (title is null)
 {
     <ScreenHeading Text="Prospect not on this tablet" />
-    <p>The app has the Prospects that you can go on with. A Prospect from this tablet stays here for a week after it was sent. <a href="leads">See your Leads and Prospects</a></p>
+    <p>The app has the Prospects that you can go on with, and the latest that Head Office decided on. A Prospect from this tablet stays here for a week after it was sent. <a href="leads">See your Leads and Prospects</a></p>
 }
 else
 {
@@ -30,9 +31,16 @@ else
             <WorkActions @key="captured.Id" Work="captured" />
             <SnapshotNotices Work="captured" />
         }
+        @if (settled?.Outcome is { } outcome)
+        {
+            <section class="card" id="outcome">
+                <h2>Decided by Head Office</h2>
+                <DecidedOutcome Outcome="outcome" MergedIntoId="settled.MergedIntoId" />
+            </section>
+        }
         <section class="card" id="details">
             <h2>Details</h2>
-            @if (prospect.ToCompleteText is { } missing)
+            @if (settled?.Outcome is null && prospect.ToCompleteText is { } missing)
             {
                 <p><strong>To complete:</strong> @missing. @(open is null ? null : "You can save some now and the rest later.")</p>
             }
@@ -48,11 +56,11 @@ else
             {
                 <p><a href="@update.Page">Your changes of @WorkText.Format(update.SavedAt ?? update.StartedAt)</a>: @update.StateText</p>
             }
-            @if (open is null)
+            @if (open is null && settled is null)
             {
                 <p>You can't change it in the app any more. Open it on the website to see what became of it.</p>
             }
-            else
+            else if (open is not null)
             {
                 <div class="actions"><button type="button" class="btn btn-primary" @onclick="() => UpdateAsync(open)">@(prospect.ToCompleteText is null ? "Change details or Susceptibility" : "Complete details")</button></div>
             }
@@ -128,6 +136,36 @@ else
                 <dd>@(prospect.Position?.Text ?? "None")</dd>
             </dl>
         </section>
+        @if (prospect.Merged.Length > 0)
+        {
+            <section class="card" id="merged">
+                <h2>From other visits</h2>
+                <p>Head Office found that these Prospects are the same business, and merged them into this one.</p>
+                @foreach (MergedVisit visit in prospect.Merged)
+                {
+                    <div class="visit-notes">
+                        <strong>@visit.Text</strong>
+                        @if (visit.Rating is { } rating)
+                        {
+                            <p class="typed">Susceptibility: @rating.Susceptibility@(rating.Notes is null ? null : $". {rating.Notes}")</p>
+                        }
+                        @if (visit.Sells.Length > 0)
+                        {
+                            <p>What they sell:</p>
+                            <NoteList Notes="visit.Sells" />
+                        }
+                        @if (visit.Notes is not null)
+                        {
+                            <p class="typed">Notes: @visit.Notes</p>
+                        }
+                        @if (visit.Position is not null)
+                        {
+                            <p>Position: @visit.Position.Text</p>
+                        }
+                    </div>
+                }
+            </section>
+        }
         <p><a href="leads">See your Leads and Prospects</a></p>
     }
 }
