@@ -70,6 +70,9 @@ public sealed class TabletOrderTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Equal((sent.Id, "Pending", null, 62m), (recent.Id, recent.State, recent.TakenBy, recent.Total));
         Assert.Equal(2, recent.Lines.Length);
         Assert.Equal((5m, true, "Deliver to the back door."), (recent.OfferDiscount, recent.IsFlagged, recent.FlagNote));
+        var offer = Assert.Single(recent.Offers!);
+        Assert.Equal(($"Spend {location}", "On the whole Order", 5m, false), (offer.Name, offer.GetsText, offer.Discount, offer.IsPartial));
+        Assert.Contains(offer.Name, page);
         var lowered = recent.Lines.Single(line => line.ProductId == products[1]).Override!;
         Assert.Equal((4m, RepTablet.Reason), (lowered.InsteadOf, lowered.Reason));
     }

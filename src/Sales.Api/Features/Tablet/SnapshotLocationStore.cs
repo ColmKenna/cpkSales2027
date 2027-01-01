@@ -428,7 +428,6 @@ internal sealed class SnapshotLocationStore(
                         line.ProductId, line.IsFree, line.Quantity, line.Unit, line.UnitPrice, line.PriceBeforeOverride,
                         line.OverrideReason) { IsReward = line.IsReward })
                     .ToList(),
-                Discounts = order.Offers.Select(offer => offer.Discount).ToList(),
                 order.Despatched,
                 OrderedBy = order.OrderedBy!.Name,
                 order.AcceptedAtUtc,
@@ -450,12 +449,15 @@ internal sealed class SnapshotLocationStore(
             .ToListAsync(cancellationToken);
         IReadOnlyDictionary<int, ILookup<Guid, LineDespatch>> despatches =
             await DespatchStore.ReadByOrderAsync(db, recent, cancellationToken);
+        ILookup<int, LocationOrderOffer> offers =
+            (await SavedOffer.ReadAsync(db, recent, cancellationToken)).ToLookup(offer => offer.OrderId);
         return rows.ToLookup(order => order.LocationId, order => new SnapshotOrder(
             order.Id,
             order.State,
             BusinessCalendar.ToLocal(order.CapturedAtUtc),
             order.RepId == repId ? null : order.TakenBy,
-            order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice ?? 0m)) - order.Discounts.Sum(),
+            order.Lines.Sum(line => Quantities.Cost(line.Quantity, line.UnitPrice ?? 0m)) -
+                offers[order.Id].Sum(offer => offer.Discount),
             order.Lines.ConvertAll(line => new SnapshotOrderLine(
                 line.ProductId, line.Quantity, line.Unit, line.UnitPrice ?? 0m, line.IsFree || line.IsReward)
             {
@@ -473,7 +475,8 @@ internal sealed class SnapshotLocationStore(
             RejectionReason = order.RejectionReason,
             IsFlagged = order.IsFlagged,
             FlagNote = order.FlagNote,
-            OfferDiscount = order.Discounts.Sum(),
+            OfferDiscount = offers[order.Id].Sum(offer => offer.Discount),
+            Offers = SavedOffer.FromAll([.. offers[order.Id]], visible.Contains, order.Lines),
             NotSupplied = order.NotSupplied
         });
     }

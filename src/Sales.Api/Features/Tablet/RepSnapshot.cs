@@ -237,8 +237,10 @@ internal sealed record SnapshotOrder(
     public bool IsFlagged { get; init; }
     public string? FlagNote { get; init; }
 
-    /// <summary>What its offers take off together.</summary>
+    /// <summary>What its offers take off together. Apps from before Offers show only this.</summary>
     public decimal OfferDiscount { get; init; }
+
+    public IReadOnlyList<SavedOffer> Offers { get; init; } = [];
 
     /// <summary>What was taken off at its cut-off. The snapshot names the products, so they have no name here.</summary>
     public IReadOnlyList<RepNotSuppliedLine> NotSupplied { get; init; } = [];

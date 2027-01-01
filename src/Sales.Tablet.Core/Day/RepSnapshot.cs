@@ -434,6 +434,9 @@ public sealed record SnapshotOrder(
     /// <summary>What its offers take off together.</summary>
     public decimal OfferDiscount { get; init; }
 
+    /// <summary>Those offers, and the ones that give something free. Null in a day saved by an older app.</summary>
+    public OrderOfferDto[]? Offers { get; init; }
+
     /// <summary>What was taken off at the order cut-off. The snapshot has the names of the products.</summary>
     public NotSuppliedLineDto[] NotSupplied { get; init; } = [];
 

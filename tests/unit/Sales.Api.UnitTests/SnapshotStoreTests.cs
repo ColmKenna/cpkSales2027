@@ -6,6 +6,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
@@ -205,6 +206,20 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
             ProductId = secret, IsReward = true, Quantity = 2m, Unit = UnitOfMeasure.Each, UnitPrice = 0m,
             Reason = NotSuppliedReason.Retired, RemovedAtUtc = Morning
         });
+        first.Offers.Add(Offer(new SpendThresholdPromotion
+        {
+            Name = "Spend 50", NormalizedName = "SPEND 50", MinimumSpend = 50m, OrderDiscount = 5m, CreatedAtUtc = Morning
+        }, 5m));
+        first.Offers.Add(Offer(new SpendThresholdPromotion
+        {
+            Name = "Spend 500", NormalizedName = "SPEND 500", MinimumSpend = 500m, OrderDiscount = 3m, CreatedAtUtc = Morning
+        }, 3m));
+        first.Offers.Add(Offer(new BuyXGetYPromotion
+        {
+            Name = "Secret treat", NormalizedName = "SECRET TREAT", CreatedAtUtc = Morning,
+            TriggerProductId = balm, TriggerQuantity = 5m, TriggerUnit = UnitOfMeasure.Each,
+            RewardProductId = secret, RewardQuantity = 1m, RewardUnit = UnitOfMeasure.Each, RewardPrice = 0m
+        }, 0m));
         var visit = new VisitDue
         {
             LocationId = shop, IsOneOff = true, StartsOn = _calendar.Today, EndsOn = _calendar.Today, State = VisitDueState.Open
@@ -243,6 +258,14 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         RepNotSuppliedLine missing = Assert.Single(order.NotSupplied);
         Assert.Equal((secret, null, 2m, true), (missing.ProductId, missing.Product, missing.Quantity, missing.IsReward));
         Assert.Empty(location.RecentOrders[0].NotSupplied);
+
+        // The name of an offer can give such a product away too. One that the Order no longer earns in full says so.
+        Assert.Equal(
+            [("Spend 50", 5m, false), ("Spend 500", 3m, true), (null, 0m, false)],
+            order.Offers.OrderByDescending(offer => offer.Discount == 5m).ThenByDescending(offer => offer.Discount)
+                .Select(offer => (offer.Terms?.Name, offer.Discount, offer.IsPartial)));
+        Assert.Equal((8m, 6m * 9m + 9m - 8m), (order.OfferDiscount, order.Total));
+        Assert.Empty(location.RecentOrders[0].Offers);
         OneOffSummary oneOff = Assert.Single(location.RecentCalls).OneOff!;
         Assert.Equal((visit.Id, null), (oneOff.Id, oneOff.Reason));
 
@@ -262,6 +285,11 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
             _db.LocationOrders.Add(added);
             return added;
         }
+
+        static LocationOrderOffer Offer(Promotion promotion, decimal discount) => new()
+        {
+            PromotionId = 0, Promotion = promotion, Quantity = 1m, Discount = discount
+        };
 
         static LocationOrderLine Line(Guid product, decimal quantity, string reason) => new()
         {
