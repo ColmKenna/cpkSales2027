@@ -1650,6 +1650,13 @@ body:has(:focus-visible) .branch-quantities > .branch-summary {
     text-decoration: none;
 }
 
+/* In the tablet app, a pin is a button. */
+button.pin {
+    padding: 0;
+    font-family: inherit;
+    cursor: pointer;
+}
+
 .pin:hover, .pin:focus-visible {
     z-index: 1;
 }

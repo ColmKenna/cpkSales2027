@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Sales.Web.Services;
+namespace Sales;
 
 /// <summary>
 ///     Places positions on a plain map without streets, which nothing outside the application has to draw. The map is as

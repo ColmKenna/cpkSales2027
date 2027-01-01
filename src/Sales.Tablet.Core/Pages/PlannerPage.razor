@@ -38,6 +38,10 @@
         </ul>
     </section>
 }
+@if (days.Length > 0)
+{
+    <VisitMap Planner="planner" Moved="AnnounceAsync" />
+}
 <section class="card" id="no-day">
     <h2>Needs a day</h2>
     @if (planner.UnscheduledTowns.Count == 0)

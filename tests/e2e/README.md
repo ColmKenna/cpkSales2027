@@ -45,9 +45,9 @@ The addresses must be the default ones: `https://localhost:7201` for the identit
 | `identity-only.spec.js` | A new installation has one administrator and no clients | Needs an empty database, so run it before you add anything |
 | `starter.spec.js` | Signing in and out of the sample web app, viewing a user and placing an order | Leaves one new order behind each time |
 | `tablet-focus.spec.js` | Where the focus goes when the tablet app removes what had it | Needs no running application: `npx playwright test tablet-focus` |
+| `tablet-map.spec.js` | What stays in view when the tablet app zooms the Planner's map | Needs no running application: `npx playwright test tablet-map` |
 
-`npm test` runs `registration.spec.js`, `starter.spec.js` and `tablet-focus.spec.js`. If you started the application without the
-samples, run `identity-only.spec.js` in place of `starter.spec.js`:
+`npm test` runs all of these except `identity-only.spec.js`. If you started the application without the samples, run `identity-only.spec.js` in place of `starter.spec.js`:
 
 ```pwsh
 $env:Samples__Enabled = "false"
