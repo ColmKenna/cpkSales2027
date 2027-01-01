@@ -222,6 +222,14 @@ public sealed class RangeReviewTests(StaffSite site) : IClassFixture<StaffSite>
         Assert.Contains("Add: Confirmed", call);
         Assert.Contains("Remove: Rejected", call);
         Assert.Contains("Reason: Contracted until year end", call);
+
+        // The tablet has the same with the chain's recent Calls.
+        var review = Assert.Single((await site.DownloadAsync(rep)).FindLocation(master)!.RecentCalls).RangeReview!;
+        Assert.Equal("Partly Confirmed", review.StatusText);
+        Assert.Equal(
+            [("Decided Christmas", "Add: Confirmed", null), ("Decided summer", "Add: Confirmed", null),
+                ("Decided everyday", "Remove: Rejected", "Contracted until year end")],
+            review.Changes.Select(change => (change.NameText, change.OutcomeText, change.RejectionReason)));
     }
 
     [Fact]

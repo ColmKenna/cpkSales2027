@@ -372,17 +372,72 @@ public sealed record SnapshotCall(
     bool IsFollowUp,
     string? PitchNotes,
     StockEntryDto[] Stock,
-    string[] CompetitorNotes);
+    string[] CompetitorNotes)
+{
+    /// <summary>The one-off visit that the Call was for, or null.</summary>
+    public OneOffDto? OneOff { get; init; }
+
+    /// <summary>What was recorded about campaigns. A day saved by an older app has none.</summary>
+    public SnapshotOutcome[] Outcomes { get; init; } = [];
+
+    /// <summary>What became of the Range changes that it proposed, or null when there were none.</summary>
+    public SavedRangeReviewDto? RangeReview { get; init; }
+}
+
+/// <summary>What was recorded on a Call about a campaign.</summary>
+/// <param name="CompletedVisit">Whether the campaign's visit was made on the Call.</param>
+public sealed record SnapshotOutcome(string Campaign, string Outcome, bool CompletedVisit);
 
 /// <summary>An Order that the server had when the rep synced.</summary>
 /// <param name="State">Pending, Accepted, Held, Rejected or Cancelled.</param>
 /// <param name="TakenBy">Who took it, or null when the rep did.</param>
 /// <param name="Total">Without tax, after its offers.</param>
 public sealed record SnapshotOrder(
-    int Id, string State, DateTimeOffset At, string? TakenBy, decimal Total, SnapshotOrderLine[] Lines);
+    int Id, string State, DateTimeOffset At, string? TakenBy, decimal Total, SnapshotOrderLine[] Lines)
+{
+    /// <summary>How much was sent, as in <see cref="DespatchProgressNames" />. None in a day saved by an older app.</summary>
+    public string Despatched { get; init; } = "None";
+
+    /// <summary>The Master Location that ordered it for this branch, or null when the Location did.</summary>
+    public string? OrderedBy { get; init; }
+
+    public DateTimeOffset? AcceptedAt { get; init; }
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>Why Head Office rejected it, or null.</summary>
+    public string? RejectionReason { get; init; }
+
+    public bool IsFlagged { get; init; }
+    public string? FlagNote { get; init; }
+
+    /// <summary>What its offers take off together.</summary>
+    public decimal OfferDiscount { get; init; }
+
+    /// <summary>What was taken off at the order cut-off. The snapshot has the names of the products.</summary>
+    public NotSuppliedLineDto[] NotSupplied { get; init; } = [];
+
+    [JsonIgnore] public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
+    [JsonIgnore] public string? StateText => SavedOrderStates.Explain(State, Despatched, NotSupplied.Length > 0);
+}
 
 /// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
-public sealed record SnapshotOrderLine(Guid ProductId, decimal Quantity, string Unit, decimal UnitPrice, bool IsFree);
+public sealed record SnapshotOrderLine(Guid ProductId, decimal Quantity, string Unit, decimal UnitPrice, bool IsFree)
+{
+    /// <summary>Whether it is the free reward of an offer. IsFree is then true too.</summary>
+    public bool IsReward { get; init; }
+
+    /// <summary>Null when the rep did not lower the price.</summary>
+    public SavedOverrideDto? Override { get; init; }
+
+    /// <summary>What was sent of it, earliest first.</summary>
+    public LineDespatchDto[] Despatches { get; init; } = [];
+
+    /// <summary>The same as the website has it, without the product.</summary>
+    internal SavedOrderLineDto ToSaved() => new(ProductId, null, Quantity, Unit, UnitPrice, Despatches)
+    {
+        IsFree = IsFree, IsReward = IsReward, Override = Override
+    };
+}
 
 public sealed record UsualQuantity(Guid ProductId, string Unit, decimal Quantity);
 

@@ -26,7 +26,9 @@
         <Compile Include="..\Shared\AbsenceRules.cs" Link="Shared\AbsenceRules.cs" />
         <Compile Include="..\Shared\BatchLimits.cs" Link="Shared\BatchLimits.cs" />
         <Compile Include="..\Shared\CampaignRules.cs" Link="Shared\CampaignRules.cs" />
+        <Compile Include="..\Shared\RangeReviewModels.cs" Link="Shared\RangeReviewModels.cs" />
         <Compile Include="..\Shared\RepDayModels.cs" Link="Shared\RepDayModels.cs" />
+        <Compile Include="..\Shared\SavedOrderModels.cs" Link="Shared\SavedOrderModels.cs" />
         <Compile Include="..\Shared\SpecialistLimits.cs" Link="Shared\SpecialistLimits.cs" />
         <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />

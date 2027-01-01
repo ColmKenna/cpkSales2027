@@ -518,9 +518,9 @@ public sealed class OfflineOrderTests : TabletTestBase
             ]
         }));
         await GoAsync("locations/1");
-        Assert.Contains("Accepted Order for €24.00 on 21 Dec 2026, 08:00 by Aoife Byrne", Text("#recent-orders"));
+        Assert.Contains("Order 31 for €24.00 on 21 Dec 2026, 08:00 by Aoife Byrne: Accepted", Text("#recent-orders"));
         Assert.Contains("Hand Cream: 3 at €8.00 each", Text("#recent-orders"));
-        Assert.Contains("products that are not available to you", Text("#recent-orders"));
+        Assert.Contains("Unavailable product: 1 free of charge", Text("#recent-orders"));
 
         await StartOrderAsync();
         Assert.Contains("on the Call on 26 Dec 2026, 08:00 or its follow-ups", Text("#low"));

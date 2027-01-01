@@ -24,17 +24,20 @@ else
         : "You can still finish this Order and send it, at the prices that it has.")" />
     @if (order.State != WorkState.InProgress)
     {
+        // What the server had of it at the last Sync, or null when it wasn't there yet.
+        SnapshotOrder? saved = order.ServerId is { } serverId ? location?.RecentOrders.FirstOrDefault(recent => recent.Id == serverId) : null;
+        bool isBeforeCutOff = saved is null or { State: "Pending" };
         <WorkActions Work="order">
             <Outcome>
-                @if (order.OffSaleIds.Length > 0)
+                @if (order.OffSaleIds.Length > 0 && isBeforeCutOff)
                 {
                     <div class="notice"><span>Unavailable now: <strong>@string.Join(", ", order.Agreed!.Lines.Where(line => order.OffSaleIds.Contains(line.ProductId)).Select(line => line.Name).Distinct())</strong>. It comes off the Order at the order cut-off, unless it is back on sale by then.</span></div>
                 }
-                @if (order.OversoldIds.Length > 0)
+                @if (order.OversoldIds.Length > 0 && saved?.State is not ("Rejected" or "Cancelled"))
                 {
                     <div class="notice"><span>More ordered than there is left: <strong>@string.Join(", ", order.Agreed!.Lines.Where(line => order.OversoldIds.Contains(line.ProductId)).Select(line => line.Name).Distinct())</strong>. It stays on the Order. Head Office decides who gets less, so tell the customer that it isn't certain.</span></div>
                 }
-                @if (order.CutOffAt is { } cutOffAt)
+                @if (order.CutOffAt is { } cutOffAt && isBeforeCutOff)
                 {
                     <p>Order cut-off: <strong>@WorkText.Format(cutOffAt)</strong>. Until then you can change or cancel the Order on the website.</p>
                 }
@@ -50,8 +53,16 @@ else
                 }
             }
         }
+        @if (saved is not null)
+        {
+            <section class="card" id="progress">
+                <h2>@saved.StateName</h2>
+                <p>Order @saved.Id, as at your last Sync.</p>
+                <OrderProgress Order="saved" />
+            </section>
+        }
         <section class="card" id="agreed">
-            <h2>Products</h2>
+            <h2>@(saved is null ? "Products" : "As you saved it")</h2>
             @if (order.SavedAt is { } savedAt)
             {
                 <p>Saved @WorkText.Format(savedAt), at the prices and offers of then.</p>

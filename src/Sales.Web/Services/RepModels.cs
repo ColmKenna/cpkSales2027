@@ -406,19 +406,7 @@ public sealed record SavedOrderRecordDto(
     public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
 
     /// <summary>What the state means for the location.</summary>
-    public string? StateText => (State, Despatched) switch
-    {
-        ("Pending", _) => "Submitted, and waiting for the order cut-off.",
-        ("Held", _) => "On hold — we'll be in touch",
-        ("Rejected", _) => "Rejected by Head Office. Nothing on this Order will be supplied.",
-        (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
-        (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
-        ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
-        ("Cancelled", _) when NotSupplied is not null =>
-            "Cancelled at the order cut-off, because every product on it was Unavailable by then. Nothing on it will be supplied.",
-        ("Cancelled", _) => "Nothing on this Order will be supplied.",
-        _ => null
-    };
+    public string? StateText => SavedOrderStates.Explain(State, Despatched, NotSupplied is not null);
 
     public decimal Total => Lines.Sum(line => line.Total) - Offers.Sum(offer => offer.Discount);
 }
