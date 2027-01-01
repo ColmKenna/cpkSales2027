@@ -188,13 +188,14 @@ public sealed class TabletDay(
             if (Snapshot is not { CycleEnd: { } digest } snapshot)
                 return null;
 
-            CapturedCall[] visited = [.. calls.All.Where(call => call.IsVisit && call.IsAheadOf(snapshot))];
+            CapturedCall[] made = [.. calls.FindVisits(snapshot)];
             ILookup<int, PlannedVisitDto> planned =
                 Planner!.Locations.SelectMany(stop => stop.Visits).ToLookup(visit => visit.Id);
             EndedVisitDto[] visits =
             [
                 .. digest.Waiting.Concat(digest.Decided)
-                    .Where(visit => !Array.Exists(visited, call => call.Completes(visit)))
+                    .Where(visit => !Array.Exists(
+                        made, call => call.Completes(visit.Location.Id, null, visit.Campaign, visit.OneOff)))
                     .OrderBy(visit => visit.EndsOn)
                     .Select(visit => decisions.Apply(visit, snapshot) is var decided && decided.IsMissed
                         ? decided with { ScheduledOn = null }
@@ -214,8 +215,41 @@ public sealed class TabletDay(
         }
     }
 
-    /// <summary>Whether the rep marked a visit as missed here, so that the lists leave it out.</summary>
-    internal bool IsMissed(int locationId, VisitDueDto due) => decisions.IsMissed(Snapshot!, locationId, due);
+    /// <summary>Whether the rep made a visit or marked it as missed here, so that the lists leave it out.</summary>
+    internal bool IsSettled(int locationId, VisitDueDto due) =>
+        decisions.IsMissed(Snapshot!, locationId, due) ||
+        calls.FindVisits(Snapshot!).Any(call => call.Completes(locationId, due.StartsOn, due.Campaign, due.OneOff));
+
+    /// <summary>
+    ///     One of the visits that the last Sync said were scheduled for its day, as it is after the Calls that the rep recorded
+    ///     here since. It is done once nothing there waits on that day any more, as on the website.
+    /// </summary>
+    internal TodaysVisitDto Update(TodaysVisitDto visit, PlannerDto planner)
+    {
+        CapturedCall[] made = visit.MadeAt is not null ? [] :
+        [
+            .. calls.FindVisits(Snapshot!).Where(call => Completes(call, visit.Due.Campaign) ||
+                Array.Exists(visit.Campaigns, campaign => Completes(call, campaign)))
+        ];
+        if (made.Length == 0)
+            return visit;
+
+        PlannedVisitDto? open = planner.Locations.FirstOrDefault(stop => stop.Stop == visit.Stop)?.Visits
+            .FirstOrDefault(planned => planned.State == "Open" && planned.ScheduledOn == Snapshot!.Today.Date);
+        return open is null
+            ? visit with { MadeAt = made[0].SavedAt, Campaigns = [] }
+            : visit with
+            {
+                Due = visit.Due with
+                {
+                    StartsOn = open.StartsOn, EndsOn = open.EndsOn, IsOverdue = open.IsOverdue, Campaign = open.Campaign
+                },
+                Campaigns = [.. visit.Campaigns.Where(campaign => !Array.Exists(made, call => Completes(call, campaign)))]
+            };
+
+        bool Completes(CapturedCall call, CampaignDto? campaign) =>
+            call.Completes(visit.LocationId, null, campaign, visit.Due.OneOff);
+    }
 
     /// <summary>The temporary closures that the rep entered here. It is empty while the day is closed.</summary>
     public ClosureBook Closures => closures;
@@ -275,11 +309,14 @@ public sealed class TabletDay(
     public RequestList? Requests { get; private set; }
 
     /// <summary>
-    ///     The rep's visits of the week of the last Sync and the next one, with what they moved and put in sequence here
+    ///     The rep's visits of the week of the last Sync and the next one, with what they moved, put in sequence and made here
     ///     since. Null while the day is closed.
     /// </summary>
-    public PlannerDto? Planner => Snapshot is { } snapshot
-        ? moves.Plan(snapshot, Today, sequence: sequences.FindLatest(snapshot, Today))
+    public PlannerDto? Planner => PlanWithout(null);
+
+    /// <summary>The same as it would be without something that the rep recorded here.</summary>
+    internal PlannerDto? PlanWithout(CapturedWork? work) => Snapshot is { } snapshot
+        ? moves.Plan(snapshot, Today, work is null ? null : [work], sequences.FindLatest(snapshot, Today))
         : null;
 
     /// <summary>

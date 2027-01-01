@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
+using Tablet::Sales.Tablet.Core.Calls;
 using Tablet::Sales.Tablet.Core.Day;
 using Tablet::Sales.Tablet.Core.Visits;
 using Tablet::Sales.Tablet.Core.Work;
@@ -185,6 +186,7 @@ public sealed class TabletVisitTests(StaffSite site) : IClassFixture<StaffSite>,
                 new WorkFiles<CapturedDuration>(settings, "durations", TabletJson.Default.CapturedDuration), TimeProvider.System),
             new DecisionBook(
                 new WorkFiles<CapturedDecision>(settings, "decisions", TabletJson.Default.CapturedDecision), TimeProvider.System),
+            new CallBook(new WorkFiles<CapturedCall>(settings, "calls", TabletJson.Default.CapturedCall), TimeProvider.System),
             TimeProvider.System);
         Assert.True(await book.MoveAsync(
             day, RepTablet.Today, day.FindLocation(location)!, new(location), RepTablet.Today, to));

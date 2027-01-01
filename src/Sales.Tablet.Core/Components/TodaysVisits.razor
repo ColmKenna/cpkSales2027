@@ -28,7 +28,7 @@
             {
                 <li @key="stop.Stop">
                     @(number). <LocationLink Id="visit.LocationId" Name="@visit.Location" />
-                    <TodaysVisitDetails Visit="visit" Date="Known.Date" Now="Day.Today" />
+                    <TodaysVisitDetails Visit="Day.Update(visit, Planner)" Date="Known.Date" Now="Day.Today" />
                     @buttons
                 </li>
             }

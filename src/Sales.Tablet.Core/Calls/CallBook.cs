@@ -7,6 +7,10 @@ namespace Sales.Tablet.Core.Calls;
 public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timeProvider)
     : WorkBook<CapturedCall>("Call", files, timeProvider)
 {
+    /// <summary>The visits that the rep made and that a snapshot can't know about yet, earliest first.</summary>
+    internal IEnumerable<CapturedCall> FindVisits(RepSnapshot snapshot) =>
+        All.Where(call => call.IsVisit && call.IsAheadOf(snapshot)).Reverse();
+
     /// <summary>Begins a Call at a Location of the snapshot.</summary>
     public CapturedCall Start(RepSnapshot snapshot, SnapshotLocation location) => Begin(new CapturedCall
     {
@@ -19,8 +23,8 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
         Place = LocationWork.PlaceOf(location),
         StartedAt = Now,
         LastCheckedAt = location.LastCheckedAt,
-        Campaigns = location.Campaigns,
-        OneOffs = location.OneOffs,
+        Campaigns = FindCampaigns(snapshot, location),
+        OneOffs = FindOneOffs(snapshot, location),
         ReviewedRanges = location.Chain?.ReviewedRanges ?? [],
         Stock =
         [
@@ -55,8 +59,8 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
             FollowUpOf = original,
             FollowUpText = sent.FollowUpText ?? $"{sent.Title} on {WorkText.Format(sent.SavedAt!.Value)}",
             LastCheckedAt = location.LastCheckedAt,
-            Campaigns = location.Campaigns,
-            OneOffs = location.OneOffs,
+            Campaigns = FindCampaigns(snapshot, location),
+            OneOffs = FindOneOffs(snapshot, location),
             ReviewedRanges = location.Chain?.ReviewedRanges ?? [],
             Stock =
             [
@@ -68,6 +72,20 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
             ]
         });
     }
+
+    /// <summary>The campaigns that a new Call can have an outcome for: those whose visit the rep has not made here.</summary>
+    private CallCampaignDto[] FindCampaigns(RepSnapshot snapshot, SnapshotLocation location) =>
+    [
+        .. location.Campaigns.Where(item => !FindVisits(snapshot)
+            .Any(call => call.Completes(location.Match.Id, null, item.Campaign, null)))
+    ];
+
+    /// <summary>The single one-off visits that a new Call can be for: those that the rep has not made here.</summary>
+    private CallOneOffDto[] FindOneOffs(RepSnapshot snapshot, SnapshotLocation location) =>
+    [
+        .. location.OneOffs.Where(item => !FindVisits(snapshot)
+            .Any(call => call.Completes(location.Match.Id, null, null, item.OneOff)))
+    ];
 
     /// <summary>A Call was when the rep first saved it. Correcting it doesn't change that.</summary>
     protected override DateTimeOffset SavedAtOf(CapturedCall item, DateTimeOffset now) => item.SavedAt ?? now;

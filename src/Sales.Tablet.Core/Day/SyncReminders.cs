@@ -92,7 +92,7 @@ public sealed class SyncReminders(TabletDay day, ITabletDevice device, TabletSet
     private bool HasMadeAllVisits(CapturedWork? except)
     {
         DateOnly today = day.Today;
-        PlannedLocationDto[] stops = [.. day.Planner?.On(today) ?? []];
+        PlannedLocationDto[] stops = [.. day.PlanWithout(except)?.On(today) ?? []];
         CapturedCall[] made =
         [
             .. day.Calls.All.Where(call => call != except && call.IsVisit && call.SavedAt is { } at &&

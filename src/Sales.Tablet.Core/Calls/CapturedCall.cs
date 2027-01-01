@@ -80,11 +80,16 @@ public sealed class CapturedCall : LocationWork
             ? Array.Find(campaign.Outcomes, outcome => outcome.Id == id)
             : null;
 
-    /// <summary>Whether it makes a visit that was waiting, as the server decides once it is sent.</summary>
-    internal bool Completes(EndedVisitDto visit) =>
-        IsVisit && LocationId == visit.Location.Id &&
-        (visit.OneOff is { } oneOff ? OneOff?.OneOff.Id == oneOff.Id
-            : visit.Campaign is { } campaign ? Array.Exists(
+    /// <summary>
+    ///     Whether it makes a visit that was waiting, as the server decides once it is sent: a single one-off that it was for,
+    ///     one of a campaign that it has such an outcome for, or the usual visits.
+    /// </summary>
+    /// <param name="startsOn">The first day on which the visit can be made. Null when that has passed.</param>
+    internal bool Completes(int locationId, DateOnly? startsOn, CampaignDto? campaign, OneOffDto? oneOff) =>
+        IsVisit && LocationId == locationId &&
+        SavedAt is { } at && !(startsOn > DateOnly.FromDateTime(at.DateTime)) &&
+        (oneOff is not null ? OneOff?.OneOff.Id == oneOff.Id
+            : campaign is not null ? Array.Exists(
                 Campaigns, item => item.Campaign.Id == campaign.Id && FindOutcome(item)?.CompletesVisit == true)
             : OneOff is null);
 
