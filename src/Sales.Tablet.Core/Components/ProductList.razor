@@ -1,0 +1,63 @@
+@* Products of the snapshot, a few at a time, and what the page wants to do with each. *@
+
+@if (EmptyText is not null)
+{
+    <p role="status">@(Items.Length == 0 ? EmptyText
+        : Items.Length > _shown ? $"Showing {_shown} of {Items.Length} products"
+        : Count(Items.Length))</p>
+}
+<ul class="products" role="list">
+    @foreach (SnapshotProduct product in Items.Take(_shown))
+    {
+        <li @key="product.Id">
+            <div>
+                <strong>@product.Name</strong> @product.Sku
+                @if (Details is not null)
+                {
+                    @Details(product)
+                }
+                else if (product.NoticeText is { } notice)
+                {
+                    <div class="source">@notice</div>
+                }
+                <OutsideRanges IsShown="product.IsOutsideRanges" />
+            </div>
+            @ChildContent(product)
+        </li>
+    }
+</ul>
+@if (Items.Length > _shown)
+{
+    <button type="button" class="btn btn-secondary" aria-label="@(Of is null ? null : $"Show more products of {Of}")" @onclick="() => _shown += Step">Show more products</button>
+}
+
+@code {
+    internal const int Step = 20;
+
+    private int _shown = Step;
+    private (string?, int?) _listed;
+
+    [Parameter, EditorRequired] public SnapshotProduct[] Items { get; set; } = [];
+
+    /// <summary>What the rep searched for. Another search starts with the first products again.</summary>
+    [Parameter, EditorRequired] public (string? Words, int? CategoryId) Search { get; set; }
+
+    [Parameter, EditorRequired] public RenderFragment<SnapshotProduct> ChildContent { get; set; } = null!;
+
+    /// <summary>What to say beneath a product's name, instead of whether it can be counted.</summary>
+    [Parameter] public RenderFragment<SnapshotProduct>? Details { get; set; }
+
+    /// <summary>What to say when there are none. Null when something else says how many there are.</summary>
+    [Parameter] public string? EmptyText { get; set; }
+
+    /// <summary>The Range that they are of, when the page has several lists.</summary>
+    [Parameter] public string? Of { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (_listed != Search)
+            (_listed, _shown) = (Search, Step);
+    }
+
+    internal static string Count(int count) => count == 1 ? "1 product" : $"{count} products";
+}

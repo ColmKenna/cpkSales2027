@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Branches;
@@ -41,6 +42,8 @@ public sealed class TabletBranchOrderTests(StaffSite site) : IClassFixture<Staff
             {
                 LocationId = branches[2], ClosedById = "office", ClosedAtUtc = DateTimeOffset.UtcNow
             });
+            db.TerritoryAssignments.Add(TerritoryAssignment.Start(
+                new PlaceKey(CoverageLevel.Location, branches[0]), rep.Subject, "manager", DateTimeOffset.UtcNow));
             return db.SaveChangesAsync();
         });
 
@@ -51,6 +54,8 @@ public sealed class TabletBranchOrderTests(StaffSite site) : IClassFixture<Staff
         Assert.False(chain.IsOrderStarted);
         var range = Assert.Single(chain.AgreedRanges);
         Assert.Equal(($"Summer {master}", products[1]), (range.Name, Assert.Single(range.ProductIds)));
+        var branchRange = Assert.Single(day.FindAgreedRanges(day.FindLocation(branches[0])!));
+        Assert.Equal((range.Id, products[1]), (branchRange.Id, Assert.Single(branchRange.ProductIds)));
 
         CapturedBranchOrder order = Build(day, location);
         order.Lines.Add(Line(products[0], "Balm", "24", (branches[1], "12")));

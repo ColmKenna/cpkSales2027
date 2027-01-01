@@ -217,7 +217,7 @@
     {
         <p class="field-validation-error" role="alert">@(Order is null ? "You can try out" : "An Order can have") up to @CallLimits.MaxOrderLines products@(Order is null ? " at once" : null).</p>
     }
-    <ProductFinder Id="product">
+    <ProductFinder Id="product" OrderFor="location">
         <Details Context="found">
             @if (ProductFor(found.Id) is { } product)
             {

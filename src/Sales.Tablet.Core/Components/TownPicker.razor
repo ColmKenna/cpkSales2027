@@ -20,7 +20,7 @@
         </div>
         <p id="town-status" role="status">@Describe(found.Length)</p>
         <ul class="products" role="list">
-            @foreach (TownDto town in found.Take(ProductFinder.Step))
+            @foreach (TownDto town in found.Take(ProductList.Step))
             {
                 <li @key="town.Id">
                     <div>@NameOf(town)</div>
@@ -53,7 +53,7 @@
     private string? Describe(int count) =>
         string.IsNullOrWhiteSpace(_search) ? count > 0 ? "Your Lead can mean these towns." : null
         : count == 0 ? $"No town starts with '{_search.Trim()}'"
-        : count > ProductFinder.Step ? $"Showing {ProductFinder.Step} of {count} towns. Type more of the name."
+        : count > ProductList.Step ? $"Showing {ProductList.Step} of {count} towns. Type more of the name."
         : count == 1 ? "1 town" : $"{count} towns";
 
     private static string NameOf(TownDto town) => $"{town.Name}, {town.County}, {town.Region}";

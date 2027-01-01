@@ -52,6 +52,9 @@ public sealed record RepSnapshot(
     /// <summary>The active Ranges that have any of the products, by name. A day saved by an older app has none.</summary>
     public RepRangeDto[] Ranges { get; init; } = [];
 
+    /// <summary>The Agreed Ranges of the branches, once for all of those. See <see cref="FindAgreedRanges" />.</summary>
+    public SnapshotRange[] AgreedRanges { get; init; } = [];
+
     // A record copy can replace an array after the original has already built its index.
     private SnapshotIndex<int, SnapshotLocation> LocationsById =>
         field?.Source == Locations ? field : field = new(Locations, location => location.Match.Id);
@@ -75,6 +78,15 @@ public sealed record RepSnapshot(
     }
 
     public SnapshotLocation? FindLocation(int id) => LocationsById.Find(id);
+
+    /// <summary>
+    ///     Finds what the chain of a location agreed to stock, oldest first. The location can be a branch or the Master
+    ///     Location itself. Empty for any other, and for a branch in a day saved by an older app.
+    /// </summary>
+    public IEnumerable<SnapshotRange> FindAgreedRanges(SnapshotLocation location) =>
+        location.Chain?.AgreedRanges ?? location.AgreedRangeIds
+            .Select(id => Array.Find(AgreedRanges, range => range.Id == id))
+            .OfType<SnapshotRange>();
 
     /// <summary>Returns null when the rep may not see the product any more.</summary>
     public SnapshotProduct? FindProduct(Guid id) => ProductsById.Find(id);
@@ -174,6 +186,9 @@ public sealed record SnapshotLocation(
 
     /// <summary>When it is closed for a while, as at the last Sync, or null. See <see cref="DescribeClosure" />.</summary>
     public ClosedDaysDto? Closure { get; init; }
+
+    /// <summary>Those of the snapshot's Agreed Ranges that the chain of a branch has, oldest first.</summary>
+    public int[] AgreedRangeIds { get; init; } = [];
 
     /// <summary>Such as "Closed until 14 Oct 2026". Null when no closure is known, or once it has ended.</summary>
     public string? DescribeClosure(DateOnly today) => Closure is { } days && days.EndsOn >= today ? days.Describe(today) : null;

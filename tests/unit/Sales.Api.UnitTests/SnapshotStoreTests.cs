@@ -160,6 +160,11 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         Assert.True(chain.IsOrderStarted);
         SnapshotRange range = Assert.Single(chain.AgreedRanges);
         Assert.Equal([replacement], range.ProductIds);
+        Assert.Equal([rangeId], byId[branchOne].AgreedRangeIds);
+        Assert.Equal([rangeId], byId[branchTwo].AgreedRangeIds);
+        Assert.Empty(byId[master].AgreedRangeIds);
+        Assert.Empty(byId[shopA].AgreedRangeIds);
+        Assert.Equal(range, Assert.Single(content.AgreedRanges));
 
         ReplacedProduct keptReplacement = Assert.Single(content.Replacements);
         Assert.Equal((leaving, replacement), (keptReplacement.ProductId, keptReplacement.ReplacementId));

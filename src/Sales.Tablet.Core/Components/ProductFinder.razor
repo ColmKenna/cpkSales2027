@@ -1,4 +1,4 @@
-@* Finds products in the snapshot, and offers what the page wants to do with each. *@
+@* Finds products in the snapshot, and offers what the page wants to do with each. For an Order, it starts with the Order Pad. *@
 @inject TabletDay Day
 
 <div class="form-row">
@@ -22,45 +22,53 @@
         </div>
     }
 </div>
-@if (!string.IsNullOrWhiteSpace(_search) || _categoryId is not null)
+@if (OrderFor is not null)
 {
-    SnapshotProduct[] found = [.. Day.Snapshot!.SearchProducts(_search, _categoryId)];
-    <p role="status">@(found.Length == 0
-            ? string.IsNullOrWhiteSpace(_search) ? "No products in this category" : $"No products match '{_search}'"
-        : found.Length > _shown ? $"Showing {_shown} of {found.Length} products"
-        : found.Length == 1 ? "1 product" : $"{found.Length} products")</p>
-    <ul class="products" role="list">
-        @foreach (SnapshotProduct product in found.Take(_shown))
-        {
-            <li @key="product.Id">
-                <div>
-                    <strong>@product.Name</strong> @product.Sku
-                    @if (Details is not null)
-                    {
-                        @Details(product)
-                    }
-                    else if (product.NoticeText is { } notice)
-                    {
-                        <div class="source">@notice</div>
-                    }
-                    <OutsideRanges IsShown="product.IsOutsideRanges" />
-                </div>
-                @ChildContent(product)
-            </li>
-        }
-    </ul>
-    @if (found.Length > _shown)
+    OrderPad pad = OrderPad.List(Day.Snapshot!, OrderFor, _search, _categoryId);
+    bool isNarrowed = IsNarrowed;
+    HashSet<int> closed = isNarrowed ? _closedMatches : _closed;
+    @if (pad.LeavesOut)
     {
-        <button type="button" class="btn btn-secondary" @onclick="() => _shown += Step">Show more products</button>
+        <p>These are the products in your Ranges and those in no Range. Search or choose a category to find any other.</p>
     }
+    @foreach ((SnapshotRange range, SnapshotProduct[] items) in pad.Agreed)
+    {
+        bool isOpen = !closed.Contains(range.Id);
+        <details class="agreed-products" id="@($"agreed-{range.Id}")" @key="range.Id" open="@isOpen">
+            <summary @onclick="() => Toggle(closed, range.Id)" @onclick:preventDefault>
+                <h3>@range.Name</h3>
+                <span>Agreed Range · @ProductList.Count(items.Length)</span>
+            </summary>
+            @if (items.Length == 0)
+            {
+                <p>Its products are listed above or can't be ordered now.</p>
+            }
+            else if (isOpen)
+            {
+                <ProductList Search="(_search, _categoryId)" Items="items" Details="Details" ChildContent="ChildContent" Of="@range.Name" />
+            }
+        </details>
+    }
+    @if (pad.Agreed.Length > 0)
+    {
+        <h3>Other products</h3>
+    }
+    <ProductList Search="(_search, _categoryId)" Items="pad.Others" Details="Details" ChildContent="ChildContent"
+                 EmptyText="@(pad.Agreed.Length == 0 ? EmptyText : isNarrowed ? "No other products match" : "There are no other products")" />
+}
+else if (IsNarrowed)
+{
+    <ProductList Search="(_search, _categoryId)" Items="[.. Day.Snapshot!.SearchProducts(_search, _categoryId)]" Details="Details" ChildContent="ChildContent"
+                 EmptyText="@EmptyText" />
 }
 
 @code {
-    internal const int Step = 20;
+    // The Agreed Ranges that the rep closed, and those that they closed among the matches of this search.
+    private readonly HashSet<int> _closed = [];
+    private readonly HashSet<int> _closedMatches = [];
 
     private string? _search;
     private int? _categoryId;
-    private int _shown = Step;
 
     /// <summary>What the ids of its fields begin with.</summary>
     [Parameter, EditorRequired] public string Id { get; set; } = "";
@@ -70,5 +78,24 @@
     /// <summary>What to say beneath a product's name, instead of whether it can be counted.</summary>
     [Parameter] public RenderFragment<SnapshotProduct>? Details { get; set; }
 
-    private void Find(string? search, int? categoryId) => (_search, _categoryId, _shown) = (search, categoryId, Step);
+    /// <summary>The Location to list the Order Pad of. Without one, nothing is listed until the rep searches.</summary>
+    [Parameter] public SnapshotLocation? OrderFor { get; set; }
+
+    private bool IsNarrowed => !string.IsNullOrWhiteSpace(_search) || _categoryId is not null;
+
+    private string EmptyText => !string.IsNullOrWhiteSpace(_search) ? $"No products match '{_search}'"
+        : _categoryId is not null ? "No products in this category"
+        : "There are no products here";
+
+    private void Find(string? search, int? categoryId)
+    {
+        (_search, _categoryId) = (search, categoryId);
+        _closedMatches.Clear();
+    }
+
+    private static void Toggle(HashSet<int> closed, int rangeId)
+    {
+        if (!closed.Remove(rangeId))
+            closed.Add(rangeId);
+    }
 }
