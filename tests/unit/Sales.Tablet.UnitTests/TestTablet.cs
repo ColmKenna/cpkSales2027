@@ -243,7 +243,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                 return answer;
             case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
                 return await SaveOrderAsync(request, cancellationToken);
-            case { } address when Path.GetFileName(address) is "leads" or "lead-updates" or "prospects" or "positions" or "visit-moves" or "sequence"
+            case { } address when Path.GetFileName(address) is "leads" or "lead-updates" or "prospects" or "prospect-updates" or "positions" or "visit-moves" or "sequence"
                 or "captured-branch-orders":
                 return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
             case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
@@ -343,6 +343,7 @@ internal static class Days
 {
     /// <summary>The Active Lead that ends with the name of one town.</summary>
     public static readonly Guid NewChemist = Guid.NewGuid();
+    public static readonly Guid BayVet = Guid.NewGuid();
 
     private static readonly TownDto Rathdrum = new(1, "Rathdrum", "Wicklow", "East");
     private static readonly TownDto Arklow = new(2, "Arklow", "Wicklow", "East");
@@ -416,7 +417,18 @@ internal static class Days
                 ]),
             new TimeOnly(16, 0))
         {
-            Ranges = [new RepRangeDto(8, "Christmas"), new RepRangeDto(9, "Summer")]
+            Ranges = [new RepRangeDto(8, "Christmas"), new RepRangeDto(9, "Summer")],
+            Prospects =
+            [
+                new OpenProspect(
+                    BayVet, "Bay Vet", Arklow, today.AddDays(-12), new ProspectDetailsDto("1 Bay Road", null, null),
+                    [
+                        new ProspectRatingDto("Medium", "New owner", today.AddDays(-5)),
+                        new ProspectRatingDto("High", null, today.AddDays(-12))
+                    ],
+                    ["Rival flea drops"], "Ask for Tom", null)
+            ],
+            LocationTypes = [new TypeChoiceDto(21, "Pharmacy", false), new TypeChoiceDto(22, "Vet", false)]
         };
     }
 

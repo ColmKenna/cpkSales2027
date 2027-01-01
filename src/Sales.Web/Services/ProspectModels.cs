@@ -37,13 +37,6 @@ public sealed record ProspectProgressDto(string[] ToComplete)
     }));
 }
 
-/// <summary>What the rep adds to a prospect after the visit. Each is null until then.</summary>
-public sealed record ProspectDetailsDto(string? Address, string? MainContact, int? LocationTypeId);
-
-/// <param name="Susceptibility">"High", "Medium" or "Low".</param>
-/// <param name="Notes">Why the rep chose it, or null.</param>
-public sealed record ProspectRatingDto(string Susceptibility, string? Notes, DateOnly RatedOn);
-
 /// <summary>All that the rep saved about a prospect.</summary>
 /// <param name="Revision">Which version of the details this is.</param>
 /// <param name="Ratings">Latest first. Empty when the rep was never asked.</param>
@@ -76,12 +69,6 @@ public sealed record ProspectLocationDto(int LocationId);
 internal static class ProspectOrders
 {
     public const string Annotation = "Prospect — accepting converts to customer";
-}
-
-public sealed record ProspectPositionDto(PositionDto Position, double AccuracyMetres)
-{
-    /// <summary>Such as "52.79410, -6.16490, to within about 12 m".</summary>
-    public string Text => new ReadPositionDto(Position.Latitude, Position.Longitude, AccuracyMetres).Text;
 }
 
 /// <param name="Towns">The towns that the lead's text ends with.</param>

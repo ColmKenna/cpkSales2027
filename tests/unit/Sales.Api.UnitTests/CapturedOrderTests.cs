@@ -449,6 +449,7 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
             pricing,
             locationSnapshots,
             leads,
+            new ProspectStore(_db, _clock, leads, _geography, _repProducts),
             _geography,
             planner,
             conflicts,

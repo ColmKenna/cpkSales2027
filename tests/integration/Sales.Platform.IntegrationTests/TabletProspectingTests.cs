@@ -11,6 +11,8 @@ using Tablet::Sales.Tablet.Core.Positions;
 using Tablet::Sales.Tablet.Core.Prospecting;
 using Tablet::Sales.Tablet.Core.Work;
 using OpenLead = Tablet::Sales.Tablet.Core.Prospecting.OpenLead;
+using OpenProspect = Tablet::Sales.Tablet.Core.Prospecting.OpenProspect;
+using DetailsOnTablet = Tablet::Sales.ProspectDetailsDto;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
 using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 
@@ -143,6 +145,69 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
 
         Assert.Equal(["LeadSettled"], (await site.SendAcceptedAsync(archived, rep)).Changes);
         Assert.NotEqual(SentWork.Describe("LeadSettled", "Prospect"), SentWork.Describe("LeadSettled", archived.Kind));
+    }
+
+    [Fact]
+    public async Task Should_CompleteTheProspect_When_TheRepAddedDetailsToOneThatWasNotSentYet()
+    {
+        (StaffSite.Account rep, _, string town) = await AddTownAsync();
+        int type = await AddLocationTypeAsync();
+        await site.SendAcceptedAsync(await SaveLeadAsync(await site.DownloadAsync(rep), $"New chemist, {town}"), rep);
+        RepSnapshot day = await site.DownloadAsync(rep);
+        Assert.Contains(day.LocationTypes, row => row.Id == type);
+        CapturedProspect prospect = await SaveProspectAsync(day);
+        CapturedProspectUpdate update = await SaveUpdateAsync(day, prospect.ToOpen(), change =>
+        {
+            (change.Address, change.MainContact, change.LocationTypeId) = ("12 Main Street\r\nA67 X285", "Mary Walsh", type);
+            (change.Susceptibility, change.SusceptibilityNotes) = ("High", "New owner");
+        });
+
+        Assert.Equal((int)HttpStatusCode.NotFound, (await site.SendAsync(update, rep)).RefusedWith);
+        int id = (await site.SendAcceptedAsync(prospect, rep)).Id;
+        SentWork sent = await site.SendAcceptedAsync(update, rep);
+        SentWork again = await site.SendAcceptedAsync(update, rep);
+
+        Assert.Equal((id, 0, id, 0), (sent.Id, sent.Changes.Length, again.Id, again.Changes.Length));
+        OpenProspect open = Assert.Single((await site.DownloadAsync(rep)).Prospects);
+        Assert.Equal(new DetailsOnTablet("12 Main Street\nA67 X285", "Mary Walsh", type), open.Details);
+        Assert.Equal((prospect.Id, null), (open.SubmissionId, open.ToCompleteText));
+        Assert.Equal(["High", "Low"], open.Ratings.Select(rating => rating.Susceptibility));
+        using HttpClient browser = site.Browser(rep);
+        Assert.Contains("Complete (1)</h2>", await browser.GetStringAsync("/rep/prospects"));
+        Assert.Contains("New owner", await browser.GetStringAsync($"/rep/prospects/{id}"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_KeepTheDetailsOfTheWebsite_When_TheRepChangedTheSameOnesThereSinceTheSync(bool isTypeDeleted)
+    {
+        (StaffSite.Account rep, _, string town) = await AddTownAsync();
+        int type = await AddLocationTypeAsync();
+        await site.SendAcceptedAsync(await SaveLeadAsync(await site.DownloadAsync(rep), $"New chemist, {town}"), rep);
+        int id = (await site.SendAcceptedAsync(await SaveProspectAsync(await site.DownloadAsync(rep)), rep)).Id;
+        RepSnapshot day = await site.DownloadAsync(rep);
+        CapturedProspectUpdate update = await SaveUpdateAsync(day, Assert.Single(day.Prospects), change =>
+            (change.Address, change.MainContact, change.LocationTypeId) = ("12 Main Street", "Mary Walsh", type));
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ProspectStore>()
+                .CompleteAsync(rep.Subject, id, 0, new ProspectDetails(null, "Tom Byrne", null));
+            if (isTypeDeleted)
+                await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().LocationTypes
+                    .Where(row => row.Id == type).ExecuteDeleteAsync();
+        }
+
+        UploadResult sent = await site.SendAsync(update, rep);
+
+        Assert.Equal(isTypeDeleted ? (int)HttpStatusCode.Gone : null, sent.RefusedWith);
+        if (!isTypeDeleted)
+            Assert.Equal(["DetailsKept"], sent.Sent!.Changes);
+        Assert.Equal(
+            isTypeDeleted
+                ? new DetailsOnTablet(null, "Tom Byrne", null)
+                : new DetailsOnTablet("12 Main Street", "Tom Byrne", type),
+            Assert.Single((await site.DownloadAsync(rep)).Prospects).Details);
     }
 
     [Theory]
@@ -288,6 +353,31 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
             TimeProvider.System);
         Assert.True(await book.TakeAsync(day, day.FindLocation(location)!, InTheShop.Reading! with { Latitude = latitude }));
         return Assert.Single(book.All);
+    }
+
+    private async Task<int> AddLocationTypeAsync()
+    {
+        string name = $"Type {Guid.NewGuid():N}";
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        var type = new LocationType { Name = name, NormalizedName = name.ToUpperInvariant() };
+        db.LocationTypes.Add(type);
+        await db.SaveChangesAsync();
+        return type.Id;
+    }
+
+    private async Task<CapturedProspectUpdate> SaveUpdateAsync(
+        RepSnapshot day, OpenProspect prospect, Action<CapturedProspectUpdate> change)
+    {
+        var book = new ProspectUpdateBook(
+            new WorkFiles<CapturedProspectUpdate>(
+                RepTablet.Settings(_folder), "prospect-updates", TabletJson.Default.CapturedProspectUpdate),
+            TimeProvider.System);
+        CapturedProspectUpdate update = await book.OpenAsync(day, prospect);
+        change(update);
+        Assert.Empty(update.FindProblems(day.LocationTypes));
+        Assert.True(await book.FinishAsync(update));
+        return update;
     }
 
     private LeadBook Leads() => new(

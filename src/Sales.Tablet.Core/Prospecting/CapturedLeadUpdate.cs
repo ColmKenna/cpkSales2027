@@ -31,13 +31,6 @@ public sealed class CapturedLeadUpdate : CapturedWork
 
     [JsonIgnore] public override bool CanDelete => IsUnsent && !MayHaveArrived;
 
-    /// <summary>
-    ///     Whether the lists have to show it over what the snapshot says: until it was sent, and then until there is a
-    ///     snapshot that can have it.
-    /// </summary>
-    internal bool CountsOver(RepSnapshot snapshot) =>
-        IsUnsent || (SentDuring == snapshot.Id && Changes.Length == 0);
-
     internal override (string Path, JsonContent Content) ToRequest() => ("lead-updates", JsonContent.Create(
         new LeadUpdateUpload(LeadId, ClosedReason, new Capture(SnapshotId, SavedAt!.Value)),
         TabletJson.Default.LeadUpdateUpload));
@@ -85,7 +78,7 @@ public sealed class LeadUpdateBook(WorkFiles<CapturedLeadUpdate> files, TimeProv
     internal IEnumerable<OpenLead> Apply(IEnumerable<OpenLead> leads, RepSnapshot snapshot)
     {
         ILookup<Guid, CapturedLeadUpdate> updates =
-            All.Where(update => update.CountsOver(snapshot)).ToLookup(update => update.LeadId);
+            All.Where(update => update.IsAheadOf(snapshot) && update.Changes.Length == 0).ToLookup(update => update.LeadId);
         foreach (OpenLead lead in leads)
         {
             CapturedLeadUpdate[] own = [.. updates[lead.SubmissionId]];

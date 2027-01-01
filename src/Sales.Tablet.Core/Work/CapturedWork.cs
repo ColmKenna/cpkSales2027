@@ -64,6 +64,14 @@ public abstract class CapturedWork
     public string[] Changes { get; set; } = [];
 
     [JsonIgnore] public bool IsUnsent => State != WorkState.Sent;
+
+    /// <summary>
+    ///     Whether the rep finished it and a snapshot can't have it, because it was not sent or was sent since. One that they
+    ///     are changing is not, until they save it again.
+    /// </summary>
+    internal bool IsAheadOf(RepSnapshot snapshot) =>
+        State is WorkState.Ready or WorkState.Refused || (State == WorkState.Sent && SentDuring == snapshot.Id);
+
     [JsonIgnore] public virtual bool CanEdit => State is WorkState.Ready or WorkState.Refused && !MayHaveArrived;
 
     /// <summary>Whether nobody else can have it, so that deleting it here is all there is to do.</summary>
@@ -121,8 +129,8 @@ public abstract class CapturedWork
     /// <summary>What a rep can record here, in the order in which it is counted.</summary>
     private static readonly string[] Kinds =
     [
-        "Call", "Order", "Multi-branch order", "Lead", "Lead update", "Prospect", "Position", "Visit move",
-        "Visit sequence", "Invitation"
+        "Call", "Order", "Multi-branch order", "Lead", "Lead update", "Prospect", "Prospect update", "Position",
+        "Visit move", "Visit sequence", "Invitation"
     ];
 
     /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>

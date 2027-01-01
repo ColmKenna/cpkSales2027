@@ -129,6 +129,12 @@ internal sealed class Prospect
     /// <summary>Points to the prospect that goes on, after the one that this was merged into was merged itself.</summary>
     public void FollowMerge(int keptId) => MergedIntoId = keptId;
 
+    /// <summary>
+    ///     What the rep thought of it, latest first. One that they chose on a tablet can arrive after a later one.
+    /// </summary>
+    public IEnumerable<SusceptibilityRating> ListRatings() =>
+        SusceptibilityRatings.OrderByDescending(rating => rating.RatedAtUtc).ThenByDescending(rating => rating.Id);
+
     /// <summary>Lists what the rep still has to add. None of it is asked for in the shop.</summary>
     public static IReadOnlyList<ProspectDetail> FindMissing(string? address, string? mainContact, int? locationTypeId)
     {

@@ -58,6 +58,12 @@ public sealed record RepSnapshot(
     /// <summary>The brands that the rep is a Specialist for, once for all Locations. See <see cref="FindSpecialistBrands" />.</summary>
     public RepBrandDto[] SpecialistBrands { get; init; } = [];
 
+    /// <summary>The Prospects that the rep can go on with, newest first. A day saved by an older app has none.</summary>
+    public OpenProspect[] Prospects { get; init; } = [];
+
+    /// <summary>The Location Types that a Prospect can have, by name.</summary>
+    public TypeChoiceDto[] LocationTypes { get; init; } = [];
+
     /// <summary>
     ///     The Ranges that a list of products can be narrowed to. In a day saved by an older app, the products don't say
     ///     which they are in, so there are none.
@@ -100,6 +106,10 @@ public sealed record RepSnapshot(
     /// <summary>Finds the brands that the rep is a Specialist for at a location, by name. Usually there are none.</summary>
     public IEnumerable<RepBrandDto> FindSpecialistBrands(SnapshotLocation location) =>
         SpecialistBrands.Where(brand => location.SpecialistBrandIds.Contains(brand.Id));
+
+    /// <summary>Names a Location Type that a Prospect has or that the rep chose, such as "Pharmacy".</summary>
+    internal string DescribeLocationType(int? id) =>
+        id is null ? "None" : Array.Find(LocationTypes, type => type.Id == id)?.Label ?? "Removed by Head Office";
 
     /// <summary>Returns null when the rep may not see the product any more.</summary>
     public SnapshotProduct? FindProduct(Guid id) => ProductsById.Find(id);
@@ -349,6 +359,8 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(LeadUpdateUpload))]
 [JsonSerializable(typeof(CapturedProspect))]
 [JsonSerializable(typeof(ProspectUpload))]
+[JsonSerializable(typeof(CapturedProspectUpdate))]
+[JsonSerializable(typeof(ProspectUpdateUpload))]
 [JsonSerializable(typeof(CapturedPosition))]
 [JsonSerializable(typeof(PositionUpload))]
 [JsonSerializable(typeof(CapturedMove))]

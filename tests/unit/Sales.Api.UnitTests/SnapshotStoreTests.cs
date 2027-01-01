@@ -344,6 +344,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
             pricing,
             locationSnapshots,
             leads,
+            new ProspectStore(_db, _clock, leads, _geography, _repProducts),
             _geography,
             planner,
             conflicts,

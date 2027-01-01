@@ -6,6 +6,7 @@ using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Prospecting;
+using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
 using Sales.Platform.IntegrationTests;
 
@@ -258,6 +259,62 @@ public sealed class ProspectConversionTests : OrderingTestBase
         Assert.Single(next.Locations, found => found.Location.Id == location);
         Assert.Equal(alike, Assert.Single(next.Prospects).Prospect.Id);
     }
+
+    [Fact]
+    public async Task Should_OnlyAddWhatIsMissing_When_ATabletSendsDetailsOfACustomer()
+    {
+        int id = await SaveAsync();
+        await _prospects.CompleteAsync(Colm, id, 0, new ProspectDetails("12 Main Street", null, null));
+        Guid snapshot = await TakeSnapshotAsync();
+        int location = await ConvertAsync(id);
+        ProspectUpdate update = await UpdateAsync(
+            id, snapshot, new ProspectDetails("12 Main Street", null, null), new ProspectDetails("14 Main Street", "Mary Walsh", _pharmacy));
+
+        Assert.Equal([CaptureChange.ProspectConverted], (await _prospects.UpdateOfflineAsync(Colm, update)).Saved!.Changes);
+
+        _db.ChangeTracker.Clear();
+        Location saved = await _db.Locations.Include(l => l.MainContact).SingleAsync(l => l.Id == location);
+        Assert.Equal(("12 Main Street", "Mary Walsh", _pharmacy), (saved.Address, saved.MainContact!.Name, saved.TypeId));
+        Assert.Equal(
+            new ProspectDetails("12 Main Street", "Mary Walsh", _pharmacy), (await _prospects.FindAsync(Colm, id))!.Details);
+        Assert.Empty(await _prospects.ReadOpenAsync(Colm));
+    }
+
+    [Fact]
+    public async Task Should_ChangeNothing_When_HeadOfficeClosedTheProspectBeforeATabletSendsItsDetails()
+    {
+        int id = await SaveAsync();
+        Guid snapshot = await TakeSnapshotAsync();
+        int customer = (await _customers.AddAsync("Harbour Vets"))!.Id;
+        int location = (await _customers.AddLocationAsync(customer, "Harbour Vets", _arklow)).Location!.Id;
+        Prospect prospect = await _db.Prospects.SingleAsync(row => row.Id == id);
+        prospect.CloseAsLocation(DuplicateOutcome.KeptWithRep, location, null, _clock.GetUtcNow());
+        await _db.SaveChangesAsync();
+        ProspectUpdate update = await UpdateAsync(
+            id, snapshot, new ProspectDetails(null, null, null), new ProspectDetails("12 Main Street", null, null));
+
+        UpdateProspectResult result = await _prospects.UpdateOfflineAsync(
+            Colm, update with { Susceptibility = Susceptibility.Low });
+
+        Assert.Equal(id, result.Saved!.Id);
+        Assert.Equal([CaptureChange.ProspectClosed], result.Saved.Changes);
+        ProspectRecord record = (await _prospects.FindAsync(Colm, id))!;
+        Assert.Equal((null, 1), (record.Details.Address, record.Ratings.Count));
+        Assert.Empty(await _prospects.ReadOpenAsync(Colm));
+    }
+
+    private async Task<Guid> TakeSnapshotAsync()
+    {
+        await new RepStore(_db).SaveAsync(Member(Colm));
+        var snapshot = new RepSnapshot { Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = [] };
+        _db.RepSnapshots.Add(snapshot);
+        await _db.SaveChangesAsync();
+        return snapshot.Id;
+    }
+
+    private async Task<ProspectUpdate> UpdateAsync(int prospect, Guid snapshot, ProspectDetails seen, ProspectDetails chosen) => new(
+        await _db.Prospects.Where(row => row.Id == prospect).Select(row => row.SubmissionId).SingleAsync(),
+        seen, chosen, null, null, new OfflineCapture(snapshot, _clock.GetUtcNow()));
 
     private static StaffMember Member(string repId) => new(repId, repId == Colm ? "Colm" : "Aoife", null);
 

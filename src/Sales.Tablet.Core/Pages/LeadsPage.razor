@@ -3,8 +3,11 @@
 @inject NavigationManager Navigation
 
 @{
-    CapturedWork[] unfinished = [.. Day.Work.Where(item => item is CapturedLead or CapturedProspect && item.State == WorkState.InProgress)];
-    CapturedWork[] prospects = [.. Day.Prospects.All.Where(prospect => prospect.State != WorkState.InProgress)];
+    CapturedWork[] unfinished = [.. Day.Work.Where(item => item is CapturedLead or CapturedProspect or CapturedProspectUpdate && item.State == WorkState.InProgress)];
+    OpenProspect[] prospects = [.. Day.OpenProspects];
+
+    // Head Office has decided on one of these since, or it has become a customer.
+    CapturedWork[] others = [.. Day.Prospects.All.Where(prospect => prospect.State == WorkState.Sent && !Array.Exists(prospects, own => own.SubmissionId == prospect.Id))];
     ILookup<bool, OpenLead> leads = Day.OpenLeads.ToLookup(lead => lead.IsScheduledOn(Day.Today));
     OpenLead[] open = [.. leads[false].OrderByDescending(lead => lead.WeeksQuiet ?? 0)];
     OpenLead[] scheduled = [.. leads[true].OrderBy(lead => lead.ActionableFrom)];
@@ -38,8 +41,10 @@
         <LeadList Leads="scheduled" Changed="AnnounceAsync" />
     </section>
 }
-<WorkList Title="Prospects from this tablet" Items="prospects" />
-<p>To see your Dead and Converted Leads, or your other Prospects, use the website.</p>
+<ProspectList Id="to-finish" Title="Prospects to finish" Prospects="[.. prospects.Where(prospect => prospect.ToCompleteText is not null)]" />
+<ProspectList Id="complete" Title="Complete Prospects" Prospects="[.. prospects.Where(prospect => prospect.ToCompleteText is null)]" />
+<WorkList Title="Other Prospects from this tablet" Items="others" />
+<p>To see your Dead and Converted Leads, or the Prospects that Head Office decided on, use the website.</p>
 
 @code {
     private ScreenHeading _heading = null!;

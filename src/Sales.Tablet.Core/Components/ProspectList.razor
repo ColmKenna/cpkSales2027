@@ -1,0 +1,33 @@
+@* Prospects that the rep can go on with. It shows nothing when there are none. *@
+@if (Prospects.Length > 0)
+{
+    <section class="card" id="@Id">
+        <h2>@Title (@Prospects.Length)</h2>
+        <ul class="visits" role="list">
+            @foreach (OpenProspect prospect in Prospects)
+            {
+                <li @key="prospect.SubmissionId">
+                    <strong><a href="@prospect.Page">@prospect.Name</a></strong>
+                    <div>@prospect.Town.Name, @prospect.Town.County</div>
+                    <div>@(prospect.Ratings is [{ } rating, ..] ? $"Susceptibility: {rating.Susceptibility} · " : null)Saved @VisitDueDto.Format(prospect.SavedOn)</div>
+                    @if (prospect.ToCompleteText is { } missing)
+                    {
+                        <div><strong>To complete:</strong> @missing</div>
+                    }
+                    @if (Day.Prospects.Find(prospect.SubmissionId) is { IsUnsent: true } captured)
+                    {
+                        <div>@captured.StateText</div>
+                    }
+                </li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    [Inject] private TabletDay Day { get; set; } = null!;
+
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public OpenProspect[] Prospects { get; set; } = [];
+}

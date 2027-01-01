@@ -138,7 +138,19 @@ internal enum CaptureChange
     DayPassed,
 
     /// <summary>The rep followed up the lead on the website after they closed it here, so it stays open.</summary>
-    LeadFollowedUp
+    LeadFollowedUp,
+
+    /// <summary>Head Office had closed the prospect as a duplicate, so nothing about it changed.</summary>
+    ProspectClosed,
+
+    /// <summary>The prospect had become a customer, so only details that were missing were added.</summary>
+    ProspectConverted,
+
+    /// <summary>Some of the prospect's details were changed since the rep saw them, and those stay.</summary>
+    DetailsKept,
+
+    /// <summary>The rep chose another susceptibility on the website after this one, and that one is current.</summary>
+    RatedLater
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>

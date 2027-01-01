@@ -36,7 +36,8 @@ public sealed record UploadResult(
 /// <param name="Changes">
 ///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
 ///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled, CannotInvite,
-///     SequencedLater, DayPassed or LeadFollowedUp. It was saved all the same.
+///     SequencedLater, DayPassed, LeadFollowedUp, ProspectClosed, ProspectConverted, DetailsKept or RatedLater. It was saved all
+///     the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
@@ -64,6 +65,10 @@ public sealed record SentWork(int Id, string[] Changes)
         "LeadSettled" when kind == "Lead update" => "This Lead had been archived or had become a Prospect already, so this changed nothing.",
         "LeadFollowedUp" => "You followed up this Lead on the website after you archived it here, so it stays open.",
         "LeadSettled" => "The Lead had been closed or converted already, or never arrived. The Prospect is saved without it.",
+        "ProspectClosed" => "Head Office had decided that this Prospect is a duplicate, so this changed nothing. See My Prospects on the website.",
+        "ProspectConverted" => "The Prospect had become a customer, so only details that were missing were added. Ask Head Office to change the others.",
+        "DetailsKept" => "Some of these details had been changed since your last Sync, so those stay as they are now. Check them in the app or on the website.",
+        "RatedLater" => "You chose another Susceptibility on the website after this, so that one counts. This one is kept with its date.",
         "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
         "VisitMovedLater" => "You chose another day for this visit on the website after this, so that one counts.",
         "SequencedLater" => "You chose another sequence on the website after this, so that one counts.",

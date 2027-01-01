@@ -39,6 +39,7 @@
         <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
         <Compile Include="..\Shared\PriceTierRules.cs" Link="Shared\PriceTierRules.cs" />
         <Compile Include="..\Shared\PromotionRules.cs" Link="Shared\PromotionRules.cs" />
+        <Compile Include="..\Shared\ProspectModels.cs" Link="Shared\ProspectModels.cs" />
         <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
         <Compile Include="..\Shared\ScheduleConflictModels.cs" Link="Shared\ScheduleConflictModels.cs" />
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />

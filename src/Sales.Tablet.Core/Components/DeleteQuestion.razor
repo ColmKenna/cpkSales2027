@@ -13,6 +13,10 @@
     {
         @:The Lead is then open again.
     }
+    else if (Work is CapturedProspect && Day.ProspectUpdates.All.Any(update => update.ProspectId == Work.Id))
+    {
+        @:The details that you added to it go too.
+    }
     <div class="actions">
         <button type="button" class="btn btn-primary" @onclick="DeleteAsync">Delete the @Work.Kind</button>
         <button type="button" class="btn btn-secondary" @onclick="Keep">Keep it</button>

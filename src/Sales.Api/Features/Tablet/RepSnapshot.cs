@@ -70,6 +70,12 @@ internal sealed record SnapshotContent(
 
     /// <summary>The brands that <see cref="SnapshotLocation.SpecialistBrandIds" /> name, once for all locations.</summary>
     public IReadOnlyList<RepBrand> SpecialistBrands { get; init; } = [];
+
+    /// <summary>The prospects that the rep can go on with, newest first.</summary>
+    public IReadOnlyList<OpenProspect> Prospects { get; init; } = [];
+
+    /// <summary>Those that a prospect can have. See <see cref="ProspectStore.ReadLocationTypesAsync" />.</summary>
+    public IReadOnlyList<TypeChoice> LocationTypes { get; init; } = [];
 }
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>

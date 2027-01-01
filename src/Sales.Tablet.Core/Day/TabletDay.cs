@@ -44,6 +44,7 @@ public sealed class TabletDay(
     LeadBook leads,
     LeadUpdateBook leadUpdates,
     ProspectBook prospects,
+    ProspectUpdateBook prospectUpdates,
     PositionBook positions,
     MoveBook moves,
     SequenceBook sequences,
@@ -58,14 +59,18 @@ public sealed class TabletDay(
 
     // Everything that the rep records here.
     private readonly WorkBook[] _books =
-        [moves, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, positions, invitations];
+        [moves, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates, positions, invitations];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
     // that an Order was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that
     // completes it, and before the sequence of that day. What the rep did with a Lead goes before the Prospect that it
     // became: they share a queue.
     private readonly WorkBook[][] _stages =
-        [[moves, leads], [sequences, calls, leadUpdates, prospects], [orders, branchOrders, positions, invitations]];
+    [
+        [moves, leads],
+        [sequences, calls, leadUpdates, prospects],
+        [prospectUpdates, orders, branchOrders, positions, invitations]
+    ];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
     private readonly SemaphoreSlim _connection = new(1, 1);
@@ -136,6 +141,17 @@ public sealed class TabletDay(
 
     /// <summary>The Prospects that the rep saved here. It is empty while the day is closed.</summary>
     public ProspectBook Prospects => prospects;
+
+    /// <summary>What the rep changed about Prospects here. It is empty while the day is closed.</summary>
+    public ProspectUpdateBook ProspectUpdates => prospectUpdates;
+
+    /// <summary>
+    ///     The Prospects that the rep can go on with, newest first: those of the last Sync and those that they saved here
+    ///     since, as they are after what the rep changed here.
+    /// </summary>
+    public IEnumerable<OpenProspect> OpenProspects => Snapshot is { } snapshot
+        ? prospects.FindOpen(snapshot).Select(prospect => prospectUpdates.Apply(prospect, snapshot))
+        : [];
 
     /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
     public PositionBook Positions => positions;
@@ -289,9 +305,9 @@ public sealed class TabletDay(
     /// <summary>Deletes something that nobody else can have, and what the rep did with it here.</summary>
     internal async Task DiscardAsync(CapturedWork work)
     {
-        if (work is CapturedLead { CanDelete: true })
-            foreach (CapturedLeadUpdate update in leadUpdates.Of(work.Id).ToArray())
-                await leadUpdates.DiscardAsync(update);
+        if (work.CanDelete)
+            foreach (CapturedWork update in (CapturedWork[])[.. leadUpdates.Of(work.Id), .. prospectUpdates.Of(work.Id)])
+                await BookOf(update).DiscardAsync(update);
         await BookOf(work).DiscardAsync(work);
     }
 
@@ -548,7 +564,7 @@ public sealed class TabletDay(
             if (!await RenewAsync())
                 return;
 
-            // The server would save a Prospect without its Lead, and keep that one open.
+            // The server would save a Prospect without its Lead, and keep that one open. It can't change what it never got.
             waiting.AddRange(stage.Where(work => work.State == WorkState.Ready && FindAwaited(work) is not null));
             Progress = stage.Length == 1
                 ? $"Sending {before + 1} of {count}…"
@@ -616,7 +632,7 @@ public sealed class TabletDay(
     }
 
     /// <summary>Adds to what the app says about the Sync what the rep still has to look at.</summary>
-    /// <param name="waiting">What has to go after its Lead.</param>
+    /// <param name="waiting">What has to go after something else. See <see cref="FindAwaited" />.</param>
     private void ReportUnsent(
         List<CapturedWork> sent, List<CapturedWork> refused, List<CapturedWork> failed, List<CapturedWork> waiting)
     {
@@ -627,8 +643,8 @@ public sealed class TabletDay(
         if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
             AddProblem($"The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you moved. " +
                 "See Schedule Conflicts in your Planner.");
-        if (waiting.Count > 0)
-            AddProblem($"{CapturedWork.Count(waiting)} not sent yet, because the Lead has to go first. See Unsent work.");
+        foreach (IGrouping<string, CapturedWork> group in waiting.GroupBy(work => work is CapturedProspectUpdate ? "Prospect" : "Lead"))
+            AddProblem($"{CapturedWork.Count(group)} not sent yet, because the {group.Key} has to go first. See Unsent work.");
 
         void AddProblem(string text) => Message = Message! with { Text = $"{Message.Text} {text}", IsProblem = true };
     }
@@ -702,16 +718,20 @@ public sealed class TabletDay(
     /// <summary>What the next Sync sends.</summary>
     private CapturedWork[] Ready => [.. _books.SelectMany(book => book.WorkToSend)];
 
-    /// <summary>Finds what has to be sent before something: the Lead that it is about, while only this tablet has that.</summary>
+    /// <summary>
+    ///     Finds what has to be sent before something: the Lead or the Prospect that it is about, while only this tablet has
+    ///     that.
+    /// </summary>
     internal CapturedWork? FindAwaited(CapturedWork work)
     {
-        Guid? leadId = work switch
+        CapturedWork? first = work switch
         {
-            CapturedProspect prospect => prospect.LeadId,
-            CapturedLeadUpdate update => update.LeadId,
+            CapturedProspect { LeadId: { } leadId } => leads.Find(leadId),
+            CapturedLeadUpdate update => leads.Find(update.LeadId),
+            CapturedProspectUpdate update => prospects.Find(update.ProspectId),
             _ => null
         };
-        return leadId is { } id && leads.Find(id) is { IsUnsent: true } lead ? lead : null;
+        return first?.IsUnsent == true ? first : null;
     }
 
     private static string SentText(IReadOnlyCollection<CapturedWork> sent) =>

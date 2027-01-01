@@ -58,12 +58,6 @@ public sealed record DirectoryTypeDto(int Id, string Name, bool IsArchived, int 
     public bool IsUsed => UseCount > 0;
 }
 
-/// <summary>A Location Type or Contact Type to choose, or one that was chosen before it was archived.</summary>
-public sealed record TypeChoiceDto(int Id, string Name, bool IsArchived)
-{
-    public string Label => IsArchived ? $"{Name} (archived)" : Name;
-}
-
 public sealed record NamedChoiceDto(int Id, string Name);
 
 /// <summary>What Head Office chooses about a location. Null means none.</summary>
