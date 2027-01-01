@@ -109,6 +109,31 @@ public sealed class OfflineProgressTests : TabletTestBase
         Assert.Contains($"by you: {name}", orders);
         Assert.Contains(explained, orders);
         Assert.DoesNotContain("outstanding", orders);
+        Assert.DoesNotContain("Submitted ", orders.Replace(explained, null));
+    }
+
+    [Fact]
+    public async Task Should_SayWhenAnOrderWasSubmittedAndOnWhichCall_When_TheServerKnows()
+    {
+        await SignInAsync(location => location with
+        {
+            RecentOrders =
+            [
+                new SnapshotOrder(32, "Pending", At(0), null, 8m, [])
+                {
+                    SubmittedAt = At(0).AddMinutes(4), CutOffAt = At(0).AddHours(9),
+                    Call = new LinkedCallDto(56, "Phone", At(0).AddMinutes(-10), "Aoife Byrne")
+                },
+                new SnapshotOrder(31, "Accepted", At(7), null, 8m, []) { SubmittedAt = At(7), AcceptedAt = At(6) }
+            ]
+        });
+
+        await GoAsync("locations/1");
+
+        string orders = Words("#recent-orders");
+        Assert.Contains("Taken on the Phone Call on 28 Dec 2026, 07:50 by Aoife Byrne.", orders);
+        Assert.Contains("Submitted 28 Dec 2026, 08:04. The order cut-off is 28 Dec 2026, 17:00.", orders);
+        Assert.Contains("Taken without a Call. Submitted 21 Dec 2026, 08:00.", orders);
     }
 
     [Fact]

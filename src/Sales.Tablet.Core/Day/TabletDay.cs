@@ -331,9 +331,30 @@ public sealed class TabletDay(
     public IEnumerable<NotSuppliedOrderDto> NotSupplied => Snapshot is { } snapshot
         ? snapshot.NotSupplied.Select(order => answers.Apply(order, snapshot))
             .Where(order => !(order.ToldAt is { } toldAt && DateOnly.FromDateTime(toldAt.DateTime) < Today) &&
-                !calls.All.Any(call => call.IsAheadOf(snapshot) && call.SavedAt > order.RemovedAt &&
-                    FindLocationId(call) == order.LocationId))
+                FindSettling(snapshot, order.LocationId, order.RemovedAt) is null)
         : [];
+
+    /// <summary>
+    ///     Says whether the customer knows what was taken off an Order at its cut-off, as the website does. Null when nothing
+    ///     was, or when an older app saved the day.
+    /// </summary>
+    public string? DescribeTelling(SnapshotOrder order, int locationId)
+    {
+        if (Snapshot is not { } snapshot || order.Telling is not { } telling)
+            return null;
+
+        string? who = telling.IsReadersToTell ? "You" : telling.IsOnline ? "The location's rep" : order.TakenBy;
+        return answers.FindToldAt(order.Id, telling.ToldAt, snapshot) is { } toldAt
+                ? $"{who} told the customer: {WorkText.Format(toldAt)}"
+            : (telling.SettledAt ?? FindSettling(snapshot, locationId, telling.RemovedAt)) is { } settledAt
+                ? $"A Call was recorded at the Location after the cut-off: {WorkText.Format(settledAt)}"
+            : $"{who} {(telling.IsReadersToTell ? "have" : "has")} not told the customer yet.";
+    }
+
+    /// <summary>When the first Call was that the rep recorded here at a Location after a cut-off and that the snapshot can't know, or null.</summary>
+    private DateTimeOffset? FindSettling(RepSnapshot snapshot, int locationId, DateTimeOffset removedAt) =>
+        calls.All.Where(call => call.IsAheadOf(snapshot) && call.SavedAt > removedAt && FindLocationId(call) == locationId)
+            .Min(call => call.SavedAt);
 
     /// <summary>The customers' requests as the server last gave them, or null while the tablet has none.</summary>
     public RequestList? Requests { get; private set; }

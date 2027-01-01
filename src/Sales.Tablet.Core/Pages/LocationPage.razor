@@ -231,7 +231,7 @@ else
         {
             <details @key="order.Id">
                 <summary>Order @order.Id for @order.Total.ToString("C") on @WorkText.Format(order.At) by @(order.TakenBy ?? "you"): @order.StateName</summary>
-                <OrderProgress Order="order" />
+                <OrderProgress Order="order" LocationId="Id" />
                 @if (Array.Find(taken, own => own.ServerId == order.Id) is { } takenHere)
                 {
                     <p><a href="@takenHere.Page">Open the Order on this tablet</a></p>

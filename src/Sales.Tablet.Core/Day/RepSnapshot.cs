@@ -432,6 +432,15 @@ public sealed record SnapshotOrder(
     /// <summary>The Master Location that ordered it for this branch, or null when the Location did.</summary>
     public string? OrderedBy { get; init; }
 
+    /// <summary>The Call that it was taken on, or null when there was none, and in a day saved by an older app.</summary>
+    public LinkedCallDto? Call { get; init; }
+
+    /// <summary>Null in a day saved by an older app.</summary>
+    public DateTimeOffset? SubmittedAt { get; init; }
+
+    /// <summary>When it is accepted, or null unless it was Pending.</summary>
+    public DateTimeOffset? CutOffAt { get; init; }
+
     public DateTimeOffset? AcceptedAt { get; init; }
     public DateTimeOffset? RejectedAt { get; init; }
 
@@ -450,9 +459,24 @@ public sealed record SnapshotOrder(
     /// <summary>What was taken off at the order cut-off. The snapshot has the names of the products.</summary>
     public NotSuppliedLineDto[] NotSupplied { get; init; } = [];
 
+    /// <summary>
+    ///     Whether the customer knew at the last Sync what was taken off. What the rep did here since is in
+    ///     <see cref="TabletDay.DescribeTelling" />. Null when nothing was, and in a day saved by an older app.
+    /// </summary>
+    public SnapshotTelling? Telling { get; init; }
+
     [JsonIgnore] public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
     [JsonIgnore] public string? StateText => SavedOrderStates.Explain(State, Despatched, NotSupplied.Length > 0);
 }
+
+/// <summary>What became of telling a customer what was taken off an Order at its cut-off.</summary>
+/// <param name="RemovedAt">When it was taken off.</param>
+/// <param name="ToldAt">When a rep said that they told the customer, or null while they have not.</param>
+/// <param name="SettledAt">When the first Call at the Location after the cut-off was, which settles it too, or null.</param>
+/// <param name="IsReadersToTell">Whether it is for the signed-in rep to tell them.</param>
+/// <param name="IsOnline">Whether the customer placed the Order themselves.</param>
+public sealed record SnapshotTelling(
+    DateTimeOffset RemovedAt, DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, bool IsReadersToTell, bool IsOnline);
 
 /// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
 public sealed record SnapshotOrderLine(Guid ProductId, decimal Quantity, string Unit, decimal UnitPrice, bool IsFree)

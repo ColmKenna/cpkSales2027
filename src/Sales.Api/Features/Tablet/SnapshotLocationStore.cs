@@ -442,11 +442,23 @@ internal sealed class SnapshotLocationStore(
                     .ToList(),
                 order.Despatched,
                 OrderedBy = order.OrderedBy!.Name,
+                Call = order.Call == null
+                    ? null
+                    : new { order.Call.Id, order.Call.Channel, order.Call.CapturedAtUtc, order.Call.RepId, RepName = order.Call.Rep.Name },
+                order.SubmittedAtUtc,
                 order.AcceptedAtUtc,
                 order.RejectedAtUtc,
                 order.RejectionReason,
                 order.IsFlagged,
                 order.FlagNote,
+
+                // An order loses all its lines at once, so each of them says the same about the whole order.
+                RemovedAtUtc = order.NotSuppliedLines.Max(line => (DateTimeOffset?)line.RemovedAtUtc),
+                ToldAtUtc = order.NotSuppliedLines.Max(line => line.ToldAtUtc),
+                SettledAtUtc = db.Calls
+                    .Where(call => call.LocationId == order.LocationId &&
+                        call.CapturedAtUtc > order.NotSuppliedLines.Max(line => (DateTimeOffset?)line.RemovedAtUtc))
+                    .Min(call => (DateTimeOffset?)call.CapturedAtUtc),
                 NotSupplied = order.NotSuppliedLines
                     .OrderBy(line => line.Product.Name)
                     .ThenBy(line => line.Product.Sku)
@@ -459,6 +471,10 @@ internal sealed class SnapshotLocationStore(
             })
             .AsSplitQuery()
             .ToListAsync(cancellationToken);
+        HashSet<int> owned = await db.OwnersNow()
+            .Where(owner => owner.RepId == repId && locationIds.Contains(owner.Location.Id))
+            .Select(owner => owner.Location.Id)
+            .ToHashSetAsync(cancellationToken);
         IReadOnlyDictionary<int, ILookup<Guid, LineDespatch>> despatches =
             await DespatchStore.ReadByOrderAsync(db, recent, cancellationToken);
         ILookup<int, LocationOrderOffer> offers =
@@ -482,6 +498,14 @@ internal sealed class SnapshotLocationStore(
         {
             Despatched = order.Despatched,
             OrderedBy = order.OrderedBy,
+            Call = order.Call is { } call
+                ? new LinkedCall(
+                    call.Id, call.Channel, BusinessCalendar.ToLocal(call.CapturedAtUtc), call.RepId == repId ? null : call.RepName)
+                : null,
+            SubmittedAt = ToLocalOrNull(order.SubmittedAtUtc),
+            CutOffAt = order is { State: LocationOrderState.Pending, SubmittedAtUtc: { } pendingSince }
+                ? orders.CutOffAfter(pendingSince)
+                : null,
             AcceptedAt = ToLocalOrNull(order.AcceptedAtUtc),
             RejectedAt = ToLocalOrNull(order.RejectedAtUtc),
             RejectionReason = order.RejectionReason,
@@ -489,7 +513,15 @@ internal sealed class SnapshotLocationStore(
             FlagNote = order.FlagNote,
             OfferDiscount = offers[order.Id].Sum(offer => offer.Discount),
             Offers = SavedOffer.FromAll([.. offers[order.Id]], visible.Contains, order.Lines),
-            NotSupplied = order.NotSupplied
+            NotSupplied = order.NotSupplied,
+            Telling = order.RemovedAtUtc is { } removedAt
+                ? new SnapshotTelling(
+                    BusinessCalendar.ToLocal(removedAt),
+                    ToLocalOrNull(order.ToldAtUtc),
+                    ToLocalOrNull(order.SettledAtUtc),
+                    order.RepId is { } owner ? owner == repId : owned.Contains(order.LocationId),
+                    order.RepId is null)
+                : null
         });
     }
 

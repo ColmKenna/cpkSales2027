@@ -46,10 +46,16 @@ public sealed class AnswerBook(WorkFiles<CapturedAnswer> files, TimeProvider tim
     /// <summary>An Order of the snapshot, with what the rep said about it here since.</summary>
     /// <param name="except">What to leave out, or null.</param>
     internal NotSuppliedOrderDto Apply(NotSuppliedOrderDto order, RepSnapshot snapshot, CapturedAnswer[]? except = null) =>
-        All.FirstOrDefault(answer => answer.OrderId == order.Order.Id && answer.CountsOver(snapshot) &&
+        order with { ToldAt = FindToldAt(order.Order.Id, order.ToldAt, snapshot, except) };
+
+    /// <summary>When the rep told the customer about an Order, or null while they have not.</summary>
+    /// <param name="known">What the snapshot says.</param>
+    internal DateTimeOffset? FindToldAt(
+        int orderId, DateTimeOffset? known, RepSnapshot snapshot, CapturedAnswer[]? except = null) =>
+        All.FirstOrDefault(answer => answer.OrderId == orderId && answer.CountsOver(snapshot) &&
             except?.Contains(answer) != true) is { } latest
-            ? order with { ToldAt = latest.IsTold ? latest.SavedAt : null }
-            : order;
+            ? latest.IsTold ? latest.SavedAt : null
+            : known;
 
     protected override DateTimeOffset SavedAtOf(CapturedAnswer item, DateTimeOffset now) => now;
 }

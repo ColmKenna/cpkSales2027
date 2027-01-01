@@ -234,6 +234,14 @@ internal sealed record SnapshotOrder(
     /// <summary>The Master Location that ordered it for this branch, or null when the location did.</summary>
     public string? OrderedBy { get; init; }
 
+    /// <summary>The call that it was taken on, or null.</summary>
+    public LinkedCall? Call { get; init; }
+
+    public DateTimeOffset? SubmittedAt { get; init; }
+
+    /// <summary>When it is accepted, or null unless it is pending.</summary>
+    public DateTimeOffset? CutOffAt { get; init; }
+
     public DateTimeOffset? AcceptedAt { get; init; }
     public DateTimeOffset? RejectedAt { get; init; }
 
@@ -250,7 +258,19 @@ internal sealed record SnapshotOrder(
 
     /// <summary>What was taken off at its cut-off. The snapshot names the products, so they have no name here.</summary>
     public IReadOnlyList<RepNotSuppliedLine> NotSupplied { get; init; } = [];
+
+    /// <summary>Whether the customer knows what is in NotSupplied, or null when that is nothing.</summary>
+    public SnapshotTelling? Telling { get; init; }
 }
+
+/// <summary>What became of telling a customer what was taken off an order. The times are in the reps' local time.</summary>
+/// <param name="RemovedAt">When it was taken off.</param>
+/// <param name="ToldAt">See <see cref="SavedNotSupplied" />.</param>
+/// <param name="SettledAt">The same.</param>
+/// <param name="IsReadersToTell">See <see cref="SavedOrderRecord.IsReadersToTell" />.</param>
+/// <param name="IsOnline">Whether the customer placed the order themselves.</param>
+internal sealed record SnapshotTelling(
+    DateTimeOffset RemovedAt, DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, bool IsReadersToTell, bool IsOnline);
 
 /// <summary>A product that the reader may not see is not among the snapshot's.</summary>
 /// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>

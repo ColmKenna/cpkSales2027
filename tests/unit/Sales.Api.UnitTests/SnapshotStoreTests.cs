@@ -433,6 +433,65 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhetherTheCustomerKnows_When_OrdersLostProductsAtTheirCutOff()
+    {
+        StaffMember aoife = new("rep-aoife", "Aoife", null);
+        await _reps.SaveAsync(aoife);
+        int shop = await AddShopAsync();
+        int customer = await _db.Customers.Select(row => row.Id).SingleAsync();
+        Guid balm = (await new CatalogStore(_db, _clock).TryAddAsync("BAL-1", "Balm", 10m)).Item!.Id;
+        var mary = new Contact { CustomerId = customer, Name = "Mary", NormalizedName = "MARY" };
+        Call before = Call(-180), after = Call(-60);
+        _db.AddRange(mary, before, after);
+        await _db.SaveChangesAsync();
+        LocationOrder told = Order(1, Colm.Id, LocationOrderState.Accepted, Lost(-120, toldAt: -90));
+        LocationOrder settled = Order(2, aoife.Id, LocationOrderState.Accepted, Lost(-120));
+        LocationOrder online = Order(3, null, LocationOrderState.Cancelled, Lost(-30));
+        LocationOrder pending = Order(4, Colm.Id, LocationOrderState.Pending);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        Dictionary<int, SnapshotOrder> orders = Assert.Single((await CreateSnapshotStore().TakeAsync(Colm)).Locations)
+            .RecentOrders.ToDictionary(order => order.Id);
+
+        // The first Call after the cut-off settles it, and not the one before.
+        Assert.Equal(new SnapshotTelling(At(-120), At(-90), At(-60), true, false), orders[told.Id].Telling);
+        Assert.Equal(new SnapshotTelling(At(-120), null, At(-60), false, false), orders[settled.Id].Telling);
+        Assert.Equal(new SnapshotTelling(At(-30), null, null, true, true), orders[online.Id].Telling);
+        Assert.Null(orders[pending.Id].Telling);
+        Assert.Equal(new LinkedCall(before.Id, CallChannel.Phone, At(-180), "Aoife"), orders[pending.Id].Call);
+        Assert.Null(orders[told.Id].Call);
+        Assert.Equal((At(4), _orders.CutOffAfter(At(4))), (orders[pending.Id].SubmittedAt, orders[pending.Id].CutOffAt));
+        Assert.Equal((At(1), null), (orders[told.Id].SubmittedAt, orders[told.Id].CutOffAt));
+
+        Call Call(int minute) => new()
+        {
+            SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = aoife.Id, Channel = CallChannel.Phone, CapturedAtUtc = At(minute)
+        };
+
+        LocationOrder Order(int minute, string? rep, LocationOrderState state, params NotSuppliedLine[] lost)
+        {
+            var order = new LocationOrder
+            {
+                LocationId = shop, RepId = rep, CustomerContactId = rep is null ? mary.Id : null, State = state,
+                CallId = state == LocationOrderState.Pending ? before.Id : null,
+                CapturedAtUtc = At(minute), SubmittedAtUtc = At(minute), NotSuppliedLines = [.. lost],
+                Lines = [new LocationOrderLine { ProductId = balm, Quantity = 1m, UnitPrice = 10m }]
+            };
+            _db.LocationOrders.Add(order);
+            return order;
+        }
+
+        NotSuppliedLine Lost(int minute, int? toldAt = null) => new()
+        {
+            ProductId = balm, Quantity = 2m, Unit = UnitOfMeasure.Each, UnitPrice = 10m, Reason = NotSuppliedReason.Retired,
+            RemovedAtUtc = At(minute), ToldAtUtc = toldAt is { } at ? At(at) : null
+        };
+
+        static DateTimeOffset At(int minute) => Morning.AddMinutes(minute);
+    }
+
+    [Fact]
     public async Task Should_GiveALocationItsOwnLevels_When_ItHasAThresholdOfItsOwn()
     {
         int town = await _geography.AddTownAsync("Arklow");
