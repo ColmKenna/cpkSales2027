@@ -10,6 +10,8 @@
 else
 {
     string callName = call.FollowUpOf is null ? "Call" : "follow-up Call";
+    SnapshotLocation? master = Day.FindLocation(call) is { Match.IsClosed: false, Chain.Branches.Length: > 0 } chained ? chained : null;
+    string? saveAndOrder = master is null ? null : $"Save Call, then {(Day.BranchOrders.FindStarted(master) is null ? "start" : "continue")} multi-branch order";
     <LocationPath Work="call" Current="@(call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)" />
     <ScreenHeading @ref="_heading" Text="@(_isReviewing ? $"Check your {callName}" : call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)" />
     <p>@call.Location, @call.Place</p>
@@ -20,7 +22,7 @@ else
     <PlaceNotice Work="call" />
     @if (call.State == WorkState.InProgress && !_isReviewing)
     {
-        <CallForm @key="call.Id" Call="call" Finish="FinishAsync" />
+        <CallForm @key="call.Id" Call="call" Finish="FinishAsync" ThenText="@saveAndOrder" FinishThen="() => SaveAndOrderAsync(call, master!)" />
     }
     else if (call.State == WorkState.InProgress)
     {
@@ -48,6 +50,10 @@ else
             }
             <div class="actions">
                 <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(call)">Save Call</button>
+                @if (master is not null)
+                {
+                    <button type="button" class="btn btn-secondary" @onclick="() => SaveAndOrderAsync(call, master)">@saveAndOrder</button>
+                }
                 <button type="button" class="btn btn-secondary" @onclick="() => ReviewAsync(false)">Change</button>
             </div>
         </section>
@@ -104,6 +110,13 @@ else
         if (!await Day.Calls.FinishAsync(call))
             return;
         await ReviewAsync(false);
+    }
+
+    /// <summary>Goes on to the order for the branches, which the Order on the Call is not part of.</summary>
+    private async Task SaveAndOrderAsync(CapturedCall call, SnapshotLocation master)
+    {
+        if (await Day.Calls.FinishAsync(call))
+            Navigation.NavigateTo((Day.BranchOrders.FindStarted(master) ?? Day.BranchOrders.Start(Day.Snapshot!, master)).Page);
     }
 
     private SavedRangeReviewDto? FindReview(CapturedCall call) => call.ServerId is { } id

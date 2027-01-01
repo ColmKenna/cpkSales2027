@@ -21,6 +21,10 @@ public sealed class BranchOrderBook(WorkFiles<CapturedBranchOrder> files, TimePr
             Branches = [.. location.Chain!.Branches.Select(ChosenBranch.Of)]
         });
 
+    /// <summary>The order that the rep has begun here for the branches of a Master Location, or null.</summary>
+    internal CapturedBranchOrder? FindStarted(SnapshotLocation location) =>
+        All.FirstOrDefault(order => order.State == WorkState.InProgress && order.IsAt(location));
+
     /// <summary>
     ///     Whether the rep has a multi-branch order there on the website, as far as the tablet knows, that this one is added
     ///     to.
