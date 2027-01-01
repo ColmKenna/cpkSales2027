@@ -4,8 +4,10 @@ using System.Net.Http.Headers;
 using IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Sales.Api.Auth;
 using Sales.Api.Data;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Day;
 
@@ -53,6 +55,49 @@ public sealed class TabletSnapshotTests(StaffSite site) : IClassFixture<StaffSit
         Assert.Equal(2, saved.Count);
         Assert.Equal(first.TakenAt, saved[first.Id].TakenAtUtc);
         Assert.Equal(second.TakenAt, saved[second.Id].TakenAtUtc);
+    }
+
+    [Fact]
+    public async Task Should_GiveTheTabletTheAddressAndClosure_When_TheLocationHasThem()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        int over = await AddLocationAsync(shop, "Harbour Chemist", rep.Subject);
+        int visited;
+        DateOnly date = new BusinessCalendar(TimeProvider.System).Today;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+            Location main = await db.Locations.SingleAsync(location => location.Id == shop);
+            main.Address = "12 Main Street\nA67 X123";
+            var prospect = new Prospect
+            {
+                SubmissionId = Guid.NewGuid(), RepId = rep.Subject, LeadId = null, Name = "New Vet", TownId = main.TownId,
+                Notes = null, CreatedAtUtc = DateTimeOffset.UtcNow, Address = "4 Quay Street"
+            };
+            db.Prospects.Add(prospect);
+            db.TemporaryClosures.AddRange(
+                Close(shop, date.AddDays(2), date.AddDays(4)), Close(over, date.AddDays(-4), date.AddDays(-1)));
+            await db.SaveChangesAsync();
+            visited = (await scope.ServiceProvider.GetRequiredService<ProspectLocationStore>()
+                .OpenAsync(new StaffMember(rep.Subject, "Rep", null), prospect.Id)).LocationId!.Value;
+        }
+
+        RepSnapshot day = await site.DownloadAsync(rep);
+
+        SnapshotLocation closing = day.FindLocation(shop)!;
+        Assert.Equal("12 Main Street\nA67 X123", closing.Address);
+        Assert.Equal((date.AddDays(2), date.AddDays(4)), (closing.Closure!.StartsOn, closing.Closure.EndsOn));
+        Assert.Null(day.FindLocation(over)!.Address);
+        Assert.Null(day.FindLocation(over)!.Closure);
+
+        // The address is the Prospect's own until it becomes a customer.
+        Assert.Equal("4 Quay Street", day.FindLocation(visited)!.Address);
+
+        TemporaryClosure Close(int location, DateOnly startsOn, DateOnly endsOn) => new()
+        {
+            LocationId = location, StartsOn = startsOn, EndsOn = endsOn, ChangedById = "office",
+            ChangedAtUtc = DateTimeOffset.UtcNow
+        };
     }
 
     [Fact]

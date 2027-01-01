@@ -169,6 +169,15 @@ public sealed record SnapshotLocation(
     PositionDto? TownPosition,
     SnapshotChain? Chain)
 {
+    /// <summary>Null while nobody has entered it, and in a day saved by an older app.</summary>
+    public string? Address { get; init; }
+
+    /// <summary>When it is closed for a while, as at the last Sync, or null. See <see cref="DescribeClosure" />.</summary>
+    public ClosedDaysDto? Closure { get; init; }
+
+    /// <summary>Such as "Closed until 14 Oct 2026". Null when no closure is known, or once it has ended.</summary>
+    public string? DescribeClosure(DateOnly today) => Closure is { } days && days.EndsOn >= today ? days.Describe(today) : null;
+
     /// <summary>
     ///     Says how far a reading is from where the location should be, or returns null when it is close enough or nobody
     ///     knows where that is. The rule is the website's.

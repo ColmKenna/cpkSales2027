@@ -272,6 +272,39 @@ public sealed class TabletDayTests : IDisposable
     }
 
     [Fact]
+    public async Task Should_ShowWhereItIsAndWhetherItIsClosed_When_ThereIsNoConnection()
+    {
+        DateOnly today = DateOnly.FromDateTime(_tablet.Clock.GetUtcNow().Date);
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow())
+            .With(1, shop => shop with { Address = "12 Main Street\nA67 X123", Closure = new ClosedDaysDto(today, today) })
+            .With(2, shop => shop with { Closure = new ClosedDaysDto(today.AddDays(3), today.AddDays(5)) });
+        await SignInOnceAsync();
+        _tablet.IsOnline = false;
+        await using BunitContext app = _tablet.Start();
+        IRenderedComponent<App> screen = app.Render<App>();
+        NavigationManager navigation = app.Services.GetRequiredService<NavigationManager>();
+        screen.WaitForElement("#today");
+
+        await screen.InvokeAsync(() => navigation.NavigateTo("locations/1"));
+        Assert.Equal("Address: 12 Main Street\nA67 X123", screen.Find("main p.typed").TextContent);
+        Assert.Equal($"Closed until {Format(today)}", screen.Find(".alert-warning strong").TextContent);
+        Assert.Contains("You can still record Calls and take Orders.", screen.Markup);
+        await screen.InvokeAsync(() => navigation.NavigateTo("locations/2"));
+        Assert.DoesNotContain("Address:", screen.Markup);
+        Assert.Equal(
+            $"Will be closed from {Format(today.AddDays(3))} until {Format(today.AddDays(5))}",
+            screen.Find(".alert-warning strong").TextContent);
+
+        // The closure ended and the rep hasn't synced since.
+        _tablet.Clock.Advance(TimeSpan.FromHours(20));
+        await screen.InvokeAsync(() => navigation.NavigateTo("locations/1"));
+        Assert.Contains("12 Main Street", screen.Markup);
+        Assert.Empty(screen.FindAll(".alert-warning strong"));
+
+        static string Format(DateOnly day) => day.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    [Fact]
     public async Task Should_ListLocationsInParts_When_ThereAreHundreds()
     {
         _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).WithLocations(500);
