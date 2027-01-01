@@ -62,6 +62,12 @@ public sealed record RepSnapshot(
     /// <summary>The rep's Draft Orders on the website, latest first. A day saved by an older app has none.</summary>
     public WaitingDraft[] Drafts { get; init; } = [];
 
+    /// <summary>
+    ///     The rep's latest Dead and Converted Leads. Those that they archived here since are in
+    ///     <see cref="TabletDay.SettledLeads" /> too. Null in a day saved by an older app.
+    /// </summary>
+    public SettledLeads? SettledLeads { get; init; }
+
     /// <summary>The Prospects that the rep can go on with, newest first. A day saved by an older app has none.</summary>
     public OpenProspect[] Prospects { get; init; } = [];
 

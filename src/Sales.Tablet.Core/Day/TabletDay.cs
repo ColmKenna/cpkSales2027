@@ -152,6 +152,11 @@ public sealed class TabletDay(
     public IEnumerable<OpenLead> OpenLeads =>
         Snapshot is { } snapshot ? leadUpdates.Apply(leads.FindOpen(snapshot), snapshot) : [];
 
+    /// <summary>The Leads that are Dead or Converted, latest first: those that the rep archived here since the last Sync, and its own.</summary>
+    public IEnumerable<SettledLead> SettledLeads => Snapshot is { } snapshot
+        ? leadUpdates.FindArchived(leads.FindOpen(snapshot), snapshot).Concat(snapshot.SettledLeads?.Latest ?? [])
+        : [];
+
     /// <summary>The Prospects that the rep saved here. It is empty while the day is closed.</summary>
     public ProspectBook Prospects => prospects;
 

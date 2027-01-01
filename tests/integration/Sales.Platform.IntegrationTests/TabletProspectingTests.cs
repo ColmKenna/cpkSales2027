@@ -12,6 +12,7 @@ using Tablet::Sales.Tablet.Core.Positions;
 using Tablet::Sales.Tablet.Core.Prospecting;
 using Tablet::Sales.Tablet.Core.Work;
 using OpenLead = Tablet::Sales.Tablet.Core.Prospecting.OpenLead;
+using SettledLead = Tablet::Sales.Tablet.Core.Prospecting.SettledLead;
 using OpenProspect = Tablet::Sales.Tablet.Core.Prospecting.OpenProspect;
 using DetailsOnTablet = Tablet::Sales.ProspectDetailsDto;
 using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
@@ -61,7 +62,12 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         Assert.Contains("Rival plasters", page);
         Assert.Contains("52.93390, -6.22440, to within about 13 m", page);
         Assert.Contains("Converted (1)</h2>", await browser.GetStringAsync("/rep/leads?show=converted"));
-        Assert.Empty((await site.DownloadAsync(rep)).Leads);
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.Empty(next.Leads);
+        Assert.False(next.SettledLeads!.HasEarlier);
+        SettledLead converted = Assert.Single(next.SettledLeads.Latest);
+        Assert.Equal((lead.Id, RepTablet.Today, null), (converted.Lead.SubmissionId, converted.SettledOn, converted.ClosedReason));
+        Assert.Equal((prospect.Id, $"Main Street Pharmacy in {name}, {next.Towns.Single(row => row.Id == town).County}"), (converted.Prospect!.SubmissionId, converted.Prospect.Text));
     }
 
     [Fact]
@@ -123,7 +129,10 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         string dead = await browser.GetStringAsync("/rep/leads?show=dead");
         Assert.Contains("Dead (1)</h2>", dead);
         Assert.Contains("Unit never opened", dead);
-        Assert.Empty((await site.DownloadAsync(rep)).Leads);
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.Empty(next.Leads);
+        SettledLead closed = Assert.Single(next.SettledLeads!.Latest);
+        Assert.Equal((lead.Id, "Unit never opened", null), (closed.Lead.SubmissionId, closed.ClosedReason, closed.Prospect));
     }
 
     [Fact]

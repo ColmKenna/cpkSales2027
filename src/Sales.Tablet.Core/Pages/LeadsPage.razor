@@ -11,6 +11,7 @@
     ILookup<bool, OpenLead> leads = Day.OpenLeads.ToLookup(lead => lead.IsScheduledOn(Day.Today));
     OpenLead[] open = [.. leads[false].OrderByDescending(lead => lead.WeeksQuiet ?? 0)];
     OpenLead[] scheduled = [.. leads[true].OrderBy(lead => lead.ActionableFrom)];
+    ILookup<bool, SettledLead> settled = Day.SettledLeads.ToLookup(lead => lead.Prospect is null);
 }
 <nav class="path" aria-label="Breadcrumb">
     <a href="">Home</a>
@@ -44,7 +45,13 @@
 <ProspectList Id="to-finish" Title="Prospects to finish" Prospects="[.. prospects.Where(prospect => prospect.ToCompleteText is not null)]" />
 <ProspectList Id="complete" Title="Complete Prospects" Prospects="[.. prospects.Where(prospect => prospect.ToCompleteText is null)]" />
 <WorkList Title="Other Prospects from this tablet" Items="others" />
-<p>To see your Dead and Converted Leads, or the Prospects that Head Office decided on, use the website.</p>
+<SettledLeadList Id="dead-leads" Title="Dead Leads" Leads="[.. settled[true]]" />
+<SettledLeadList Id="converted-leads" Title="Converted Leads" Leads="[.. settled[false]]" />
+@if (Day.Snapshot!.SettledLeads is not { HasEarlier: false })
+{
+    <p id="earlier-leads">Your earlier Dead and Converted Leads are on the website.</p>
+}
+<p>To see the Prospects that Head Office decided on, use the website.</p>
 
 @code {
     private ScreenHeading _heading = null!;

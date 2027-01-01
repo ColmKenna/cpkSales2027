@@ -72,6 +72,7 @@ internal sealed class SnapshotStore(
             AgreedRanges = batch.AgreedRanges,
             SpecialistBrands = batch.SpecialistBrands,
             Drafts = batch.Drafts,
+            SettledLeads = await leads.ReadSettledAsync(rep.Id, cancellationToken),
             Prospects = await prospects.ReadOpenAsync(rep.Id, cancellationToken),
             LocationTypes = await prospects.ReadLocationTypesAsync(rep.Id, cancellationToken),
             NotSupplied = await notSupplied.ReadAsync(rep.Id, cancellationToken),

@@ -682,6 +682,57 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_HaveTheLatestDeadAndConvertedLeads_When_TakingSnapshot()
+    {
+        await _reps.SaveAsync(Colm);
+        int town = await _geography.AddTownAsync("Arklow");
+        Lead converted = AddLead(0, convertedAt: 60);
+        AddLead(1, closedAt: 30);
+        AddLead(2);
+        AddLead(3, closedAt: 90, rep: "rep-aoife");
+        for (int i = 0; i < LeadStore.MaxSettled - 2; i++)
+            AddLead(10 + i, closedAt: -i);
+        await _db.SaveChangesAsync();
+        Prospect prospect = new()
+        {
+            SubmissionId = Guid.NewGuid(), RepId = Colm.Id, LeadId = converted.Id, Name = "Main Street Pharmacy", TownId = town,
+            Notes = null, CreatedAtUtc = At(60)
+        };
+        _db.Prospects.Add(prospect);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+
+        Assert.Equal("Lead 2", Assert.Single(content.Leads).Description);
+        Assert.Equal((LeadStore.MaxSettled, false), (content.SettledLeads.Latest.Count, content.SettledLeads.HasEarlier));
+        Assert.Equal(["Lead 0", "Lead 1", "Lead 10"], content.SettledLeads.Latest.Take(3).Select(settled => settled.Lead.Description));
+        SettledLead first = content.SettledLeads.Latest[0], second = content.SettledLeads.Latest[1];
+        Assert.Equal((prospect.SubmissionId, "Arklow", null), (first.Prospect!.SubmissionId, first.Prospect.Town.Name, first.ClosedReason));
+        Assert.Equal((new DateOnly(2026, 7, 1), "Gone", null), (second.SettledOn, second.ClosedReason, second.Prospect));
+
+        AddLead(99, closedAt: -9999);
+        await _db.SaveChangesAsync();
+        content = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.Equal((LeadStore.MaxSettled, true), (content.SettledLeads.Latest.Count, content.SettledLeads.HasEarlier));
+        Assert.DoesNotContain(content.SettledLeads.Latest, settled => settled.Lead.Description == "Lead 99");
+
+        Lead AddLead(int number, int? closedAt = null, int? convertedAt = null, string? rep = null)
+        {
+            Lead lead = new()
+            {
+                SubmissionId = Guid.NewGuid(), RepId = rep ?? Colm.Id, Description = $"Lead {number}", Source = "Mary",
+                ActionableFrom = null, CapturedAtUtc = Morning.AddDays(-9), ClosedAtUtc = closedAt is { } closed ? At(closed) : null,
+                ClosedReason = closedAt is null ? null : "Gone", ConvertedAtUtc = convertedAt is { } then ? At(then) : null
+            };
+            _db.Leads.Add(lead);
+            return lead;
+        }
+
+        static DateTimeOffset At(int minute) => Morning.AddMinutes(minute);
+    }
+
+    [Fact]
     public async Task Should_SkipReplacementRead_When_NoProductsAreLeaving()
     {
         await _db.CatalogItems.ExecuteUpdateAsync(items =>

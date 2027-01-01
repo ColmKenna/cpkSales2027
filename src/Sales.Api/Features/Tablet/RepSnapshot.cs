@@ -74,6 +74,9 @@ internal sealed record SnapshotContent(
     /// <summary>The rep's orders that are not submitted yet. Their locations need not be among the others.</summary>
     public IReadOnlyList<WaitingDraft> Drafts { get; init; } = [];
 
+    /// <summary>The rep's latest dead and converted leads.</summary>
+    public SettledLeads SettledLeads { get; init; } = new([], false);
+
     /// <summary>The prospects that the rep can go on with, newest first.</summary>
     public IReadOnlyList<OpenProspect> Prospects { get; init; } = [];
 
