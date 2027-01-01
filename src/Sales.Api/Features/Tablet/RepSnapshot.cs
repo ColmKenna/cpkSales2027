@@ -71,6 +71,9 @@ internal sealed record SnapshotContent(
     /// <summary>The brands that <see cref="SnapshotLocation.SpecialistBrandIds" /> name, once for all locations.</summary>
     public IReadOnlyList<RepBrand> SpecialistBrands { get; init; } = [];
 
+    /// <summary>The rep's orders that are not submitted yet. Their locations need not be among the others.</summary>
+    public IReadOnlyList<WaitingDraft> Drafts { get; init; } = [];
+
     /// <summary>The prospects that the rep can go on with, newest first.</summary>
     public IReadOnlyList<OpenProspect> Prospects { get; init; } = [];
 

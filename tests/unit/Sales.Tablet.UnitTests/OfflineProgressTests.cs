@@ -270,6 +270,51 @@ public sealed class OfflineProgressTests : TabletTestBase
         }
     }
 
+    [Fact]
+    public async Task Should_OpenTheDraftsOnTheWebsite_When_TheRepLeftSomeThere()
+    {
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(1, location => location with
+        {
+            RecentOrders =
+            [
+                new SnapshotOrder(32, "Pending", At(0), null, 8m, []), new SnapshotOrder(31, "Pending", At(0), "Aoife Byrne", 8m, []),
+                new SnapshotOrder(30, "Accepted", At(7), null, 8m, [])
+            ]
+        }) with
+        {
+            Drafts =
+            [
+                new WaitingDraft(41, 1, "Murphy's Pharmacy", "Murphy Group", "Rathdrum", At(1), 3, "Murphy's Head Office", true),
+                new WaitingDraft(40, 40, "Quay Vets", "Byrne Ltd", "Arklow", At(2), 1, null, false)
+            ]
+        };
+        await ClickAsync("Sign in");
+
+        Assert.Equal("2 Orders are not submitted yet", Words("#drafts summary"));
+        Assert.Contains("Order 41: 3 products, started 27 Dec 2026, 08:00, ordered by Murphy's Head Office", Words("#drafts"));
+        Assert.Contains("Order 40: 1 product, started 26 Dec 2026, 08:00", Words("#drafts"));
+        Assert.Equal("Murphy's Pharmacy", Assert.Single(_screen.FindAll("#drafts a")).TextContent);
+        Assert.Single(_screen.FindAll("#drafts p"), line => line.TextContent.StartsWith("You can't submit it any more.", StringComparison.Ordinal));
+        Names.AssertStartWithTheirText(_screen);
+        await ClickAsync("Delete on website", "Delete on website: Order 40 for Quay Vets");
+
+        // At the Location are only its own. An Order that waits for the cut-off can be changed by whoever took it.
+        await GoAsync("locations/1");
+        Assert.Equal("1 Order is not submitted yet", Words("#drafts summary"));
+        await ClickAsync("Continue on website", "Continue on website: Order 41 for Murphy's Pharmacy");
+        Assert.Single(_screen.FindAll("#recent-orders button"));
+        await ClickAsync("Edit on website", "Edit on website: Order 32");
+        Assert.Equal(
+            [
+                "https://website.test/rep/locations/40/orders/40?tab=review", "https://website.test/rep/locations/1/orders/41?tab=review",
+                "https://website.test/rep/locations/1/orders/32?tab=review"
+            ],
+            _tablet.Opened);
+
+        await GoAsync("locations/2");
+        Assert.Empty(_screen.FindAll("#drafts"));
+    }
+
     private static DateTimeOffset At(int daysAgo) => new DateTimeOffset(2026, 12, 28, 8, 0, 0, TimeSpan.Zero).AddDays(-daysAgo);
 
     private string Words(string selector) =>

@@ -59,6 +59,9 @@ public sealed record RepSnapshot(
     /// <summary>The brands that the rep is a Specialist for, once for all Locations. See <see cref="FindSpecialistBrands" />.</summary>
     public RepBrandDto[] SpecialistBrands { get; init; } = [];
 
+    /// <summary>The rep's Draft Orders on the website, latest first. A day saved by an older app has none.</summary>
+    public WaitingDraft[] Drafts { get; init; } = [];
+
     /// <summary>The Prospects that the rep can go on with, newest first. A day saved by an older app has none.</summary>
     public OpenProspect[] Prospects { get; init; } = [];
 
@@ -418,6 +421,15 @@ public sealed record SnapshotFollowUp(LinkedCallDto Original, Guid[] NotChecked)
 /// <summary>What was recorded on a Call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on the Call.</param>
 public sealed record SnapshotOutcome(string Campaign, string Outcome, bool CompletedVisit);
+
+/// <summary>A Draft Order that waited on the website when the rep synced. Its Location can be somebody else's by now.</summary>
+/// <param name="At">When the rep started it.</param>
+/// <param name="Products">How many products are on it.</param>
+/// <param name="OrderedBy">The Master Location that ordered it for this branch, or null when the Location did.</param>
+/// <param name="CanContinue">Whether the rep could still submit it. Otherwise they can only delete it.</param>
+public sealed record WaitingDraft(
+    int Id, int LocationId, string Location, string Customer, string Town, DateTimeOffset At, int Products, string? OrderedBy,
+    bool CanContinue);
 
 /// <summary>An Order that the server had when the rep synced.</summary>
 /// <param name="State">Pending, Accepted, Held, Rejected or Cancelled.</param>

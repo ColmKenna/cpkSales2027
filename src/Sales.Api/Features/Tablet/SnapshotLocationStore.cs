@@ -8,12 +8,14 @@ namespace Sales.Api.Features.Tablet;
 
 /// <param name="AgreedRanges">Those of the branches among the locations.</param>
 /// <param name="SpecialistBrands">Those that the rep is a specialist for at any of the locations.</param>
+/// <param name="Drafts">See <see cref="DraftOrderStore.ReadDraftsAsync" />. Their locations need not be among these.</param>
 internal sealed record SnapshotLocationsBatch(
     IReadOnlyList<SnapshotLocation> Locations,
     IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
     IReadOnlyList<SnapshotRange> AgreedRanges,
     IReadOnlyList<RepBrand> SpecialistBrands,
-    ILookup<int, int> TiersOf);
+    ILookup<int, int> TiersOf,
+    IReadOnlyList<WaitingDraft> Drafts);
 
 /// <summary>Reads location-scoped history, visits, profiles, chains, and tiers for a rep's tablet snapshot.</summary>
 internal sealed class SnapshotLocationStore(
@@ -81,7 +83,8 @@ internal sealed class SnapshotLocationStore(
             levels,
             [.. mastersOfBranches.SelectMany(id => agreed[id]).DistinctBy(range => range.Id)],
             [.. brands.SelectMany(group => group).DistinctBy(brand => brand.Id)],
-            tiersOf);
+            tiersOf,
+            await orders.ReadDraftsAsync(repId, cancellationToken));
     }
 
     private Task<Dictionary<int, LocationDetails>> ReadLocationDetailsAsync(

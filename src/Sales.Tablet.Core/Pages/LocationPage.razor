@@ -102,6 +102,7 @@ else
         <RecordActions Location="location" />
     }
     <NotSuppliedOrders @key="(nameof(NotSuppliedOrders), Id)" LocationId="Id" />
+    <WebsiteDrafts @key="(nameof(WebsiteDrafts), Id)" LocationId="Id" />
     @if (planner.Locations.Where(stop => stop.Location.Id == Id && stop.CanSchedule).ToArray() is { Length: > 0 } stops)
     {
         <section class="card" id="planned">
@@ -235,6 +236,10 @@ else
                 @if (Array.Find(taken, own => own.ServerId == order.Id) is { } takenHere)
                 {
                     <p><a href="@takenHere.Page">Open the Order on this tablet</a></p>
+                }
+                @if (order is { State: "Pending", TakenBy: null })
+                {
+                    <p><WebsiteButton Text="Edit on website" Label="@($"Edit on website: Order {order.Id}")" Page="@($"rep/locations/{Id}/orders/{order.Id}?tab=review")" /></p>
                 }
             </details>
         }
