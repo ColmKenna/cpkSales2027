@@ -2,6 +2,21 @@ using Sales.Tablet.Core.Day;
 
 namespace Sales.Tablet.Core.Orders;
 
+/// <summary>What a list of products is narrowed to. Null leaves out nothing.</summary>
+/// <param name="Words">Words of a name or code.</param>
+/// <param name="BrandId">A brand that the rep is a Specialist for.</param>
+public sealed record ProductFilter(string? Words = null, int? CategoryId = null, int? RangeId = null, int? BrandId = null)
+{
+    public bool HasWords => !string.IsNullOrWhiteSpace(Words);
+    public bool IsNarrowed => HasWords || CategoryId is not null || RangeId is not null || BrandId is not null;
+
+    /// <summary>Finds what the snapshot has that matches all of it, by name.</summary>
+    public IEnumerable<SnapshotProduct> Find(RepSnapshot snapshot) =>
+        snapshot.SearchProducts(Words, CategoryId).Where(product =>
+            (RangeId is not { } range || product.RangeIds.Contains(range)) &&
+            (BrandId is not { } brand || product.SpecialistBrandIds.Contains(brand)));
+}
+
 /// <summary>What of an Agreed Range can be ordered, by name, without what an older one of the chain has.</summary>
 public sealed record AgreedProducts(SnapshotRange Range, SnapshotProduct[] Items);
 
@@ -11,16 +26,13 @@ public sealed record AgreedProducts(SnapshotRange Range, SnapshotProduct[] Items
 /// <param name="LeavesOut">Whether there are others that only a search finds, because they are outside the rep's Ranges.</param>
 public sealed record OrderPad(AgreedProducts[] Agreed, SnapshotProduct[] Others, bool LeavesOut)
 {
-    /// <param name="search">Words of a name or code. Only these find a product that is Unavailable.</param>
-    /// <param name="categoryId">The category to stay in, or null for all.</param>
-    public static OrderPad List(RepSnapshot snapshot, SnapshotLocation location, string? search, int? categoryId)
+    /// <param name="filter">Only its words find a product that is Unavailable.</param>
+    public static OrderPad List(RepSnapshot snapshot, SnapshotLocation location, ProductFilter filter)
     {
-        bool hasWords = !string.IsNullOrWhiteSpace(search);
-        bool isNarrowed = hasWords || categoryId is not null;
         List<SnapshotProduct> left =
         [
-            .. snapshot.SearchProducts(search, categoryId)
-                .Where(product => hasWords || product.Availability != AvailabilityNames.Unavailable)
+            .. filter.Find(snapshot)
+                .Where(product => filter.HasWords || product.Availability != AvailabilityNames.Unavailable)
         ];
         List<AgreedProducts> agreed = [];
         foreach (SnapshotRange range in snapshot.FindAgreedRanges(location))
@@ -28,11 +40,11 @@ public sealed record OrderPad(AgreedProducts[] Agreed, SnapshotProduct[] Others,
             HashSet<Guid> ids = [.. range.ProductIds];
             SnapshotProduct[] items = [.. left.Where(product => ids.Contains(product.Id))];
             left.RemoveAll(product => ids.Contains(product.Id));
-            if (!isNarrowed || items.Length > 0)
+            if (!filter.IsNarrowed || items.Length > 0)
                 agreed.Add(new AgreedProducts(range, items));
         }
 
-        bool leavesOut = !isNarrowed && left.RemoveAll(product => product.IsOutsideRanges) > 0;
+        bool leavesOut = !filter.IsNarrowed && left.RemoveAll(product => product.IsOutsideRanges) > 0;
         return new OrderPad([.. agreed], [.. left], leavesOut);
     }
 }

@@ -13,6 +13,9 @@ public sealed record RepRangeDto(int Id, string Name)
     public bool IsOutside { get; init; }
 }
 
+/// <summary>A brand that the rep is a Specialist for.</summary>
+public sealed record RepBrandDto(int Id, string Name);
+
 /// <param name="LastCount">Null when the last Stock Check did not have the product, or nobody counted it.</param>
 /// <param name="LastUnit">What the last count is in.</param>
 public sealed record SuggestedProductDto(

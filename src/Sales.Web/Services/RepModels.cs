@@ -67,8 +67,6 @@ public sealed record CapturedPositionDto(FarReadingDto? Far);
 
 public sealed record RevertedPositionDto(int Id);
 
-public sealed record RepBrandDto(int Id, string Name);
-
 /// <param name="Brands">The brands that the rep is there for. Those can be none.</param>
 /// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
 /// <param name="IsPrimaryRep">Whether the rep owns it as well.</param>

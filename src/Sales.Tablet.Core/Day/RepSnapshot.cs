@@ -55,6 +55,15 @@ public sealed record RepSnapshot(
     /// <summary>The Agreed Ranges of the branches, once for all of those. See <see cref="FindAgreedRanges" />.</summary>
     public SnapshotRange[] AgreedRanges { get; init; } = [];
 
+    /// <summary>The brands that the rep is a Specialist for, once for all Locations. See <see cref="FindSpecialistBrands" />.</summary>
+    public RepBrandDto[] SpecialistBrands { get; init; } = [];
+
+    /// <summary>
+    ///     The Ranges that a list of products can be narrowed to. In a day saved by an older app, the products don't say
+    ///     which they are in, so there are none.
+    /// </summary>
+    internal RepRangeDto[] RangesToLookIn => Array.Exists(Products, product => product.RangeIds.Length > 0) ? Ranges : [];
+
     // A record copy can replace an array after the original has already built its index.
     private SnapshotIndex<int, SnapshotLocation> LocationsById =>
         field?.Source == Locations ? field : field = new(Locations, location => location.Match.Id);
@@ -87,6 +96,10 @@ public sealed record RepSnapshot(
         location.Chain?.AgreedRanges ?? location.AgreedRangeIds
             .Select(id => Array.Find(AgreedRanges, range => range.Id == id))
             .OfType<SnapshotRange>();
+
+    /// <summary>Finds the brands that the rep is a Specialist for at a location, by name. Usually there are none.</summary>
+    public IEnumerable<RepBrandDto> FindSpecialistBrands(SnapshotLocation location) =>
+        SpecialistBrands.Where(brand => location.SpecialistBrandIds.Contains(brand.Id));
 
     /// <summary>Returns null when the rep may not see the product any more.</summary>
     public SnapshotProduct? FindProduct(Guid id) => ProductsById.Find(id);
@@ -190,6 +203,9 @@ public sealed record SnapshotLocation(
     /// <summary>Those of the snapshot's Agreed Ranges that the chain of a branch has, oldest first.</summary>
     public int[] AgreedRangeIds { get; init; } = [];
 
+    /// <summary>Those of the snapshot's brands that the rep is a Specialist for there.</summary>
+    public int[] SpecialistBrandIds { get; init; } = [];
+
     /// <summary>Such as "Closed until 14 Oct 2026". Null when no closure is known, or once it has ended.</summary>
     public string? DescribeClosure(DateOnly today) => Closure is { } days && days.EndsOn >= today ? days.Describe(today) : null;
 
@@ -270,6 +286,12 @@ public sealed record SnapshotProduct(
     ///     Whether to label it <see cref="RepRangeDto.OutsideText" />. A day saved by an older app labels nothing.
     /// </summary>
     public bool IsOutsideRanges { get; init; }
+
+    /// <summary>The active Ranges that it is in. Empty in a day saved by an older app.</summary>
+    public int[] RangeIds { get; init; } = [];
+
+    /// <summary>Its brands that the rep is a Specialist for, wherever that is.</summary>
+    public int[] SpecialistBrandIds { get; init; } = [];
 
     internal string SearchText => field ??= $"{Name}\n{Sku}".ToUpperInvariant();
 

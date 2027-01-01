@@ -67,6 +67,9 @@ internal sealed record SnapshotContent(
 {
     /// <summary>The ranges that <see cref="SnapshotLocation.AgreedRangeIds" /> name, once for all branches.</summary>
     public IReadOnlyList<SnapshotRange> AgreedRanges { get; init; } = [];
+
+    /// <summary>The brands that <see cref="SnapshotLocation.SpecialistBrandIds" /> name, once for all locations.</summary>
+    public IReadOnlyList<RepBrand> SpecialistBrands { get; init; } = [];
 }
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>
@@ -113,6 +116,9 @@ internal sealed record SnapshotLocation(
     ///     its Chain.
     /// </summary>
     public IReadOnlyList<int> AgreedRangeIds { get; init; } = [];
+
+    /// <summary>The brands that the rep is a specialist for there and has products of, by name.</summary>
+    public IReadOnlyList<int> SpecialistBrandIds { get; init; } = [];
 }
 
 /// <summary>The branches of a Master Location, and what they agreed to stock.</summary>

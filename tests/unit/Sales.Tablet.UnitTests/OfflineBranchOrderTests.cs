@@ -86,6 +86,8 @@ public sealed class OfflineBranchOrderTests : TabletTestBase
         await _screen.Find("#branch-13").ChangeAsync(false);
 
         await ClickAsync("Choose products");
+        Assert.Single(_screen.FindAll("#product-range"));
+        Assert.Empty(_screen.FindAll("#product-brand"));
         await _screen.Find("#agreed-5 button").ClickAsync();
         await AddAsync(Days.Plasters);
         await _screen.Find($"#all-{Days.Cream.Id}").InputAsync("24");
@@ -243,7 +245,13 @@ public sealed class OfflineBranchOrderTests : TabletTestBase
     private Task SignInAsync()
     {
         _screen.WaitForElement(".card button");
-        _tablet.Day = rep => WithChain(Days.Of(rep, _tablet.Clock.GetUtcNow()), Quay, Square, Station);
+        // The rep is a Specialist at the Master Location, which says nothing about its branches.
+        _tablet.Day = rep => WithChain(Days.Of(rep, _tablet.Clock.GetUtcNow()), Quay, Square, Station)
+            .With(1, location => location with { SpecialistBrandIds = [4] })
+            .With(Days.Cream, product => product with { RangeIds = [8], SpecialistBrandIds = [4] }) with
+            {
+                SpecialistBrands = [new RepBrandDto(4, "Aveda")]
+            };
         return ClickAsync("Sign in");
     }
 

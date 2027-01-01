@@ -66,7 +66,8 @@ internal sealed class SnapshotStore(
             },
             reminders.Value.LateFrom)
         {
-            AgreedRanges = batch.AgreedRanges
+            AgreedRanges = batch.AgreedRanges,
+            SpecialistBrands = batch.SpecialistBrands
         };
 
         db.RepSnapshots.Add(new RepSnapshot

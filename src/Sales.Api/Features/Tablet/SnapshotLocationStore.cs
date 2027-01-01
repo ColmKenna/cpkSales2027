@@ -1,15 +1,18 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Tablet;
 
 /// <param name="AgreedRanges">Those of the branches among the locations.</param>
+/// <param name="SpecialistBrands">Those that the rep is a specialist for at any of the locations.</param>
 internal sealed record SnapshotLocationsBatch(
     IReadOnlyList<SnapshotLocation> Locations,
     IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
     IReadOnlyList<SnapshotRange> AgreedRanges,
+    IReadOnlyList<RepBrand> SpecialistBrands,
     ILookup<int, int> TiersOf);
 
 /// <summary>Reads location-scoped history, visits, profiles, chains, and tiers for a rep's tablet snapshot.</summary>
@@ -62,12 +65,16 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, int> tiersOf = await pricing.ReadTiersOfAsync(
             [.. details.Values.Select(location => location.CustomerId).Distinct()], cancellationToken);
 
+        ILookup<int, RepBrand> brands = await ReadSpecialistBrandsAsync(
+            ids, repId, [.. countable.SelectMany(product => product.SpecialistBrandIds)], cancellationToken);
+
         var data = new LocationSnapshotData(
-            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf, agreed);
+            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf, agreed, brands);
         return new SnapshotLocationsBatch(
             BuildSnapshotLocations(matches, details, data),
             levels,
             [.. mastersOfBranches.SelectMany(id => agreed[id]).DistinctBy(range => range.Id)],
+            [.. brands.SelectMany(group => group).DistinctBy(brand => brand.Id)],
             tiersOf);
     }
 
@@ -158,7 +165,8 @@ internal sealed class SnapshotLocationStore(
                 Closure = detail.Closure,
                 AgreedRangeIds = detail.MasterLocationId is { } master
                     ? [.. data.Agreed[master].Select(range => range.Id)]
-                    : []
+                    : [],
+                SpecialistBrandIds = [.. data.SpecialistBrands[match.Id].Select(brand => brand.Id)]
             };
         })
     ];
@@ -189,6 +197,28 @@ internal sealed class SnapshotLocationStore(
             range => range.Id, range => new SnapshotRange(range.Id, range.Name, [.. productsOf[range.Id]]));
         return agreed.SelectMany(group => group, (group, range) => (MasterId: group.Key, Range: described[range.Id]))
             .ToLookup(row => row.MasterId, row => row.Range);
+    }
+
+    /// <summary>Reads the brands that the rep is a specialist for at each location now, by name.</summary>
+    /// <param name="withProducts">The brands that the snapshot has products of.</param>
+    private async Task<ILookup<int, RepBrand>> ReadSpecialistBrandsAsync(
+        int[] locationIds, string repId, HashSet<int> withProducts, CancellationToken cancellationToken)
+    {
+        if (withProducts.Count == 0)
+            return Enumerable.Empty<RepBrand>().ToLookup(_ => 0);
+
+        // Several groups of an assignment can match the same location for the same brand.
+        var rows = await db.SpecialistMatchesNow()
+            .Where(match => match.RepId == repId && locationIds.Contains(match.LocationId))
+            .Join(
+                db.Brands.AsNoTracking().Where(brand => withProducts.Contains(brand.Id)),
+                match => match.BrandId,
+                brand => brand.Id,
+                (match, brand) => new { match.LocationId, brand.Id, brand.Name, brand.NormalizedName })
+            .Distinct()
+            .OrderBy(row => row.NormalizedName)
+            .ToListAsync(cancellationToken);
+        return rows.ToLookup(row => row.LocationId, row => new RepBrand(row.Id, row.Name));
     }
 
     /// <summary>Reads all chains for the snapshot together.</summary>
@@ -372,5 +402,6 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, UsualQuantity> Usual,
         IReadOnlyDictionary<int, RepPosition> Positions,
         IReadOnlyDictionary<int, SnapshotChain> Chains,
-        ILookup<int, SnapshotRange> Agreed);
+        ILookup<int, SnapshotRange> Agreed,
+        ILookup<int, RepBrand> SpecialistBrands);
 }
