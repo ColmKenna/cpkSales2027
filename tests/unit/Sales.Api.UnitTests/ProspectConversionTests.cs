@@ -160,7 +160,8 @@ public sealed class ProspectConversionTests : OrderingTestBase
         Assert.Equal([ProspectDetail.ContactDetails], saved.Progress!.ToComplete);
         Assert.Equal("12 Main Street", (await _hub.FindAsync(location, Colm))!.Address);
         int customer = await _db.Locations.Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync();
-        Assert.Equal(SetAddressStatus.Saved, await _customers.SetAddressAsync(customer, location, null, "12 Main Street"));
+        Assert.Equal(SetAddressStatus.Saved, await _customers.SetAddressAsync(
+            customer, location, null, "12 Main Street", _clock.GetUtcNow()));
         saved = await _prospects.CompleteAsync(Colm, id, 1, new ProspectDetails("12 Main Street", "Mary Walsh", _pharmacy));
         Assert.Equal(CompleteProspectStatus.Saved, saved.Status);
         Assert.Null((await _hub.FindAsync(location, Colm))!.Address);

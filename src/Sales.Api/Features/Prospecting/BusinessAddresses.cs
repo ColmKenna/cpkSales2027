@@ -8,11 +8,16 @@ internal static partial class BusinessAddresses
     [GeneratedRegex(@"\b([A-Z]\d[\dW])\s?([A-Z\d]{4})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Eircode();
 
+    /// <summary>What an address can add after its town, which every other one there could say too.</summary>
+    private static readonly HashSet<string> Areas = ["CO", "COUNTY", "IRELAND"];
+
     /// <summary>
     ///     Two Eircodes decide by themselves, because each address has its own. Otherwise the addresses must have the same
-    ///     words and a number, such as "12 Main St." and "12 Main Street, Arklow". Many shops are just on "Main Street".
+    ///     words and a number, such as "12 Main St." and "12 Main Street, Arklow, Co. Wicklow". Many shops are just on
+    ///     "Main Street".
     /// </summary>
-    public static bool AreAlike(string address, string other, string town)
+    /// <param name="town">The name of the town that both are in. It tells nothing, and neither does its county.</param>
+    public static bool AreAlike(string address, string other, string town, string county)
     {
         if (ReadEircode(address) is { } eircode && ReadEircode(other) is { } otherEircode)
             return eircode == otherEircode;
@@ -21,7 +26,12 @@ internal static partial class BusinessAddresses
         return words.Any(word => char.IsDigit(word[0])) && words.SetEquals(Words(other));
 
         HashSet<string> Words(string text) =>
-            [.. BusinessNames.Words(Eircode().Replace(text, " ")).Except(BusinessNames.Words(town))];
+        [
+            .. BusinessNames.Words(Eircode().Replace(text, " "))
+                .Except(BusinessNames.Words(town))
+                .Except(BusinessNames.Words(county))
+                .Except(Areas)
+        ];
     }
 
     private static string? ReadEircode(string address) =>

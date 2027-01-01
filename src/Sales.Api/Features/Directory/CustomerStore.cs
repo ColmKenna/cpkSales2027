@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Prospecting;
 
 namespace Sales.Api.Features.Directory;
 
@@ -131,9 +132,17 @@ internal sealed class CustomerStore(OrderingDbContext db)
             : new AddLocationResult(AddLocationStatus.DuplicateName);
     }
 
-    /// <summary>Changes the address only if it is still the one that Head Office saw. A repeat save is safe.</summary>
+    /// <summary>
+    ///     Changes the address only if it is still the one that Head Office saw. A repeat save is safe. Prospects that have
+    ///     the new address already are saved as likely duplicates, for Head Office to decide.
+    /// </summary>
     public Task<SetAddressStatus> SetAddressAsync(
-        int customerId, int locationId, string? address, string? replaces, CancellationToken cancellationToken = default) =>
+        int customerId,
+        int locationId,
+        string? address,
+        string? replaces,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default) =>
         db.InSerializableTransactionAsync(async cancellation =>
         {
             Location? location = await db.Locations.SingleOrDefaultAsync(
@@ -146,6 +155,7 @@ internal sealed class CustomerStore(OrderingDbContext db)
                 return SetAddressStatus.AddressChanged;
 
             location.Address = address;
+            await db.AddSameAddressAsync(location, now, cancellation);
             await db.SaveChangesAsync(cancellation);
             return SetAddressStatus.Saved;
         }, cancellationToken);

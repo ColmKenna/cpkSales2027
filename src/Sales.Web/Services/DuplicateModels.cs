@@ -77,11 +77,12 @@ public sealed record ComparedProspectDto(
 }
 
 /// <summary>A Location that the Prospect is likely to be.</summary>
+/// <param name="Address">Null while Head Office has not entered it.</param>
 /// <param name="OwnerId">The rep who has it, or null when nobody does.</param>
 /// <param name="IsOwnedByProspectsRep">Whether that is who saved the Prospect.</param>
 public sealed record LocationMatchDto(
-    int MatchId, CustomerDto Customer, LocationDto Location, string? LocationType, string? MainContact, string? OwnerId,
-    string? OwnerName, bool IsOwnedByProspectsRep, OrderingPatternDto Orders, bool CanKeep, bool CanHandOver);
+    int MatchId, CustomerDto Customer, LocationDto Location, string? Address, string? LocationType, string? MainContact,
+    string? OwnerId, string? OwnerName, bool IsOwnedByProspectsRep, OrderingPatternDto Orders, bool CanKeep, bool CanHandOver);
 
 public sealed record ProspectMatchDto(int MatchId, ComparedProspectDto Prospect);
 
