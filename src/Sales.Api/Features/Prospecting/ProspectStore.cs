@@ -168,9 +168,10 @@ internal sealed record OpenProspect(
 }
 
 /// <summary>A prospect that its rep can't go on with any more, as their tablet shows it.</summary>
-/// <param name="SettledOn">The day in Ireland on which Head Office closed it.</param>
+/// <param name="SettledOn">The day in Ireland on which it became a customer, or Head Office closed it.</param>
 /// <param name="Outcome">
-///     How Head Office closed it. It names the prospect that goes on only when that is the rep's own.
+///     How Head Office closed it, or null when it became a customer. It names the prospect that goes on only when that is
+///     the rep's own.
 /// </param>
 /// <param name="MergedIntoId">The <see cref="Prospect.SubmissionId" /> of that one, or null.</param>
 internal sealed record SettledProspect(
@@ -578,13 +579,13 @@ internal sealed class ProspectStore(
         return await DescribeAsync(repId, prospects, cancellationToken);
     }
 
-    /// <summary>Lists the rep's latest prospects that Head Office closed as duplicates.</summary>
+    /// <summary>Lists the rep's latest prospects that became customers or that Head Office closed as duplicates.</summary>
     public async Task<SettledProspects> ReadSettledAsync(string repId, CancellationToken cancellationToken = default)
     {
         List<Prospect> prospects = await ForTablet(repId)
             .Include(p => p.MergedInto)
-            .Where(p => p.Outcome != null)
-            .OrderByDescending(p => p.ClosedAtUtc)
+            .Where(p => p.Outcome != null || p.ConvertedAtUtc != null)
+            .OrderByDescending(p => p.ClosedAtUtc ?? p.ConvertedAtUtc)
             .ThenByDescending(p => p.Id)
             .Take(MaxSettled + 1)
             .ToListAsync(cancellationToken);
@@ -600,8 +601,10 @@ internal sealed class ProspectStore(
 
         SettledProspect Settle(Prospect prospect, OpenProspect shown)
         {
+            if (!outcomes.TryGetValue(prospect.Id, out ProspectOutcome? outcome))
+                return new SettledProspect(shown, BusinessCalendar.DayOf(prospect.ConvertedAtUtc!.Value), null, null);
+
             Prospect? own = prospect.MergedInto is { } kept && kept.RepId == repId ? kept : null;
-            ProspectOutcome outcome = outcomes[prospect.Id];
             return new SettledProspect(
                 shown,
                 outcome.DecidedOn,

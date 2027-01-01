@@ -171,8 +171,15 @@ public sealed class TabletDay(
         ? prospects.FindOpen(snapshot).Select(prospect => prospectUpdates.Apply(prospect, snapshot))
         : [];
 
-    /// <summary>The Prospects that the rep can't go on with any more, latest first.</summary>
-    public SettledProspect[] SettledProspects => Snapshot?.SettledProspects?.Latest ?? [];
+    /// <summary>
+    ///     The Prospects that became customers or that Head Office decided on, latest first. Customers are as they are after
+    ///     what the rep added here.
+    /// </summary>
+    public IEnumerable<SettledProspect> SettledProspects => Snapshot is { SettledProspects.Latest: { } latest } snapshot
+        ? latest.Select(settled => settled.IsCustomer
+            ? settled with { Prospect = prospectUpdates.ApplyMissing(settled.Prospect, snapshot) }
+            : settled)
+        : [];
 
     /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
     public PositionBook Positions => positions;

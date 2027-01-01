@@ -74,6 +74,10 @@ public sealed record RepSnapshot(
     /// <summary>The rep's latest Prospects that they can't go on with. Null in a day saved by an older app.</summary>
     public SettledProspects? SettledProspects { get; init; }
 
+    /// <summary>Finds a Prospect that became a customer, as it was at the last Sync.</summary>
+    internal OpenProspect? FindCustomer(Guid prospectId) => Array.Find(
+        SettledProspects?.Latest ?? [], settled => settled.IsCustomer && settled.Prospect.SubmissionId == prospectId)?.Prospect;
+
     /// <summary>The Location Types that a Prospect can have, by name.</summary>
     public TypeChoiceDto[] LocationTypes { get; init; } = [];
 

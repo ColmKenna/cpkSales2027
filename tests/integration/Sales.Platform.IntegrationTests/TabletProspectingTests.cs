@@ -186,6 +186,16 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         using HttpClient browser = site.Browser(rep);
         Assert.Contains("Complete (1)</h2>", await browser.GetStringAsync("/rep/prospects"));
         Assert.Contains("New owner", await browser.GetStringAsync($"/rep/prospects/{id}"));
+
+        // Once it is a customer, the tablet still has all that the rep wrote.
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().Prospects.Where(row => row.Id == id)
+            .ExecuteUpdateAsync(row => row.SetProperty(p => p.ConvertedAtUtc, DateTimeOffset.UtcNow));
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.Empty(next.Prospects);
+        SettledProspect customer = Assert.Single(next.SettledProspects!.Latest);
+        Assert.Equal((prospect.Id, true, RepTablet.Today), (customer.Prospect.SubmissionId, customer.IsCustomer, customer.SettledOn));
+        Assert.Equal(open.Details, customer.Prospect.Details);
     }
 
     [Theory]

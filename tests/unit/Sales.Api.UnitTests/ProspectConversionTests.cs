@@ -278,6 +278,10 @@ public sealed class ProspectConversionTests : OrderingTestBase
         Assert.Equal(
             new ProspectDetails("12 Main Street", "Mary Walsh", _pharmacy), (await _prospects.FindAsync(Colm, id))!.Details);
         Assert.Empty(await _prospects.ReadOpenAsync(Colm));
+        SettledProspect customer = Assert.Single((await _prospects.ReadSettledAsync(Colm)).Latest);
+        Assert.Equal((update.ProspectSubmissionId, true, null), (customer.Prospect.SubmissionId, customer.Prospect.HasLocation, customer.Outcome));
+        Assert.Equal(new DateOnly(2026, 10, 10), customer.SettledOn);
+        Assert.Equal(new ProspectDetails("12 Main Street", "Mary Walsh", _pharmacy), customer.Prospect.Details);
     }
 
     [Fact]

@@ -75,11 +75,15 @@ public sealed record MergedVisit(
 }
 
 /// <summary>A Prospect that the rep can't go on with any more.</summary>
-/// <param name="SettledOn">The day on which Head Office closed it.</param>
-/// <param name="Outcome">How Head Office closed it as a duplicate.</param>
+/// <param name="SettledOn">The day on which it became a customer, or Head Office closed it.</param>
+/// <param name="Outcome">How Head Office closed it as a duplicate, or null when it became a customer.</param>
 /// <param name="MergedIntoId">The <see cref="OpenProspect.SubmissionId" /> of the rep's own one that goes on, or null.</param>
 public sealed record SettledProspect(
-    OpenProspect Prospect, DateOnly SettledOn, ProspectOutcomeDto? Outcome, Guid? MergedIntoId);
+    OpenProspect Prospect, DateOnly SettledOn, ProspectOutcomeDto? Outcome, Guid? MergedIntoId)
+{
+    /// <summary>Whether an accepted Order made it a customer. The rep can then still add what is missing.</summary>
+    [JsonIgnore] public bool IsCustomer => Outcome is null;
+}
 
 /// <param name="Latest">Latest first.</param>
 /// <param name="HasEarlier">Whether the website has more than those.</param>

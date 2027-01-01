@@ -143,6 +143,18 @@ public sealed class ProspectUpdateBook(WorkFiles<CapturedProspectUpdate> files, 
             .OrderBy(update => update.SavedAt)
             .Aggregate(prospect, (shown, update) => update.ApplyTo(shown));
 
+    /// <summary>Shows a Prospect that became a customer as it is after what the rep added here. What it had stays as it is.</summary>
+    internal OpenProspect ApplyMissing(OpenProspect customer, RepSnapshot snapshot)
+    {
+        OpenProspect shown = Apply(customer, snapshot);
+        ProspectDetailsDto had = customer.Details, added = shown.Details;
+        return shown with
+        {
+            Details = new ProspectDetailsDto(
+                had.Address ?? added.Address, had.MainContact ?? added.MainContact, had.LocationTypeId ?? added.LocationTypeId)
+        };
+    }
+
     /// <summary>What the rep changed about one Prospect, latest first.</summary>
     internal IEnumerable<CapturedProspectUpdate> Of(Guid prospectId) => All.Where(update => update.ProspectId == prospectId);
 
