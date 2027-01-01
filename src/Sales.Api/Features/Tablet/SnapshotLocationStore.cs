@@ -353,13 +353,21 @@ internal sealed class SnapshotLocationStore(
                 call.PitchNotes,
                 Stock = call.StockLines.OrderBy(line => line.Product.Name).ThenBy(line => line.Product.Sku)
                     .Select(line => new StockEntry(line.ProductId, line.Count, line.IsLow, line.Unit)).ToList(),
-                Notes = call.CompetitorNotes.OrderBy(note => note.Number).Select(note => note.Text).ToList()
+                Notes = call.CompetitorNotes.OrderBy(note => note.Number).Select(note => new LinkedNote(
+                    note.Number,
+                    note.Text,
+                    note.Link,
+                    note.Products.Select(product => product.ProductId).ToList(),
+                    note.CategoryId,
+                    note.RangeId)).ToList()
             })
             .AsSplitQuery()
             .ToListAsync(cancellationToken);
         ILookup<int, SnapshotOutcome> outcomes = await ReadOutcomesAsync(recent, cancellationToken);
         IReadOnlyDictionary<int, SavedRangeReview> reviews =
             await SavedRangeReview.ReadByCallAsync(db, products.NameableTo(repId), recent, cancellationToken);
+        ILookup<int, SavedCompetitorNote> notes = await products.DescribeNotesByIdAsync(
+            repId, [.. rows.SelectMany(call => call.Notes, (call, note) => (call.Id, note))], cancellationToken);
         IReadOnlyDictionary<int, FollowedUpCall> followedUp = await suggestions.ReadFollowedUpAsync(
             [.. rows.Select(call => call.FollowUpOfId ?? call.Id).Distinct()], repId, cancellationToken);
         return rows.ToLookup(call => call.LocationId, call => new SnapshotCall(
@@ -370,10 +378,11 @@ internal sealed class SnapshotLocationStore(
             call.FollowUpOfId is not null,
             call.PitchNotes,
             call.Stock,
-            call.Notes)
+            call.Notes.ConvertAll(note => note.Text))
         {
             OneOff = call.OneOff,
             Outcomes = [.. outcomes[call.Id]],
+            Notes = [.. notes[call.Id]],
             RangeReview = reviews.GetValueOrDefault(call.Id),
             FollowUp = followedUp[call.FollowUpOfId ?? call.Id]
         });

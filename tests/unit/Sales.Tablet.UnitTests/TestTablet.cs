@@ -8,6 +8,7 @@ using Duende.IdentityModel.OidcClient.Browser;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Tablet.Core;
+using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Prospecting;
@@ -437,6 +438,9 @@ internal static class Days
                         new ProspectRatingDto("High", null, today.AddDays(-12))
                     ],
                     ["Rival flea drops"], "Ask for Tom", null)
+                {
+                    SellingNotes = [new SavedNote("Rival flea drops", NoteLink.Category, [], ["Health", "First Aid"], null)]
+                }
             ],
             LocationTypes = [new TypeChoiceDto(21, "Pharmacy", false), new TypeChoiceDto(22, "Vet", false)]
         };

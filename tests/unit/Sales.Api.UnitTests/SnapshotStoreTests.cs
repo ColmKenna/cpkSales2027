@@ -354,6 +354,85 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhatNotesAreLinkedTo_When_TheRepMaySeeThat()
+    {
+        int shop = await AddShopAsync();
+        int town = await _db.Towns.Select(row => row.Id).SingleAsync();
+        var skin = new Category { Name = "Skin", NormalizedName = "SKIN" };
+        var balms = new Category { Name = "Balms", NormalizedName = "BALMS", Parent = skin };
+        var controlled = new Category { Name = "Controlled", NormalizedName = "CONTROLLED" };
+        _db.Categories.AddRange(skin, balms, controlled);
+        var group = new RestrictionGroup { Name = "Private", NormalizedName = "PRIVATE" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+        var catalog = new CatalogStore(_db, _clock);
+        Guid balm = (await catalog.TryAddAsync("BAL-1", "Balm", 10m)).Item!.Id;
+        Guid secret = (await catalog.TryAddAsync("SEC-1", "Secret", 10m)).Item!.Id;
+        await _db.CatalogItems.Where(item => item.Id == balm)
+            .ExecuteUpdateAsync(item => item.SetProperty(row => row.CategoryId, balms.Id));
+        await _db.CatalogItems.Where(item => item.Id == secret)
+            .ExecuteUpdateAsync(item => item.SetProperty(row => row.CategoryId, controlled.Id));
+        await new ProductStore(_db, _clock).SetRestrictionGroupAsync(secret, group.Id);
+        int summer = (await new ProductRangeStore(_db).CreateAsync("Summer", new HashSet<Guid> { balm })).Range!.Id;
+        await _db.ProductRanges.Where(range => range.Id == summer)
+            .ExecuteUpdateAsync(range => range.SetProperty(row => row.IsArchived, true));
+        _db.Calls.AddRange(
+            new Call
+            {
+                SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = Colm.Id, Channel = CallChannel.Phone,
+                CapturedAtUtc = Morning.AddMinutes(1),
+                CompetitorNotes =
+                [
+                    Note(2, CompetitorNoteLink.Category, category: balms.Id),
+                    Note(1, CompetitorNoteLink.Products, [balm, secret]),
+                    Note(3, CompetitorNoteLink.Category, category: controlled.Id)
+                ]
+            },
+            new Call
+            {
+                SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = Colm.Id, Channel = CallChannel.Phone,
+                CapturedAtUtc = Morning, CompetitorNotes = [Note(1, CompetitorNoteLink.Range, range: summer)]
+            });
+        for (int i = 0; i < 2; i++)
+            _db.Prospects.Add(new Prospect
+            {
+                SubmissionId = Guid.NewGuid(), RepId = Colm.Id, LeadId = null, Name = $"Prospect {i}", TownId = town,
+                Notes = null, CreatedAtUtc = Morning.AddMinutes(-i),
+                SellingNotes =
+                [
+                    new SellingNote
+                    {
+                        Number = 1, Text = $"Sells {i}", Link = CompetitorNoteLink.Products,
+                        Products = [new SellingNoteProduct { ProductId = i == 0 ? balm : secret }]
+                    }
+                ]
+            });
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+
+        IReadOnlyList<SnapshotCall> calls = Assert.Single(content.Locations).RecentCalls;
+        Assert.Equal(["Note 1", "Note 2", "Note 3"], calls[0].CompetitorNotes);
+        Assert.Equal(["Note 1", "Note 2", "Note 3"], calls[0].Notes.Select(note => note.Text));
+        Assert.Equal(["Balm", null], calls[0].Notes[0].Products.Select(product => product?.Name));
+        Assert.Equal(["Skin", "Balms"], calls[0].Notes[1].CategoryPath);
+        Assert.Equal((CompetitorNoteLink.Category, null), (calls[0].Notes[2].Link, calls[0].Notes[2].CategoryPath));
+        Assert.Equal(new SavedNoteRange("Summer", true), Assert.Single(calls[1].Notes).Range);
+        Assert.Equal(
+            [("Sells 0", "Balm"), ("Sells 1", null)],
+            content.Prospects.Select(prospect => Assert.Single(prospect.SellingNotes))
+                .Select(note => (note.Text, Assert.Single(note.Products)?.Name)));
+
+        static CompetitorNote Note(
+            int number, CompetitorNoteLink link, Guid[]? products = null, int? category = null, int? range = null) => new()
+        {
+            Number = number, Text = $"Note {number}", Link = link, CategoryId = category, RangeId = range,
+            Products = [.. (products ?? []).Select(id => new CompetitorNoteProduct { ProductId = id })]
+        };
+    }
+
+    [Fact]
     public async Task Should_GiveALocationItsOwnLevels_When_ItHasAThresholdOfItsOwn()
     {
         int town = await _geography.AddTownAsync("Arklow");

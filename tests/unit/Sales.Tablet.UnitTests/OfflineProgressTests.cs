@@ -221,16 +221,22 @@ public sealed class OfflineProgressTests : TabletTestBase
         });
         JsonNode saved = JsonSerializer.SerializeToNode(day, TabletJson.Default.RepSnapshot)!;
         JsonObject location = saved["locations"]!.AsArray().Select(node => node!.AsObject()).Single(node => (int)node["match"]!["id"]! == 1);
+        KeepOnly(saved["prospects"]![0]!, "submissionId", "name", "town", "savedOn", "details", "ratings", "sells", "notes", "position");
         KeepOnly(location["recentCalls"]![0]!, "id", "channel", "at", "repName", "isFollowUp", "pitchNotes", "stock", "competitorNotes");
         KeepOnly(location["recentOrders"]![0]!["lines"]![0]!, "productId", "quantity", "unit", "unitPrice", "isFree");
         KeepOnly(location["recentOrders"]![0]!, "id", "state", "at", "takenBy", "total", "lines");
 
-        SnapshotLocation read = saved.Deserialize(TabletJson.Default.RepSnapshot)!.FindLocation(1)!;
+        RepSnapshot older = saved.Deserialize(TabletJson.Default.RepSnapshot)!;
+        SnapshotLocation read = older.FindLocation(1)!;
 
         SnapshotOrder order = Assert.Single(read.RecentOrders);
         Assert.Equal(("Accepted", 0), (order.StateName, order.NotSupplied.Length));
         Assert.Empty(Assert.Single(order.Lines).Despatches);
-        Assert.Empty(Assert.Single(read.RecentCalls).Outcomes);
+        SnapshotCall call = Assert.Single(read.RecentCalls);
+        Assert.Empty(call.Outcomes);
+        Assert.Equal(("Rival cream at the till.", null), Assert.Single(call.Notes.Select(note => (note.Text, note.LinkText))));
+        Assert.Equal(("Rival flea drops", null), Assert.Single(
+            Assert.Single(older.Prospects).SellingNotes.Select(note => (note.Text, note.LinkText))));
 
         static void KeepOnly(JsonNode node, params string[] names)
         {

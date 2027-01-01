@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 
 namespace Sales.Tablet.Core.Prospecting;
@@ -24,6 +25,9 @@ public sealed record OpenProspect(
     ///     unless it went to somebody else.
     /// </summary>
     public bool HasLocation { get; init; }
+
+    /// <summary>What it sells, with what each note is linked to, or only the texts in a day saved by an older app.</summary>
+    public SavedNote[] SellingNotes { get => field ?? SavedNote.FromTexts(Sells); init; }
 
     /// <summary>Its page in the app.</summary>
     [JsonIgnore] public string Page => $"prospects/{SubmissionId}";

@@ -27,7 +27,7 @@ public sealed class OfflineProspectUpdateTests : TabletTestBase
         await GoAsync(BayVet);
         Assert.Equal("Bay Vet", _screen.Find("h1").TextContent);
         Assert.Contains("Medium · Since Wed 23 Dec 2026New ownerHigh · From Wed 16 Dec 2026", Text("#susceptibility"));
-        Assert.Contains("Rival flea drops", Text("#visit"));
+        Assert.Contains("Rival flea dropsCategory: Health > First Aid", Text("#visit"));
 
         await ClickAsync("Complete details");
         Assert.Equal("1 Bay Road", _screen.Find("#address").GetAttribute("value"));

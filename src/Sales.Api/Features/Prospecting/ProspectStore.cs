@@ -145,7 +145,7 @@ internal sealed record ProspectRecord(
 /// <summary>A prospect that a rep can go on with, as their tablet shows it.</summary>
 /// <param name="SubmissionId">See <see cref="Prospect.SubmissionId" />. The tablet can have captured the prospect itself.</param>
 /// <param name="Ratings">Latest first. Empty for a prospect that was saved before reps were asked.</param>
-/// <param name="Sells">What it sells, in the rep's words.</param>
+/// <param name="Sells">What it sells, in the rep's words. Apps from before SellingNotes show only this.</param>
 internal sealed record OpenProspect(
     Guid SubmissionId,
     string Name,
@@ -159,6 +159,9 @@ internal sealed record OpenProspect(
 {
     /// <summary>Whether it has a location for calls and orders. That can be somebody else's by now.</summary>
     public bool HasLocation { get; init; }
+
+    /// <summary>What it sells, with what each note is linked to.</summary>
+    public IReadOnlyList<SavedCompetitorNote> SellingNotes { get; init; } = [];
 }
 
 /// <summary>What a rep changed about a prospect with a tablet, already checked by <see cref="ProspectEndpoints" />.</summary>
@@ -546,12 +549,14 @@ internal sealed class ProspectStore(
         List<Prospect> prospects = await db.Prospects.AsNoTracking()
             .Include(p => p.Town.County.Region)
             .Include(p => p.SusceptibilityRatings)
-            .Include(p => p.SellingNotes)
+            .Include(p => p.SellingNotes).ThenInclude(note => note.Products)
             .AsSplitQuery()
             .Where(p => p.RepId == repId && p.Outcome == null && p.ConvertedAtUtc == null)
             .OrderByDescending(p => p.CreatedAtUtc)
             .ThenByDescending(p => p.Id)
             .ToListAsync(cancellationToken);
+        ILookup<int, SavedCompetitorNote> notes = await products.DescribeNotesByIdAsync(
+            repId, [.. prospects.SelectMany(NotesOf, (p, note) => (p.Id, note))], cancellationToken);
         return prospects.ConvertAll(p => new OpenProspect(
             p.SubmissionId,
             p.Name,
@@ -563,7 +568,8 @@ internal sealed class ProspectStore(
             p.Notes,
             p.Position)
         {
-            HasLocation = p.LocationId is not null
+            HasLocation = p.LocationId is not null,
+            SellingNotes = [.. notes[p.Id]]
         });
     }
 

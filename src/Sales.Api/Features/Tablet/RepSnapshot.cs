@@ -187,7 +187,7 @@ internal sealed record SnapshotRange(int Id, string Name, IReadOnlyList<Guid> Pr
 /// <param name="At">In the reps' local time.</param>
 /// <param name="RepName">Who recorded it, or null when the reader did.</param>
 /// <param name="Stock">A product that the reader may not see is not among the snapshot's.</param>
-/// <param name="CompetitorNotes">Their text.</param>
+/// <param name="CompetitorNotes">Their text. Apps from before Notes show only this.</param>
 internal sealed record SnapshotCall(
     int Id,
     CallChannel Channel,
@@ -206,6 +206,9 @@ internal sealed record SnapshotCall(
 
     /// <summary>What became of the range changes that it proposed, or null when there were none.</summary>
     public SavedRangeReview? RangeReview { get; init; }
+
+    /// <summary>The competitor notes, with what each is linked to.</summary>
+    public IReadOnlyList<SavedCompetitorNote> Notes { get; init; } = [];
 
     /// <summary>What a follow-up to it adds to: the call itself, or the first one when it is a follow-up.</summary>
     public FollowedUpCall? FollowUp { get; init; }

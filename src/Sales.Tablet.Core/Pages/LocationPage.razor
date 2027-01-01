@@ -158,9 +158,15 @@ else
                             <li>@product.Name: <strong>@SuggestedProductDto.DescribeStock(line.Count, line.Unit, line.IsLow)</strong></li>
                         }
                     }
-                    @foreach (string note in call.CompetitorNotes)
+                    @foreach (SavedNote note in call.Notes)
                     {
-                        <li class="typed">Competitor Note: @note</li>
+                        <li>
+                            <div class="typed">Competitor Note: @note.Text</div>
+                            @if (note.LinkText is { } link)
+                            {
+                                <div class="source">@link</div>
+                            }
+                        </li>
                     }
                     @if (call.OneOff is { } oneOff)
                     {

@@ -93,6 +93,38 @@ public sealed class OfflineRecentCallTests : TabletTestBase
         Assert.DoesNotContain(_screen.FindAll("button"), button => button.TextContent.Trim() == "Record follow-up call");
     }
 
+    [Fact]
+    public async Task Should_SayWhatEachNoteIsLinkedTo_When_TheRepReadsARecentCall()
+    {
+        await SignInAsync(Call(55, "InPerson", 14, null, false, null) with
+        {
+            Notes =
+            [
+                new SavedNote("Cheaper balm", NoteLink.Products, [new SavedProductDto("BAL-1", "Balm"), null], null, null),
+                new SavedNote("New stand", NoteLink.Category, [], ["Health", "First Aid"], null),
+                new SavedNote("Vitamins", NoteLink.Category, [], null, null),
+                new SavedNote("Half price", NoteLink.Range, [], null, new SavedNoteRange("Summer", true)),
+                new SavedNote("Gift sets", NoteLink.Range, [], null, null),
+                new SavedNote("Rep was in on Monday", NoteLink.None, [], null, null)
+            ]
+        });
+        _tablet.IsOnline = false;
+
+        await GoAsync("locations/1");
+
+        Assert.Equal(
+            [
+                ("Competitor Note: Cheaper balm", "Products: Balm, Unavailable product"),
+                ("Competitor Note: New stand", "Category: Health > First Aid"),
+                ("Competitor Note: Vitamins", "Category: Not available to you"),
+                ("Competitor Note: Half price", "Range: Summer (archived)"),
+                ("Competitor Note: Gift sets", "Range: Not available to you"),
+                ("Competitor Note: Rep was in on Monday", null)
+            ],
+            _screen.FindAll("#recent-calls li").Select(note => (
+                note.QuerySelector(".typed")!.TextContent, note.QuerySelector(".source")?.TextContent)));
+    }
+
     private static DateTimeOffset At(int daysAgo) => new DateTimeOffset(2026, 12, 28, 8, 0, 0, TimeSpan.Zero).AddDays(-daysAgo);
 
     private static SnapshotCall Call(

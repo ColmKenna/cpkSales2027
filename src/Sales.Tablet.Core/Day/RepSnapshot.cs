@@ -395,6 +395,9 @@ public sealed record SnapshotCall(
     StockEntryDto[] Stock,
     string[] CompetitorNotes)
 {
+    /// <summary>The Competitor Notes, with what each is linked to, or only the texts in a day saved by an older app.</summary>
+    public SavedNote[] Notes { get => field ?? SavedNote.FromTexts(CompetitorNotes); init; }
+
     /// <summary>The one-off visit that the Call was for, or null.</summary>
     public OneOffDto? OneOff { get; init; }
 

@@ -113,14 +113,9 @@ else
                     {
                         <NoteList Notes="captured.Sells" />
                     }
-                    else if (prospect.Sells.Length > 0)
+                    else if (prospect.SellingNotes.Length > 0)
                     {
-                        <ul class="counts">
-                            @foreach (string note in prospect.Sells)
-                            {
-                                <li class="typed">@note</li>
-                            }
-                        </ul>
+                        <NoteList Notes="prospect.SellingNotes" />
                     }
                     else
                     {
