@@ -415,9 +415,15 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     }
 
     /// <param name="moving">The moves that the manager was shown. Others are refused as a conflict.</param>
+    /// <param name="visits">What happens to the open visits, or null when there were none to ask about.</param>
     internal Task<ApiCallResult<AssignedPlaceDto>> AssignTerritoryAsync(
-        string level, int id, string repId, IReadOnlyList<ExpectedMoveDto> moving, CancellationToken cancellationToken) =>
-        _sender.PutJsonAsync<AssignedPlaceDto>(AssignmentPath(level, id), new { repId, moving }, cancellationToken);
+        string level,
+        int id,
+        string repId,
+        IReadOnlyList<ExpectedMoveDto> moving,
+        VisitChoiceDto? visits,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<AssignedPlaceDto>(AssignmentPath(level, id), new { repId, moving, visits }, cancellationToken);
 
     /// <summary>Reads who areas can go between, what the first rep holds, and the impact of the chosen places.</summary>
     internal Task<ApiCallResult<TransferFormDto>> PreviewTransferAsync(
@@ -426,14 +432,17 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             $"{TransfersPath}/preview", new { fromRepId, toRepId, places }, cancellationToken);
 
     /// <param name="agreed">What the manager was shown. Anything else is refused as a conflict.</param>
+    /// <param name="visits">What happens to the open visits, or null when there were none to ask about.</param>
     /// <returns>The rep who has the areas now.</returns>
     internal Task<ApiCallResult<RepDto>> TransferAsync(
         string fromRepId,
         string toRepId,
         IReadOnlyList<PlaceKeyDto> places,
         AgreedTransferDto agreed,
+        VisitChoiceDto? visits,
         CancellationToken cancellationToken) =>
-        _sender.PostJsonAsync<RepDto>(TransfersPath, new { fromRepId, toRepId, places, agreed }, cancellationToken);
+        _sender.PostJsonAsync<RepDto>(
+            TransfersPath, new { fromRepId, toRepId, places, agreed, visits }, cancellationToken);
 
     /// <summary>Reads who locations can go between, and which of the first rep's the filter lets through.</summary>
     internal Task<ApiCallResult<BatchFormDto>> FindBatchLocationsAsync(

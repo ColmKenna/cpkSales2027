@@ -1,0 +1,45 @@
+@model Sales.Web.Pages.Staff.Manager.OpenVisitQuestion
+@{
+    int count = Model.Visits.Count;
+    bool isMove = Model.Choice is not (OpenVisitQuestion.Leave or OpenVisitQuestion.Choose);
+}
+@if (count > 0 && !Model.CanLeave)
+{
+    <input type="hidden" name="Visits" value="@OpenVisitQuestion.Move" />
+    <p>@AbsenceVisitsModel.CountOpenVisits(count) @(count == 1 ? "goes" : "go") to @Model.To, because @Model.From is no longer a rep.</p>
+}
+else if (count > 0)
+{
+    <fieldset class="choices">
+        <legend>What happens to @AbsenceVisitsModel.CountOpenVisits(count)?</legend>
+        <div class="options review">
+            <label><input type="radio" name="Visits" value="@OpenVisitQuestion.Move" checked="@isMove" />
+                <span><strong>Move all to @Model.To</strong><br /><small>@Model.To sees them as inherited, and chooses new days.</small></span></label>
+            <label><input type="radio" name="Visits" value="@OpenVisitQuestion.Leave" checked="@(Model.Choice == OpenVisitQuestion.Leave)" />
+                <span><strong>Leave all with @Model.From</strong><br /><small>@Model.From keeps the planned days, and can work at these Locations until the visits are made.</small></span></label>
+            @if (Model.Visits.Items.Length > 0)
+            {
+                <label><input type="radio" name="Visits" value="@OpenVisitQuestion.Choose" checked="@(Model.Choice == OpenVisitQuestion.Choose)" />
+                    <span><strong>Choose for each visit</strong></span></label>
+            }
+        </div>
+    </fieldset>
+    @if (Model.Visits.Items.Length > 0)
+    {
+        <fieldset class="choices each-visit">
+            <legend>Tick the visits to leave with @Model.From</legend>
+            <div class="options review">
+                @foreach (MovingVisitDto item in Model.Visits.Items)
+                {
+                    int locationId = item.At.Location.Id;
+                    <label><input type="checkbox" name="LeaveVisitsAt" value="@locationId" checked="@Model.LeaveAt.Contains(locationId)" />
+                        <span>@item.At.Location.FullName (@item.At.Customer.Name)<br /><small>@item.Visit.Text</small></span></label>
+                }
+            </div>
+        </fieldset>
+    }
+    else
+    {
+        <p>There are too many to choose for each here. To do that, move a smaller area at a time.</p>
+    }
+}

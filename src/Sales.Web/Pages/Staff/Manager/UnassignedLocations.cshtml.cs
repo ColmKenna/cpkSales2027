@@ -47,7 +47,8 @@ public sealed class UnassignedLocationsModel(ManagerClient api) : StaffDataPageM
 
         // They all belong to nobody. When others would move too, someone has assigned or added one since.
         ApiCallResult<AssignedPlaceDto> result = await ReadAccessAsync(api.AssignTerritoryAsync(
-            place.Level.ToLowerInvariant(), place.Id, RepId, [new ExpectedMoveDto(null, Count)], cancellationToken));
+            place.Level.ToLowerInvariant(), place.Id, RepId, [new ExpectedMoveDto(null, Count)], visits: null,
+            cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
             return await RefuseAsync(
                 "The Locations here or their reps have just changed, so nothing was assigned.", cancellationToken);

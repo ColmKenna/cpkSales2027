@@ -8,6 +8,7 @@ namespace Sales.Web.Pages.Staff.Manager;
 ///     Moves areas from one rep to another: choose the two reps, tick what goes, check the impact and confirm. Nothing
 ///     changes before that.
 /// </summary>
+[RequestFormLimits(ValueCountLimit = 2 * BatchLimits.MaxLocations + 100)]
 public sealed class TransferAreasModel(ManagerClient api) : StaffDataPageModel
 {
     /// <summary>Who has the areas now.</summary>
@@ -24,9 +25,20 @@ public sealed class TransferAreasModel(ManagerClient api) : StaffDataPageModel
 
     [BindProperty] public List<int> AgreedRegionIds { get; set; } = [];
 
+    /// <summary>What happens to the open visits there. Null when there were none to ask about.</summary>
+    [BindProperty] public string? Visits { get; set; }
+
+    /// <summary>The locations whose open visits stay with the first rep, when the manager chooses for each.</summary>
+    [BindProperty] public List<int> LeaveVisitsAt { get; set; } = [];
+
     public string? ErrorMessage { get; private set; }
 
     public TransferFormDto Form { get; private set; } = null!;
+
+    private bool CanLeaveVisits => Array.Exists(Form.Reps, rep => rep.Id == Form.From?.Id);
+
+    public OpenVisitQuestion AskAboutVisits(TransferImpactDto impact) =>
+        new(Form.From!.Name, Form.To!.Name, impact.Visits, CanLeaveVisits, Visits, LeaveVisitsAt);
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) => LoadAsync(cancellationToken);
 
@@ -41,11 +53,16 @@ public sealed class TransferAreasModel(ManagerClient api) : StaffDataPageModel
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid || FromRepId is null || ToRepId is null || FromRepId == ToRepId || Places.Count == 0 ||
-            ReadPlaces() is not { } places)
+            ReadPlaces() is not { } places || !OpenVisitQuestion.IsAnswer(Visits))
             return BadRequest();
 
         ApiCallResult<RepDto> result = await ReadAccessAsync(api.TransferAsync(
-            FromRepId, ToRepId, places, new AgreedTransferDto(AgreedLocations, [.. AgreedRegionIds]), cancellationToken));
+            FromRepId,
+            ToRepId,
+            places,
+            new AgreedTransferDto(AgreedLocations, [.. AgreedRegionIds]),
+            OpenVisitQuestion.ToAnswer(Visits, LeaveVisitsAt),
+            cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ErrorMessage = "The areas or their owners have changed, so nothing was transferred. Check them below.";
@@ -89,6 +106,8 @@ public sealed class TransferAreasModel(ManagerClient api) : StaffDataPageModel
             ModelState.AddModelError(nameof(ToRepId), "Choose two different reps.");
         else if (Places.Count > 0 && Form is { From: { } from, To: not null, Impact: null })
             ErrorMessage ??= $"{from.Name} no longer holds everything that was ticked. Choose again.";
+        else if (Visits is OpenVisitQuestion.Leave or OpenVisitQuestion.Choose && Form.From is { } gone && !CanLeaveVisits)
+            ErrorMessage ??= $"Nothing was transferred, because {gone.Name} is no longer a rep. Their open visits can only move.";
         return Page();
     }
 

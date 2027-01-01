@@ -1,6 +1,8 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
@@ -29,7 +31,11 @@ internal sealed record FollowingRegion(int Id, string Name);
 /// <param name="Areas">What was chosen, without places inside another chosen one.</param>
 /// <param name="Regions">The regions that go too, because the last of their counties does.</param>
 internal sealed record TransferImpact(
-    int Locations, int Kept, IReadOnlyList<HeldArea> Areas, IReadOnlyList<FollowingRegion> Regions);
+    int Locations, int Kept, IReadOnlyList<HeldArea> Areas, IReadOnlyList<FollowingRegion> Regions)
+{
+    /// <summary>The open visits that the locations wait for.</summary>
+    public MovingVisits Visits { get; init; } = MovingVisits.None;
+}
 
 /// <summary>What a manager was shown before confirming a transfer.</summary>
 internal sealed record AgreedTransfer(int Locations, int[] RegionIds);
@@ -94,7 +100,12 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
     }
 
     /// <param name="Changes">The places that need a new assignment.</param>
-    private sealed record Plan(IReadOnlyList<PlaceKey> Changes, int Locations, IReadOnlyList<FollowingRegion> Regions);
+    /// <param name="Moving">Finds the locations that go, among those that the first rep owns.</param>
+    private sealed record Plan(
+        IReadOnlyList<PlaceKey> Changes,
+        int Locations,
+        IReadOnlyList<FollowingRegion> Regions,
+        Expression<Func<Location, bool>> Moving);
 
     private IQueryable<TerritoryAssignment> Current =>
         db.TerritoryAssignments.AsNoTracking().Where(assignment => assignment.EndedAtUtc == null);
@@ -127,25 +138,35 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
         string fromRepId, IReadOnlyCollection<PlaceKey> places, CancellationToken cancellationToken = default)
     {
         Holdings holdings = await ReadAsync(fromRepId, cancellationToken);
-        return MakePlan(holdings, places) is { } plan
-            ? new TransferImpact(
-                plan.Locations,
-                holdings.Counts.Sum(town => town.Count) - plan.Locations,
-                [.. FindChosen(Arrange(holdings), places.ToHashSet())],
-                plan.Regions)
-            : null;
+        if (MakePlan(holdings, places) is not { } plan)
+            return null;
+
+        return new TransferImpact(
+            plan.Locations,
+            holdings.Counts.Sum(town => town.Count) - plan.Locations,
+            [.. FindChosen(Arrange(holdings), places.ToHashSet())],
+            plan.Regions)
+        {
+            Visits = await db.ReadMovingVisitsAsync(
+                coverage.OwnedBy(fromRepId).Where(plan.Moving), new BusinessCalendar(timeProvider).Today, cancellationToken)
+        };
     }
 
     /// <summary>
-    ///     Transfers the places from this moment and keeps the previous assignments in the history. Open visits go with them.
+    ///     Transfers the places from this moment and keeps the previous assignments in the history.
     /// </summary>
     /// <param name="agreed">Nothing changes when the transfer would now do something else than this.</param>
+    /// <param name="visits">
+    ///     Which open visits stay with the rep who has them now. Null when nobody was asked: then only visits that were left
+    ///     with a rep before stay.
+    /// </param>
     public async Task<TransferStatus> TransferAsync(
         string fromRepId,
         StaffMember to,
         IReadOnlyCollection<PlaceKey> places,
         AgreedTransfer agreed,
         string assignedById,
+        VisitChoice? visits = null,
         CancellationToken cancellationToken = default)
     {
         await reps.SaveAsync(to, cancellationToken);
@@ -168,7 +189,7 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
             db.TerritoryAssignments.AddRange(changes.Select(place =>
                 TerritoryAssignment.Start(place, to.Id, assignedById, now)));
             await db.SaveNewOwnersAsync(
-                coverage.OwnedBy(fromRepId), new BusinessCalendar(timeProvider).Today, leaveAt: null, cancellation);
+                coverage.OwnedBy(fromRepId), new BusinessCalendar(timeProvider).Today, visits, cancellation);
             return TransferStatus.Transferred;
         }, cancellationToken);
     }
@@ -296,7 +317,13 @@ internal sealed class TransferStore(OrderingDbContext db, CoverageStore coverage
         HashSet<int> townIds = [.. towns.Select(town => town.Id)];
         List<OwnLocation> locations = SelectMovingLocations(holdings, scope, townIds);
         PlaceKey[] changes = AssignmentsFor(movingRegions, counties, countyIds, towns, locations);
-        return new Plan(changes, CountMovingLocations(holdings, scope, townIds, locations), following);
+        int[] locationIds = [.. locations.Select(location => location.Id)];
+        return new Plan(
+            changes,
+            CountMovingLocations(holdings, scope, townIds, locations),
+            following,
+            location => locationIds.Contains(location.Id) || townIds.Contains(location.TownId) ||
+                countyIds.Contains(location.Town.CountyId) || regions.Contains(location.Town.County.RegionId));
     }
 
     // Every county of a held region was read, so one that is missing here is not in a chosen region.

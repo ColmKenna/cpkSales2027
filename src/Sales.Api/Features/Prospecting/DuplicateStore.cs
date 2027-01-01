@@ -312,6 +312,7 @@ internal sealed class DuplicateStore(
                     prospect.RepId,
                     userId,
                     [new ExpectedMove(decision.OwnerId, 1)],
+                    visits: null,
                     cancellationToken) != AssignStatus.Assigned))
             return false;
 

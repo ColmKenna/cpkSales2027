@@ -149,7 +149,7 @@ internal sealed class BatchStore(OrderingDbContext db, CoverageStore coverage, R
             await db.SaveNewOwnersAsync(
                 db.Locations.Where(l => ids.Contains(l.Id)),
                 new BusinessCalendar(timeProvider).Today,
-                leaveVisitsAt,
+                leaveVisitsAt is null ? null : new VisitChoice(false, [.. leaveVisitsAt]),
                 cancellation);
             return batch.Id;
         }, cancellationToken);

@@ -97,7 +97,7 @@ internal static class BatchEndpoints
         // Someone who is no longer a rep can't make a visit any more.
         HashSet<int> leaveVisitsAt = [.. request.LeaveVisitsAt ?? []];
         if (leaveVisitsAt.Count > 0 && TransferEndpoints.Find(reps, fromRepId) is null)
-            return ValidationProblems.SingleField(nameof(request.LeaveVisitsAt), "Visits can only stay with a current rep.");
+            return ValidationProblems.SingleField(nameof(request.LeaveVisitsAt), TransferEndpoints.NotARepText);
 
         return await store.ReassignAsync(
             name, fromRepId, to, locationIds, context.User.FindFirstValue("sub")!, leaveVisitsAt, cancellationToken) is { } id

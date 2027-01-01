@@ -117,7 +117,7 @@ internal sealed class TownMoveStore(
             await db.SaveNewOwnersAsync(
                 db.Locations.Where(l => l.TownId == townId),
                 new BusinessCalendar(timeProvider).Today,
-                leaveAt: null,
+                choice: null,
                 cancellation);
             return MoveTownStatus.Moved;
         }, cancellationToken);

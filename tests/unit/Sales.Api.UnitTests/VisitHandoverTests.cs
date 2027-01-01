@@ -227,6 +227,98 @@ public sealed class VisitHandoverTests : OrderingTestBase
         Assert.Empty((await PlannerAsync(Aoife)).Locations);
     }
 
+    [Theory]
+    [InlineData("County")]
+    [InlineData("Town")]
+    [InlineData("Location")]
+    public async Task Should_LeaveTheChosenVisit_When_AnAreaIsTransferred(string levelName)
+    {
+        CoverageLevel level = Enum.Parse<CoverageLevel>(levelName);
+        // A place has to be the rep's own to be transferred, and a Location only is when it is assigned by itself.
+        await AssignAsync(CoverageLevel.Location, _byrnes, Colm);
+        PlaceKey[] places = level switch
+        {
+            CoverageLevel.County => [new PlaceKey(level, _wicklow)],
+            CoverageLevel.Town => [new PlaceKey(level, _town)],
+            _ => [new PlaceKey(level, _byrnes)]
+        };
+        var transfers = new TransferStore(_db, _coverage, new RepStore(_db), _clock);
+        TransferImpact impact = (await transfers.PreviewAsync(Colm.Id, places))!;
+        int[] moving = level == CoverageLevel.Location ? [_byrnes] : [_murphys, _byrnes];
+        Assert.Equal(moving.Length, impact.Visits.Count);
+        Assert.Equal(moving.Order(), impact.Visits.Items.Select(item => item.At.Location.Id).Order());
+        Assert.All(impact.Visits.Items, item => Assert.Equal((Oct(16), Oct(13)), (item.Visit.EndsOn, item.Visit.ScheduledOn)));
+
+        Assert.Equal(TransferStatus.Transferred, await transfers.TransferAsync(
+            Colm.Id, Aoife, places, new AgreedTransfer(moving.Length, []), "manager", new VisitChoice(false, [_byrnes])));
+
+        Dictionary<int, VisitDue> visits = (await VisitsAsync()).ToDictionary(due => due.LocationId);
+        Assert.Equal(("rep-colm", null, Oct(13)), Describe(visits[_byrnes]));
+        Assert.Equal(
+            level == CoverageLevel.Location ? (null, null, Oct(13)) : (null, "rep-colm", null), Describe(visits[_murphys]));
+    }
+
+    [Fact]
+    public async Task Should_LeaveEveryVisit_When_AnAreaIsAssignedToAnotherRep()
+    {
+        var town = new PlaceKey(CoverageLevel.Town, _town);
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            town, Aoife, "manager", [new ExpectedMove(Colm.Id, 2)], new VisitChoice(true, null)));
+
+        Assert.All(await VisitsAsync(), due => Assert.Equal(("rep-colm", null, Oct(13)), Describe(due)));
+        Assert.Equal(2, (await _home.ReadLeftAsync(Colm.Id)).Count);
+
+        // Moving them from now on takes them from the rep who was to finish them.
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            town, Brian, "manager", [new ExpectedMove(Aoife.Id, 2)], new VisitChoice(false, [])));
+        await AssertAllMovedAsync(Brian, "Colm");
+    }
+
+    [Fact]
+    public async Task Should_OnlyAskAboutVisitsThatMove_When_APartIsAssignedMoreSpecifically()
+    {
+        int region = await _db.Counties.Where(c => c.Id == _wicklow).Select(c => c.RegionId).SingleAsync();
+
+        // Colm's County stays with him when its Region goes to somebody else.
+        Assert.Equal((0, 2), (await CountAsync(CoverageLevel.Region, region), await CountAsync(CoverageLevel.County, _wicklow)));
+        await AssignAsync(CoverageLevel.Location, _murphys, Brian);
+        Assert.Equal((1, 1), (await CountAsync(CoverageLevel.County, _wicklow), await CountAsync(CoverageLevel.Town, _town)));
+        Assert.Equal(1, await CountAsync(CoverageLevel.Location, _murphys));
+        await AssignAsync(CoverageLevel.Town, _town, Aoife);
+        Assert.Equal((0, 1), (await CountAsync(CoverageLevel.County, _wicklow), await CountAsync(CoverageLevel.Town, _town)));
+
+        async Task<int> CountAsync(CoverageLevel level, int id)
+        {
+            MovingVisits visits = await _coverage.ReadMovingVisitsAsync(new PlaceKey(level, id));
+            Assert.Equal(visits.Count, visits.Items.Count);
+            return visits.Count;
+        }
+    }
+
+    [Fact]
+    public async Task Should_OnlyCountTheVisits_When_TheyAreTooManyToChooseFrom()
+    {
+        int customer = await _db.Locations.Where(l => l.Id == _murphys).Select(l => l.CustomerId).SingleAsync();
+        Location[] shops =
+        [
+            .. Enumerable.Range(0, BatchLimits.MaxLocations - 1).Select(i => new Location
+            {
+                Name = $"Shop {i}", NormalizedName = $"SHOP {i}", CustomerId = customer, TownId = _town
+            })
+        ];
+        _db.Locations.AddRange(shops);
+        await _db.SaveChangesAsync();
+        _db.VisitDues.AddRange(shops.Select(shop => new VisitDue
+        {
+            LocationId = shop.Id, StartsOn = Oct(5), EndsOn = Oct(16), State = VisitDueState.Open
+        }));
+        await _db.SaveChangesAsync();
+
+        MovingVisits visits = await _coverage.ReadMovingVisitsAsync(new PlaceKey(CoverageLevel.Town, _town));
+
+        Assert.Equal((BatchLimits.MaxLocations + 1, 0), (visits.Count, visits.Items.Count));
+    }
+
     [Fact]
     public async Task Should_MoveOpenVisits_When_TheTownMovesToAnotherRepsCounty()
     {
