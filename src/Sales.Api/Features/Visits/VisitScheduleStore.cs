@@ -124,7 +124,8 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                 foreach (VisitDue due in chosen.Except(covered))
                     due.ScheduledOn = null;
                 foreach (VisitDue due in covered)
-                    (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber) = (newDay, timeProvider.GetUtcNow(), null);
+                    (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber, due.SequencedAtUtc) =
+                        (newDay, timeProvider.GetUtcNow(), null, null);
 
                 DateOnly? EndOfCover(VisitDue due) =>
                     coverEnds.TryGetValue(due.Id, out DateOnly endsOn) ? endsOn : null;
@@ -184,41 +185,20 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
             if (day != today)
                 return null;
 
-            // Two queries, because the first tracks nothing.
-            int[] ids = await db.VisitsToday(repId, today).Select(due => due.Id).ToArrayAsync(cancellation);
-            ILookup<VisitStop, VisitDue> visits =
-                (await db.VisitDues.Where(due => ids.Contains(due.Id)).OrderBy(due => due.EndsOn).ToListAsync(cancellation))
-                .ToLookup(StopOf);
-            int[] locationIds = [.. visits.Select(visit => visit.Key.LocationId).Distinct()];
-            var locations = await db.Locations.Where(l => locationIds.Contains(l.Id))
-                .InListOrder()
-                .Select(l => new { l.Id, l.Name, l.TownId, Town = l.Town.Name })
-                .ToListAsync(cancellation);
-            var sequence = VisitSequence.Arrange(
-                from location in locations
-                from visit in visits.Where(visit => visit.Key.LocationId == location.Id)
-                select (Location: location, Visit: visit),
-                item => new VisitPlace(
-                    item.Visit.Min(due => due.SequenceNumber),
-                    item.Location.TownId,
-                    item.Location.Town,
-                    item.Visit.Min(due => due.ScheduledAtUtc ?? DateTimeOffset.MinValue)));
-
-            int from = sequence.FindIndex(item => item.Visit.Key == stop);
+            List<TodaysStop> sequence = await db.ReadTodaysStopsAsync(repId, today, cancellation);
+            int from = sequence.FindIndex(item => item.Stop == stop);
             if (from < 0)
                 return null;
-            var moved = sequence[from];
+            TodaysStop moved = sequence[from];
             sequence.RemoveAt(from);
-            int index = before is null ? sequence.Count : sequence.FindIndex(item => item.Visit.Key == before);
+            int index = before is null ? sequence.Count : sequence.FindIndex(item => item.Stop == before);
             if (index < 0)
                 return null;
             sequence.Insert(index, moved);
 
-            for (int i = 0; i < sequence.Count; i++)
-                foreach (VisitDue due in sequence[i].Visit)
-                    due.SequenceNumber = i + 1;
+            TodaysSequence.Fix(sequence, timeProvider.GetUtcNow());
             await db.SaveChangesAsync(cancellation);
-            return new SequencedVisit(moved.Location.Name, index + 1, sequence.Count);
+            return new SequencedVisit(moved.Location, index + 1, sequence.Count);
         }, cancellationToken);
 
     /// <summary>Returns the location, or null when the rep has no visits to make there.</summary>
@@ -235,7 +215,7 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
             .SingleOrDefaultAsync(cancellationToken);
     }
 
-    private static VisitStop StopOf(VisitDue due) =>
+    public static VisitStop StopOf(VisitDue due) =>
         new(due.LocationId, due is { IsOneOff: true, CampaignId: null } ? due.Id : null);
 
     /// <summary>Reads the open visits of a stop that are the rep's to make, first deadline first.</summary>

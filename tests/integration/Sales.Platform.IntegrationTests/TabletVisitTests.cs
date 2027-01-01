@@ -3,6 +3,7 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 using Tablet::Sales.Tablet.Core.Day;
 using Tablet::Sales.Tablet.Core.Visits;
@@ -95,6 +96,51 @@ public sealed class TabletVisitTests(StaffSite site) : IClassFixture<StaffSite>,
         await AssertStatusAsync(HttpStatusCode.Forbidden, browser.GetAsync(Page));
         await AssertStatusAsync(HttpStatusCode.BadRequest, manager.GetAsync($"{Endpoint}?page=0"));
         Assert.Equal(UploadStatus.NotAllowed, (await site.SendAsync(move, site.CreateAccount([StaffRoles.Manager]))).Status);
+    }
+
+    [Fact]
+    public async Task Should_ListTodayInTheTabletsSequence_When_TheTabletSendsIt()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        int other = await site.WithDbAsync(async db =>
+        {
+            var first = await db.Locations.Where(l => l.Id == shop).Select(l => new { l.CustomerId, l.TownId }).SingleAsync();
+            return (await new CustomerStore(db).AddLocationAsync(first.CustomerId, "Daly's", first.TownId)).Location!.Id;
+        });
+        await site.AssignAsync(other, rep.Subject);
+        await AddVisitAsync(shop);
+        await AddVisitAsync(other);
+        RepSnapshot day = await site.DownloadAsync(rep);
+        Tablet::Sales.PlannedLocationDto[] stops = [.. day.Planner.On(RepTablet.Today)];
+        Assert.Equal(2, stops.Length);
+        int[] chosen = [stops[1].Location.Id, stops[0].Location.Id];
+        SequenceBook book = new(
+            new WorkFiles<CapturedSequence>(RepTablet.Settings(_folder), "sequences", TabletJson.Default.CapturedSequence),
+            TimeProvider.System);
+        Assert.True(await book.SaveAsync(day, RepTablet.Today, [stops[1], stops[0]]));
+        CapturedSequence sequence = Assert.Single(book.All);
+
+        Assert.Empty((await site.SendAcceptedAsync(sequence, rep)).Changes);
+        Assert.Empty((await site.SendAcceptedAsync(sequence, rep)).Changes);
+
+        // The website and the next Sync list them like that.
+        using HttpClient browser = site.Browser(rep);
+        string home = await ReadAsync(browser, "/rep/home");
+        int[] places = [.. chosen.Select(id => home.IndexOf($"data-visit=\"{id}\"", StringComparison.Ordinal))];
+        Assert.True(places[0] > 0 && places[0] < places[1]);
+        RepSnapshot after = await site.DownloadAsync(rep);
+        Assert.Equal(chosen, after.Today.Visits.Select(visit => visit.LocationId));
+        Assert.Equal(chosen, after.Planner.On(RepTablet.Today).Select(stop => stop.Location.Id));
+
+        // It has to be from the rep's own tablet, and name each stop once.
+        (StaffSite.Account another, _) = await site.AddRepAsync();
+        Assert.Equal(400, (await site.SendAsync(sequence, another)).RefusedWith);
+        using HttpClient api = site.Api(rep);
+        foreach (object stopsSent in new object[] { Array.Empty<object>(), new[] { new { locationId = shop }, new { locationId = shop } } })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync("/api/v1/staff/rep/home/sequence", new
+            {
+                captured = new { snapshotId = day.Id, at = DateTimeOffset.UtcNow }, day = RepTablet.Today, stops = stopsSent
+            }));
     }
 
     private async Task<CapturedMove> MoveAsync(RepSnapshot day, int location, DateOnly to)

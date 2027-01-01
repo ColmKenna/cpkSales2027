@@ -137,7 +137,7 @@ public sealed class OfflineVisitTests : TabletTestBase
         Assert.Contains("has a day", _screen.Find("#no-day").TextContent);
         Assert.Equal((null, Today), (Moves.All.Single().From, Moves.All.Single().Day!.Value));
         await GoAsync("");
-        Assert.Contains("Harbour Chemist", _screen.Find("#added").TextContent);
+        Assert.Contains("Harbour Chemist", _screen.Find("#today").TextContent);
         Assert.Contains("Scheduled for Monday 28 December", _screen.Find("#upcoming").TextContent);
     }
 

@@ -2,7 +2,7 @@
 @inherits DayView
 
 <li>
-    <LocationLink Id="Stop.Location.Id" Name="@Stop.Location.Name" />
+    @(Number is { } number ? $"{number}. " : null)<LocationLink Id="Stop.Location.Id" Name="@Stop.Location.Name" />
     <div>@(On is null ? null : $"{Stop.Location.Town.Name} · ")@(Minutes is { } minutes ? DayLoad.Format(minutes) : "No duration")@(On is { } on && Stop.DescribeResult(on, Planner.Today) is { } result ? $" · {result}" : null)</div>
     @if (Stop.Cover is { } cover)
     {
@@ -43,6 +43,7 @@
             <MoveVisit Planner="Planner" Stop="Stop" From="On" Moved="Moved" />
         </details>
     }
+    @ChildContent
 </li>
 
 @code {
@@ -51,6 +52,12 @@
 
     /// <summary>The day that it is listed on, or null among the visits that need one.</summary>
     [Parameter] public DateOnly? On { get; set; }
+
+    /// <summary>Its place in the rep's sequence for the day, where that is shown.</summary>
+    [Parameter] public int? Number { get; set; }
+
+    /// <summary>What else the rep can do with it.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
 
     /// <summary>See <see cref="MoveVisit.Moved" />.</summary>
     [Parameter] public EventCallback<VisitMoved> Moved { get; set; }

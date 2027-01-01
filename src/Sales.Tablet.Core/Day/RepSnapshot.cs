@@ -351,6 +351,8 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(PositionUpload))]
 [JsonSerializable(typeof(CapturedMove))]
 [JsonSerializable(typeof(MoveUpload))]
+[JsonSerializable(typeof(CapturedSequence))]
+[JsonSerializable(typeof(SequenceUpload))]
 [JsonSerializable(typeof(CapturedBranchOrder))]
 [JsonSerializable(typeof(BranchOrderUpload))]
 [JsonSerializable(typeof(CapturedInvitation))]

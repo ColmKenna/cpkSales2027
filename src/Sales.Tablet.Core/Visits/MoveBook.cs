@@ -70,7 +70,9 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timePro
 
     /// <summary>The snapshot's planner as it is today, with what the rep moved here since.</summary>
     /// <param name="except">Moves to leave out, or null.</param>
-    internal PlannerDto Plan(RepSnapshot snapshot, DateOnly today, CapturedMove[]? except = null)
+    /// <param name="sequence">The sequence that the rep chose here for a day, or null.</param>
+    internal PlannerDto Plan(
+        RepSnapshot snapshot, DateOnly today, CapturedMove[]? except = null, CapturedSequence? sequence = null)
     {
         Dictionary<int, (DateOnly? Day, DateTimeOffset At)> moved = [];
         foreach (CapturedMove move in All.Where(move => move.CountsOver(snapshot) && except?.Contains(move) != true)
@@ -83,7 +85,7 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timePro
             today,
             planner.WeekStartsOn,
             planner.WorkingDay,
-            [.. planner.Locations.Select(stop => stop with { Visits = [.. stop.Visits.Select(Update)] })])
+            [.. planner.Locations.Select(stop => stop with { Visits = [.. stop.Visits.Select(visit => Place(stop.Stop, Update(visit)))] })])
         {
             Absences = planner.Absences, HandedOver = planner.HandedOver, Conflicts = planner.Conflicts
         };
@@ -99,6 +101,18 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timePro
                 IsOverdue = visit.EndsOn < today, NeedsDay = visit.ScheduledOn is not { } day || day < today
             };
         }
+
+        // A visit that got the day after the rep chose the sequence joins the end of its town.
+        PlannedVisitDto Place(VisitStopDto stop, PlannedVisitDto visit) =>
+            sequence is null || visit.ScheduledOn != sequence.Day
+                ? visit
+                : visit with
+                {
+                    SequenceNumber = moved.TryGetValue(visit.Id, out (DateOnly? Day, DateTimeOffset At) move) &&
+                        move.At > sequence.SavedAt
+                            ? null
+                            : sequence.FindPlace(stop)
+                };
     }
 
     protected override DateTimeOffset SavedAtOf(CapturedMove item, DateTimeOffset now) => now;

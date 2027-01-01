@@ -117,7 +117,7 @@
         <div class="alert alert-success planner-message" id="visit-moved" role="status">@Model.Moved</div>
     }
     <div class="towns" id="visit-sequence">
-        @foreach (TownStop town in Model.Home.Today.Towns)
+        @foreach (TownStop<TodaysVisitDto> town in Model.Home.Today.Towns)
         {
             <h3>@town.Town.Name, @town.Town.County</h3>
             <ol class="visits" role="list">

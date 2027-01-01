@@ -45,6 +45,7 @@ public sealed class TabletDay(
     ProspectBook prospects,
     PositionBook positions,
     MoveBook moves,
+    SequenceBook sequences,
     BranchOrderBook branchOrders,
     InvitationBook invitations,
     RequestLists requests,
@@ -56,13 +57,13 @@ public sealed class TabletDay(
 
     // Everything that the rep records here.
     private readonly WorkBook[] _books =
-        [moves, calls, orders, branchOrders, leads, prospects, positions, invitations];
+        [moves, sequences, calls, orders, branchOrders, leads, prospects, positions, invitations];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
     // that an Order was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that
-    // completes it.
+    // completes it, and before the sequence of that day.
     private readonly WorkBook[][] _stages =
-        [[moves, leads], [calls, prospects], [orders, branchOrders, positions, invitations]];
+        [[moves, leads], [sequences, calls, prospects], [orders, branchOrders, positions, invitations]];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
     private readonly SemaphoreSlim _connection = new(1, 1);
@@ -130,6 +131,9 @@ public sealed class TabletDay(
     /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
     public MoveBook Moves => moves;
 
+    /// <summary>The sequences that the rep chose here. It is empty while the day is closed.</summary>
+    public SequenceBook Sequences => sequences;
+
     /// <summary>The multi-branch orders that the rep built here. It is empty while the day is closed.</summary>
     public BranchOrderBook BranchOrders => branchOrders;
 
@@ -140,10 +144,12 @@ public sealed class TabletDay(
     public RequestList? Requests { get; private set; }
 
     /// <summary>
-    ///     The rep's visits of the week of the last Sync and the next one, with what they moved here since. Null while the
-    ///     day is closed.
+    ///     The rep's visits of the week of the last Sync and the next one, with what they moved and put in sequence here
+    ///     since. Null while the day is closed.
     /// </summary>
-    public PlannerDto? Planner => Snapshot is { } snapshot ? moves.Plan(snapshot, Today) : null;
+    public PlannerDto? Planner => Snapshot is { } snapshot
+        ? moves.Plan(snapshot, Today, sequence: sequences.FindLatest(snapshot, Today))
+        : null;
 
     /// <summary>
     ///     Offers to move the visits that a town still has on a day, to where the rep has just moved one. Those at a Location

@@ -129,7 +129,13 @@ internal enum CaptureChange
     /// <summary>
     ///     No invitation was sent, because the location is not the rep's or is closed for good, or the contact left it.
     /// </summary>
-    CannotInvite
+    CannotInvite,
+
+    /// <summary>The rep chose another sequence for the day on the website after this one, so that one counts.</summary>
+    SequencedLater,
+
+    /// <summary>The day that the rep put in sequence is not today any more, so there is nothing to change.</summary>
+    DayPassed
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>

@@ -500,6 +500,23 @@ public sealed class VisitSqlServerTests(OrderingSqlServer sqlServer) : OrderingS
         Assert.Equal(1, (await schedule.MoveInSequenceAsync(
             new VisitStop(shop, id), colm.Id, today, new VisitStop(shop)))!.Number);
         Assert.Equal([id, null], (await home.ReadTodayAsync(colm.Id)).Visits.Select(visit => visit.Due.OneOff?.Id));
+
+        // The tablet sends another sequence twice at once.
+        var snapshot = new RepSnapshot
+        {
+            Id = Guid.NewGuid(), RepId = colm.Id, TakenAtUtc = TimeProvider.System.GetUtcNow(), LocationIds = [shop]
+        };
+        db.RepSnapshots.Add(snapshot);
+        await db.SaveChangesAsync();
+        var sequence = new CapturedSequence(
+            new OfflineCapture(snapshot.Id, TimeProvider.System.GetUtcNow()), today, [new VisitStop(shop), new VisitStop(shop, id)]);
+        SavedCapture?[] sequenced = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+        {
+            await using OrderingDbContext own = CreateRetryingContext();
+            return await new CapturedSequenceStore(own, TimeProvider.System).SaveAsync(colm.Id, sequence);
+        }));
+        Assert.All(sequenced, saved => Assert.Empty(saved!.Changes));
+        Assert.Equal([null, id], (await home.ReadTodayAsync(colm.Id)).Visits.Select(visit => visit.Due.OneOff?.Id));
         var workingDays = new RepWorkingDayStore(db, new RepStore(db));
         Assert.Equal(2, (await new PlannerStore(db, new LocationSetupStore(db), workingDays, calendar)
             .ReadAsync(colm.Id, null)).Locations.Count);

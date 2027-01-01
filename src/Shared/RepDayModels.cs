@@ -154,27 +154,30 @@ public sealed record TodaysVisitDto(
 
 /// <summary>Visits in the same town that the rep makes one after the other.</summary>
 /// <param name="FirstNumber">The place of the first one in the day, from 1.</param>
-public sealed record TownStop(TownDto Town, int FirstNumber, IReadOnlyList<TodaysVisitDto> Visits);
+public sealed record TownStop<T>(TownDto Town, int FirstNumber, IReadOnlyList<T> Visits);
+
+internal static class TownStops
+{
+    /// <summary>The towns as the rep drives through them. One that they come back to is there again.</summary>
+    /// <param name="visits">The visits of a day, in the rep's sequence.</param>
+    public static IEnumerable<TownStop<T>> Of<T>(T[] visits, Func<T, TownDto> townOf)
+    {
+        for (int first = 0, next; first < visits.Length; first = next)
+        {
+            TownDto town = townOf(visits[first]);
+            next = first + 1;
+            while (next < visits.Length && townOf(visits[next]).Id == town.Id)
+                next++;
+            yield return new TownStop<T>(town, first + 1, visits[first..next]);
+        }
+    }
+}
 
 /// <param name="Visits">The visits that are scheduled for the day, in the rep's sequence.</param>
 /// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
 public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedActivityDto[] Activities)
 {
-    /// <summary>The towns as the rep drives through them. One that they come back to is there again.</summary>
-    public IEnumerable<TownStop> Towns
-    {
-        get
-        {
-            for (int first = 0, next; first < Visits.Length; first = next)
-            {
-                TownDto town = Visits[first].Town;
-                next = first + 1;
-                while (next < Visits.Length && Visits[next].Town.Id == town.Id)
-                    next++;
-                yield return new TownStop(town, first + 1, Visits[first..next]);
-            }
-        }
-    }
+    public IEnumerable<TownStop<TodaysVisitDto>> Towns => TownStops.Of(Visits, visit => visit.Town);
 }
 
 /// <summary>
