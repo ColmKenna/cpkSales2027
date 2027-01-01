@@ -55,6 +55,7 @@ public sealed class TabletDay(
     SequenceBook sequences,
     BranchOrderBook branchOrders,
     InvitationBook invitations,
+    AccountRequestBook accountRequests,
     AnswerBook answers,
     RequestLists requests,
     TimeProvider timeProvider)
@@ -67,7 +68,7 @@ public sealed class TabletDay(
     private readonly WorkBook[] _books =
     [
         moves, closures, durations, decisions, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects,
-        prospectUpdates, positions, invitations, answers
+        prospectUpdates, positions, invitations, accountRequests, answers
     ];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
@@ -80,7 +81,7 @@ public sealed class TabletDay(
         [moves, closures, durations, decisions, leads],
         [leadUpdates, prospects],
         [sequences, calls, prospectUpdates],
-        [orders, branchOrders, positions, invitations, answers]
+        [orders, branchOrders, positions, invitations, accountRequests, answers]
     ];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
@@ -289,6 +290,13 @@ public sealed class TabletDay(
 
     /// <summary>The invitations that the rep approved here. It is empty while the day is closed.</summary>
     public InvitationBook Invitations => invitations;
+
+    /// <summary>The accounts to order online that the rep asked for here. It is empty while the day is closed.</summary>
+    public AccountRequestBook AccountRequests => accountRequests;
+
+    /// <summary>See <see cref="AccountRequestBook.Update" />.</summary>
+    internal ContactAccountDto[]? FindContacts(SnapshotLocation location) =>
+        accountRequests.Update(location, Snapshot!, Requests);
 
     /// <summary>What the rep said about Orders that lost products. It is empty while the day is closed.</summary>
     public AnswerBook Answers => answers;

@@ -242,6 +242,12 @@ public sealed record SnapshotLocation(
     /// </summary>
     public Guid? ProspectId { get; init; }
 
+    /// <summary>
+    ///     Its active contacts by name, and how far each was with ordering online. What changed since is in
+    ///     <see cref="TabletDay.FindContacts" />. Null in a day saved by an older app.
+    /// </summary>
+    public ContactAccountDto[]? Contacts { get; init; }
+
     /// <summary>Its page in the app. One that stands in for a Prospect has that one's.</summary>
     [JsonIgnore] public string Page => Match.Id == 0 ? $"prospects/{ProspectId}" : $"locations/{Match.Id}";
 
@@ -414,6 +420,8 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(BranchOrderUpload))]
 [JsonSerializable(typeof(CapturedInvitation))]
 [JsonSerializable(typeof(InvitationUpload))]
+[JsonSerializable(typeof(CapturedAccountRequest))]
+[JsonSerializable(typeof(AccountRequestUpload))]
 [JsonSerializable(typeof(CapturedAnswer))]
 [JsonSerializable(typeof(AnswerUpload))]
 [JsonSerializable(typeof(RequestList))]

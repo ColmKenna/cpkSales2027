@@ -137,6 +137,9 @@ internal sealed record SnapshotLocation(
     ///     at the prospect before. Null for any other location.
     /// </summary>
     public Guid? ProspectId { get; init; }
+
+    /// <summary>See <see cref="ContactAccounts.ReadContactAccountsByLocationAsync" />.</summary>
+    public IReadOnlyList<ContactAccount> Contacts { get; init; } = [];
 }
 
 /// <summary>The branches of a Master Location, and what they agreed to stock.</summary>

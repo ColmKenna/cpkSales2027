@@ -68,8 +68,12 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, RepBrand> brands = await ReadSpecialistBrandsAsync(
             ids, repId, [.. countable.SelectMany(product => product.SpecialistBrandIds)], cancellationToken);
 
+        ILookup<int, ContactAccount> contacts =
+            await db.ReadContactAccountsByLocationAsync(ids, repId, calendar.Now, cancellationToken);
+
         var data = new LocationSnapshotData(
-            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf, agreed, brands);
+            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf, agreed, brands,
+            contacts);
         return new SnapshotLocationsBatch(
             BuildSnapshotLocations(matches, details, data),
             levels,
@@ -171,7 +175,8 @@ internal sealed class SnapshotLocationStore(
                     ? [.. data.Agreed[master].Select(range => range.Id)]
                     : [],
                 SpecialistBrandIds = [.. data.SpecialistBrands[match.Id].Select(brand => brand.Id)],
-                ProspectId = detail.ProspectId
+                ProspectId = detail.ProspectId,
+                Contacts = [.. data.Contacts[match.Id]]
             };
         })
     ];
@@ -416,5 +421,6 @@ internal sealed class SnapshotLocationStore(
         IReadOnlyDictionary<int, RepPosition> Positions,
         IReadOnlyDictionary<int, SnapshotChain> Chains,
         ILookup<int, SnapshotRange> Agreed,
-        ILookup<int, RepBrand> SpecialistBrands);
+        ILookup<int, RepBrand> SpecialistBrands,
+        ILookup<int, ContactAccount> Contacts);
 }

@@ -49,6 +49,8 @@ public static class TabletServices
             settings, "branch-orders", TabletJson.Default.CapturedBranchOrder));
         services.AddSingleton(new WorkFiles<CapturedInvitation>(
             settings, "invitations", TabletJson.Default.CapturedInvitation));
+        services.AddSingleton(new WorkFiles<CapturedAccountRequest>(
+            settings, "account-requests", TabletJson.Default.CapturedAccountRequest));
         services.AddSingleton(new WorkFiles<CapturedAnswer>(settings, "not-supplied", TabletJson.Default.CapturedAnswer));
         services.AddSingleton<CallBook>();
         services.AddSingleton<OrderBook>();
@@ -64,6 +66,7 @@ public static class TabletServices
         services.AddSingleton<SequenceBook>();
         services.AddSingleton<BranchOrderBook>();
         services.AddSingleton<InvitationBook>();
+        services.AddSingleton<AccountRequestBook>();
         services.AddSingleton<AnswerBook>();
         services.AddSingleton<RequestLists>();
         services.AddSingleton<WorkUploads>();

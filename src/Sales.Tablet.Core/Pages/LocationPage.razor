@@ -97,6 +97,10 @@ else
         </section>
     }
     <ChainCards @key="(nameof(ChainCards), Id)" Location="location" />
+    @if (!match.IsProspect)
+    {
+        <ContactsCard @key="(nameof(ContactsCard), Id)" Location="location" />
+    }
     <WorkList Title="On this tablet" Items="[.. Day.Work.OfType<LocationWork>().Where(item => item.IsAt(location))]" />
     <PositionCard @key="Id" Location="location" />
     @if (!match.IsClosed)

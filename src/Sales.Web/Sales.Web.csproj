@@ -18,6 +18,7 @@
         <Compile Include="..\Shared\BranchQuantityForm.cs" Link="Shared\BranchQuantityForm.cs" />
         <Compile Include="..\Shared\CallLimits.cs" Link="Shared\CallLimits.cs" />
         <Compile Include="..\Shared\ChainModels.cs" Link="Shared\ChainModels.cs" />
+        <Compile Include="..\Shared\ContactAccountDto.cs" Link="Shared\ContactAccountDto.cs" />
         <Compile Include="..\Shared\CustomerRequest.cs" Link="Shared\CustomerRequest.cs" />
         <Compile Include="..\Shared\CallModels.cs" Link="Shared\CallModels.cs" />
         <Compile Include="..\Shared\BrandRules.cs" Link="Shared\BrandRules.cs" />

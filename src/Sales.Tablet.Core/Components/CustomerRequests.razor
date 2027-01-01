@@ -34,9 +34,17 @@
                             <p>The invitation expired, and the customer asked for a new one.</p>
                             <button type="button" class="btn btn-primary" aria-describedby="request-@request.ContactId-name" @onclick="() => Day.Invitations.ApproveAsync(Day.Snapshot!, request)">Send new invitation</button>
                         }
+                        else if (Day.AccountRequests.FindUnsent(request.ContactId) is { } asked)
+                        {
+                            <p>You requested the account again. <a href="@asked.Page" aria-describedby="request-@request.ContactId-name">@asked.StateText</a></p>
+                        }
                         else
                         {
-                            <p>@(request.DecisionReason is null ? "Awaiting approval" : $"Declined — {request.DecisionReason}")@(request.CanRequestAgain ? ". You can request the account again on the website." : null)</p>
+                            <p>@(request.DecisionReason is null ? "Awaiting approval" : $"Declined — {request.DecisionReason}")</p>
+                            @if (request.CanRequestAgain && Day.Snapshot!.FindLocation(request.LocationId) is { Contacts: not null })
+                            {
+                                <a href="@($"locations/{request.LocationId}#contact-{request.ContactId}")" aria-describedby="request-@request.ContactId-name">Request again</a>
+                            }
                         }
                     </li>
                 }

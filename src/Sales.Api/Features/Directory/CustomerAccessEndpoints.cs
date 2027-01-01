@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -36,62 +35,19 @@ internal static class CustomerAccessEndpoints
         {
             string actor = context.GetStaffMember().Id;
             string email = input.Email?.Trim() ?? "";
-            if (!ValidEmail(email))
+            if (!EmailRules.IsValid(email))
                 return ValidationProblems.SingleField("Email", "Enter one valid email address.");
             if ((!manager && !await coverage.IsAssignedAsync(locationId, actor, token)) ||
                 !await Eligible(db, locationId).AnyAsync(l => l.ContactId == input.ContactId, token))
                 return Results.NotFound();
 
-            var account = await db.CustomerAccesses.FindAsync([input.ContactId], token);
-            if (account == null)
-            {
-                account = new CustomerAccess
+            return await db.SetUpAccountAsync(
+                    input.ContactId, locationId, actor, manager, email, clock.GetUtcNow(), mail, logger, token) switch
                 {
-                    ContactId = input.ContactId, LocationId = locationId, RequestedBy = actor, Email = email
+                    AccountSetupStatus.Done => Results.Ok(new { input.ContactId }),
+                    AccountSetupStatus.MailFailed => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+                    _ => Results.Conflict()
                 };
-                db.CustomerAccesses.Add(account);
-            }
-            else if (account.State != AccessState.Declined &&
-                (account.EmailSent || account.State == AccessState.Active || account.RequestedBy != actor ||
-                 account.LocationId != locationId || account.State != (manager ? AccessState.Invited : AccessState.Pending)))
-                return Results.Conflict();
-
-            account.LocationId = locationId;
-            account.RequestedBy = actor;
-            account.Email = email;
-            account.RequestedAtUtc = clock.GetUtcNow();
-            account.State = AccessState.Pending;
-            account.DecisionReason = null;
-            account.EmailSent = false;
-            account.Revision++;
-            string link = manager ? OrderingInvitations.Prepare(account, account.RequestedAtUtc)
-                : "/manager/online-ordering";
-            try
-            {
-                await db.SaveChangesAsync(token);
-            }
-            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
-            catch (DbUpdateException) when (db.Entry(account).State == EntityState.Added)
-            {
-                if (await db.CustomerAccesses.AnyAsync(a => a.ContactId == input.ContactId, token))
-                    return Results.Conflict();
-                throw;
-            }
-
-            try
-            {
-                await mail.SendAsync(manager ? email : null, link, token);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogWarning("Ordering email failed for contact {Id} ({Type})", input.ContactId, ex.GetType().Name);
-                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            }
-            account.EmailSent = true;
-            account.Revision++;
-            try { await db.SaveChangesAsync(token); }
-            catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
-            return Results.Ok(new { account.ContactId });
         });
 
         group.MapGet("/online-ordering", async (HttpContext context, OrderingDbContext db, CoverageStore coverage,
@@ -150,11 +106,11 @@ internal static class CustomerAccessEndpoints
             .Select(owner => owner.Location.Id);
 
     internal static IQueryable<LocationContact> Eligible(OrderingDbContext db, int locationId) =>
-        db.LocationContacts.AsNoTracking().Where(l => l.LocationId == locationId &&
+        Eligible(db).Where(l => l.LocationId == locationId);
+
+    /// <summary>The contacts who can order online, each with every location where they can.</summary>
+    internal static IQueryable<LocationContact> Eligible(OrderingDbContext db) =>
+        db.LocationContacts.AsNoTracking().Where(l =>
             l.Contact.IsActive && !l.Location.Customer.IsProspect &&
             l.Location.PermanentClosures.All(c => c.ReopenedAtUtc != null));
-
-    internal static bool ValidEmail(string email) =>
-        email.Length <= 254 && !email.Any(char.IsWhiteSpace) && new EmailAddressAttribute().IsValid(email) &&
-        System.Net.Mail.MailAddress.TryCreate(email, out var address) && address.Address == email;
 }

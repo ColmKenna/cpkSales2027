@@ -19,6 +19,7 @@
         <Compile Include="..\Shared\CallLimits.cs" Link="Shared\CallLimits.cs" />
         <Compile Include="..\Shared\ChainModels.cs" Link="Shared\ChainModels.cs" />
         <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
+        <Compile Include="..\Shared\ContactAccountDto.cs" Link="Shared\ContactAccountDto.cs" />
         <Compile Include="..\Shared\CustomerRequest.cs" Link="Shared\CustomerRequest.cs" />
         <Compile Include="..\Shared\CallModels.cs" Link="Shared\CallModels.cs" />
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
@@ -26,6 +27,7 @@
         <Compile Include="..\Shared\CycleEndModels.cs" Link="Shared\CycleEndModels.cs" />
         <Compile Include="..\Shared\CycleEndRules.cs" Link="Shared\CycleEndRules.cs" />
         <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
+        <Compile Include="..\Shared\EmailRules.cs" Link="Shared\EmailRules.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
         <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
         <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />

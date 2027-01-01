@@ -10,7 +10,7 @@ public sealed class OrderingInvitationTests
     [InlineData("Buyer <buyer@example.org>", false)]
     [InlineData("buyer@example.org,other@example.org", false)]
     public void RequiresOneAddress(string address, bool valid) =>
-        Assert.Equal(valid, CustomerAccessEndpoints.ValidEmail(address));
+        Assert.Equal(valid, EmailRules.IsValid(address));
 
     [Fact]
     public void PreparingAgainReplacesTheSecret()

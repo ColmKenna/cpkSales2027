@@ -1,0 +1,117 @@
+@* The contacts of a Location and their accounts to order online, as on the website's Location page. *@
+@inherits DayView
+
+@if (Day.FindContacts(Location) is { } contacts)
+{
+    <section class="card" id="contacts">
+        <h2>Contacts</h2>
+        @if (_saved is { } saved && saved.On == Day.Snapshot)
+        {
+            <div class="alert alert-success" role="status">@saved.Text</div>
+        }
+        @if (contacts.Length == 0)
+        {
+            <p>There were no active contacts here at your last Sync.</p>
+        }
+        else
+        {
+            <ul class="visits" role="list">
+                @foreach (ContactAccountDto contact in contacts)
+                {
+                    string id = $"contact-{contact.Id}";
+                    <li @key="contact.Id">
+                        <h3 id="@id">@contact.Name</h3>
+                        @if (Day.AccountRequests.FindUnsent(contact.Id) is { } asked)
+                        {
+                            <p>You requested the account for @asked.Email. <a href="@asked.Page" aria-describedby="@id">@asked.StateText</a></p>
+                        }
+                        else
+                        {
+                            <div>Online ordering: <strong>@contact.StatusText</strong></div>
+                            @if (contact.InvitationText is { } invitation)
+                            {
+                                <div class="source">@invitation</div>
+                            }
+                            @if (contact.CanSetUp && _openId == contact.Id)
+                            {
+                                <form @onsubmit="() => SaveAsync(contact)">
+                                    <p>One account covers all Locations linked to the contact. Confirm their email address first. A Sales Manager has to approve it before they get an invitation.</p>
+                                    <div class="form-row">
+                                        <div class="field">
+                                            <label for="@id-email">Email for @contact.Name</label>
+                                            <input id="@id-email" type="email" maxlength="@EmailRules.MaxLength" autocomplete="off" aria-describedby="@id-problem"
+                                                   aria-invalid="@(_problem is null ? null : "true")" @bind="_email" @bind:event="oninput" @ref="_input" />
+                                            <FieldProblem Id="@($"{id}-problem")" Text="@_problem" />
+                                        </div>
+                                    </div>
+                                    <div class="actions">
+                                        <button type="submit" class="btn btn-primary">Request approval</button>
+                                        <button type="button" class="btn btn-secondary" @onclick="() => _openId = null">Cancel</button>
+                                    </div>
+                                </form>
+                            }
+                            else if (contact.CanSetUp)
+                            {
+                                <button type="button" class="btn btn-secondary" aria-describedby="@id" @onclick="() => Open(contact)">@(contact.IsDeclined ? "Request again" : "Set up online ordering")</button>
+                            }
+                            else if (contact.CanRenew)
+                            {
+                                <a href="" aria-describedby="@id">Send it from Customer requests on Home</a>
+                            }
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+
+@code {
+    private int? _openId;
+    private string _email = "";
+    private string? _problem;
+    private ElementReference _input;
+    private bool _hasJustOpened;
+
+    /// <summary>What was saved. After a Sync, the contact says how far the account is.</summary>
+    private (string Text, RepSnapshot On)? _saved;
+
+    [Parameter, EditorRequired] public SnapshotLocation Location { get; set; } = null!;
+
+    private void Open(ContactAccountDto contact)
+    {
+        (_openId, _email, _problem, _saved) = (contact.Id, "", null, null);
+        _hasJustOpened = true;
+    }
+
+    private async Task SaveAsync(ContactAccountDto contact)
+    {
+        string email = _email.Trim();
+        if (!EmailRules.IsValid(email))
+        {
+            _problem = "Enter one valid email address.";
+            return;
+        }
+
+        if (Day.Snapshot is not { } snapshot)
+            return;
+        if (!await Day.AccountRequests.SaveAsync(snapshot, Location, contact, email))
+        {
+            _problem = "The request is not saved. The tablet may be full. Free some space and try again.";
+            return;
+        }
+
+        (_openId, _problem, _saved) = (
+            null, null, ($"Online ordering for {contact.Name} is requested. It is saved on this tablet, and goes at your next Sync.", snapshot));
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_hasJustOpened)
+            return;
+
+        // The button that opened the form is gone, and the focus with it.
+        _hasJustOpened = false;
+        await _input.FocusAsync();
+    }
+}
