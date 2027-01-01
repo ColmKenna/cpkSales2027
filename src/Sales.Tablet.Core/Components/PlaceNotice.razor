@@ -4,7 +4,7 @@
 @if (Work.IsUnsent)
 {
     SnapshotLocation? location = Day.FindLocation(Work);
-    @if (location is null && Day.FindAwaited(Work) is { State: WorkState.InProgress } prospect)
+    @if (location is null && Day.FindAwaited(Work) is CapturedProspect { State: WorkState.InProgress } prospect)
     {
         <div class="notice"><span><strong>@Day.DescribeMissing(Work)</strong> <a href="@prospect.Page">Save the Prospect</a> before you go on with this @Work.Kind.</span></div>
     }

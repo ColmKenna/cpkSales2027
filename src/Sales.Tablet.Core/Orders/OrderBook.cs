@@ -24,6 +24,10 @@ public sealed class OrderBook(WorkFiles<CapturedOrder> files, TimeProvider timeP
             CallId = call?.Id
         });
 
+    /// <summary>Finds the Order that the rep is still writing on a Call, or returns null. A Call builds one at a time.</summary>
+    internal CapturedOrder? FindDraft(Guid callId) =>
+        All.FirstOrDefault(order => order.CallId == callId && order.State == WorkState.InProgress);
+
     /// <summary>
     ///     Adds up what the rep gave free of charge in the month of a day that a snapshot does not know about, on Orders in
     ///     progress too.

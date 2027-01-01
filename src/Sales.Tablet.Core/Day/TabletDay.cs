@@ -783,7 +783,8 @@ public sealed class TabletDay(
             if (!await RenewAsync())
                 return;
 
-            // The server would save a Prospect without its Lead, and keep that one open. It can't change what it never got.
+            // The server would save a Prospect without its Lead, and keep that one open. It would also save an Order without
+            // its Call. It can't change what it never got.
             waiting.AddRange(stage.Where(work => work.State == WorkState.Ready && FindAwaited(work) is not null));
             Progress = stage.Length == 1
                 ? $"Sending {before + 1} of {count}…"
@@ -862,7 +863,10 @@ public sealed class TabletDay(
         if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
             AddProblem($"The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you moved. " +
                 "See Schedule Conflicts in your Planner.");
-        foreach (IGrouping<string, CapturedWork> group in waiting.GroupBy(work => work is CapturedProspect or CapturedLeadUpdate ? "Lead" : "Prospect"))
+        foreach (IGrouping<string, CapturedWork> group in waiting.GroupBy(work =>
+                     work is CapturedProspect or CapturedLeadUpdate ? "Lead"
+                     : FindAwaited(work) is CapturedProspect ? "Prospect"
+                     : "Call"))
             AddProblem($"{CapturedWork.Count(group)} not sent yet, because the {group.Key} has to go first. See Unsent work.");
 
         void AddProblem(string text) => Message = Message! with { Text = $"{Message.Text} {text}", IsProblem = true };
@@ -939,7 +943,7 @@ public sealed class TabletDay(
 
     /// <summary>
     ///     Finds what has to be sent before something: the Lead or the Prospect that it is about, while only this tablet has
-    ///     that.
+    ///     that, or the Call that an Order was taken on, while the rep is still writing it.
     /// </summary>
     internal CapturedWork? FindAwaited(CapturedWork work)
     {
@@ -951,7 +955,13 @@ public sealed class TabletDay(
             LocationWork { ProspectId: { } prospectId } => prospects.Find(prospectId),
             _ => null
         };
-        return first?.IsUnsent == true ? first : null;
+        if (first?.IsUnsent == true)
+            return first;
+
+        // A Call that the server refused holds nothing up, because the customer waits for the Order.
+        return work is CapturedOrder { CallId: { } callId } && calls.Find(callId) is { State: WorkState.InProgress } call
+            ? call
+            : null;
     }
 
     private static string SentText(IReadOnlyCollection<CapturedWork> sent) =>

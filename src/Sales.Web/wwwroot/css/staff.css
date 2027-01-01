@@ -848,6 +848,15 @@ a[href^="tel:"] {
     padding-left: .75rem;
 }
 
+/* In the app, what to order of a product or instead of it, on a line of its own too. */
+.order-quantity, .replace-with {
+    flex-basis: 100%;
+}
+
+.order-quantity .field {
+    max-width: 24rem;
+}
+
 .replacements > summary {
     display: list-item;
     min-height: 2.75rem;

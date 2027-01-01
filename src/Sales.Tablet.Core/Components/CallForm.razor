@@ -2,6 +2,12 @@
 @inherits DayView
 @inject NavigationManager Navigation
 
+@{
+    _draft.Refresh();
+    SnapshotLocation? location = Day.FindLocation(Call);
+    if (_entry is { } open && (_draft.Prices?.Find(open.ProductId) is not { IsOrderable: true } || !HasRow(open.Row)))
+        _entry = null;
+}
 <div class="call-form">
     <ProblemList Kind="Call" Problems="_problems" />
     <section class="card">
@@ -130,6 +136,14 @@
                     string? problem = Problem(CapturedCall.CountField(line));
                     LowStockLevelDto? low = Day.Snapshot!.FindLowStockLevel(locationId, line.ProductId, line.Unit);
                     SnapshotProduct? product = Day.Snapshot.FindProduct(line.ProductId);
+                    QuotedLine? ordered = _draft.Quote.Find(line.ProductId);
+                    string? replacedBy = _draft.DescribeReplacements(line.ProductId);
+
+                    // Only what is Low asks to be ordered. What is on the Order says so even when it is no longer Low.
+                    RepProductDto? sold = ordered is not null || replacedBy is not null || (line.IsLow && location is { Match.IsClosed: false })
+                        ? _draft.Prices?.Find(line.ProductId)
+                        : null;
+                    var row = new Row(line.ProductId, IsOnOrder: false);
                     <li class="@(line.IsSuggested ? "suggested" : null)" @key="line.ProductId">
                         <div>
                             <strong>@line.Name</strong> @line.Sku
@@ -146,6 +160,10 @@
                                 <div class="source">@notice</div>
                             }
                             <OutsideRanges IsShown="product is { IsOutsideRanges: true }" />
+                            @if (replacedBy is not null)
+                            {
+                                <div>Replaced (@replacedBy)</div>
+                            }
                         </div>
                         <div class="stock-line">
                             <label><input type="checkbox" aria-label="Low: @line.Name" @bind:get="line.IsLow" @bind:set="value => SetAsync(() => line.IsLow = value)" /> Low</label>
@@ -156,10 +174,22 @@
                                        aria-label="Count@(Units.LabelSuffix(line.Unit)): @line.Name" aria-describedby="@id-error" aria-invalid="@(problem is null ? null : "true")"
                                        @bind:event="oninput" @bind:get="line.Count" @bind:set="value => SetAsync(() => line.Count = value)" />
                             </div>
+                            @if (sold is { IsOrderable: true } && _entry?.Row != row)
+                            {
+                                string text = ordered is null ? "Add to order" : $"On order ({ordered.AmountText})";
+                                <button type="button" class="btn btn-secondary" aria-label="@text: @line.Name" @onclick="() => Ask(row, line.ProductId)">@text</button>
+                            }
                             <button type="button" class="btn btn-secondary" aria-label="Remove @line.Name" @onclick="() => SetAsync(() => Call.Stock.Remove(line))">Remove</button>
                             <div class="low-hint" role="status">@(low is not null && line.Amount <= low.Level ? low.HintText : null)</div>
                         </div>
                         <FieldProblem Id="@($"{id}-error")" Text="@problem" />
+                        @if (sold is not null && ordered is null && ReplacementButtons.List(sold, _draft.Quote).Length > 0)
+                        {
+                            <div class="actions replace-with">
+                                <ReplacementButtons Product="sold" Quote="_draft.Quote" Choose="(RepProductDto replacement) => Ask(row, replacement.Id, sold)" />
+                            </div>
+                        }
+                        @AskQuantity(row)
                     </li>
                 }
             </ul>
@@ -167,6 +197,74 @@
     </section>
     <CompetitorNotes Notes="Call.CompetitorNotes" Wording="NoteWording.OnCall" Likely="@(Call.Stock.Where(line => !line.IsBlank).Select(line => new LinkedProduct(line.ProductId, line.Name)))"
                      Problems="_problems" Changed="KeepAsync" />
+    @if (_draft.Quote.Lines.Count > 0)
+    {
+        PricedOrder priced = _draft.Quote.Order;
+        <section class="card stock" id="draft-order">
+            <h2>Draft Order</h2>
+            <p>Clearing Low or removing a product from the list above does not change it. Once the Call is saved, check the Order with the customer and save it too. It is not sent before that.</p>
+            @if (location?.Chain is { Branches.Length: > 0 })
+            {
+                <p>It is for @Call.Location itself, not for its branches.</p>
+            }
+            @if (_isOrderFull)
+            {
+                <p class="field-validation-error" role="alert">An Order can have up to @CallLimits.MaxOrderLines products.</p>
+            }
+            <ul class="products" role="list">
+                @foreach (QuotedLine line in _draft.Quote.Lines)
+                {
+                    RepProductDto? product = _draft.Prices?.Find(line.ProductId);
+                    string? problem = _draft.Quote.Problems.GetValueOrDefault(line);
+                    var row = new Row(line.ProductId, IsOnOrder: true);
+                    <li @key="line">
+                        <div>
+                            <strong>@line.Name</strong> @line.Sku
+                            @if (line.IsFree)
+                            {
+                                <div class="source">@line.AmountText free of charge</div>
+                            }
+                            else if (product is not null && problem is null && priced.FindLine(line.ProductId) is { Total: not null } found)
+                            {
+                                <LineDetails Product="product" Line="found" Offers="priced.Offers" />
+                            }
+                            else
+                            {
+                                <div class="source">Quantity: @line.AmountText</div>
+                            }
+                            @if ((product is { IsOrderable: false } ? product.UnavailableNotice : product?.Notice) is { } notice)
+                            {
+                                <div class="notice">@notice</div>
+                            }
+                        </div>
+                        @if (_draft.Prices is not null)
+                        {
+                            <div class="actions">
+                                @if (product is { IsOrderable: true } && !line.IsFree && _entry?.Row != row)
+                                {
+                                    <button type="button" class="btn btn-secondary" aria-label="Change quantity: @line.Name" @onclick="() => Ask(row, line.ProductId)">Change quantity</button>
+                                }
+                                <button type="button" class="btn btn-secondary" aria-label="@($"Remove from order{(line.IsFree ? ", free of charge" : null)}: {line.Name}")" @onclick="() => OrderAsync(() => _draft.RemoveAsync(line))">Remove from order</button>
+                            </div>
+                        }
+                        @if (problem is not null)
+                        {
+                            <span class="field-validation-error">@problem</span>
+                        }
+                        @if (!line.IsFree)
+                        {
+                            @AskQuantity(row)
+                        }
+                    </li>
+                }
+            </ul>
+            @if (_draft.Prices is not null)
+            {
+                <p class="order-total" role="status">Total without tax: <strong>@priced.Total.ToString("C")</strong></p>
+            }
+        </section>
+        <OfferSummary Order="priced" Lost="_draft.Quote.Lost" Add="AddMissingAsync" />
+    }
     <p>What you enter is kept on this tablet as you go.@(Call.IsVisit ? " You check a summary before an in-person Call is saved." : null)</p>
     @if (_isDiscarding)
     {
@@ -183,12 +281,37 @@
     private Dictionary<string, string> _problems = [];
     private bool _isFull;
     private bool _isDiscarding;
+    private bool _isOrderFull;
     private Guid? _toFocus;
+    private CallDraft _draft = null!;
+    private Entry? _entry;
+
+    /// <summary>A product in the list of stock or on the Order.</summary>
+    private sealed record Row(Guid ProductId, bool IsOnOrder);
+
+    /// <summary>A quantity for the Order that the rep is typing.</summary>
+    /// <param name="Row">Where they asked for it.</param>
+    /// <param name="Before">What the Order had when they did, or null.</param>
+    /// <param name="Replaces">The product that it is instead of, or null.</param>
+    private sealed record Entry(Row Row, Guid ProductId, string? Before, RepProductDto? Replaces)
+    {
+        public string? Quantity { get; set; } = Before;
+        public string? Problem { get; set; }
+
+        /// <summary>Whether the rep typed something that is not on the Order yet.</summary>
+        public bool IsUnused => !string.IsNullOrWhiteSpace(Quantity) && Quantity != Before;
+    }
 
     [Parameter, EditorRequired] public CapturedCall Call { get; set; } = null!;
 
     /// <summary>Raised when the rep saves a Call that has no problems.</summary>
     [Parameter, EditorRequired] public EventCallback<CapturedCall> Finish { get; set; }
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _draft = new CallDraft(Day, Call);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -226,8 +349,68 @@
     private Task FinishAsync()
     {
         _problems = Call.FindProblems();
+        if (_entry is { IsUnused: true } typed)
+        {
+            // Saving the Call would lose it, and the rep would think that it is ordered.
+            _problems[nameof(Entry)] = $"Add {Day.Snapshot!.FindProduct(typed.ProductId)?.Name ?? "the product"} to the order, or cancel its quantity.";
+        }
+
         return _problems.Count == 0 ? Finish.InvokeAsync(Call) : Task.CompletedTask;
     }
+
+    private void TypeQuantity(Entry entry, string? value)
+    {
+        (entry.Quantity, entry.Problem) = (value, null);
+        _problems.Remove(nameof(Entry));
+    }
+
+    private void CloseEntry()
+    {
+        _entry = null;
+        _problems.Remove(nameof(Entry));
+    }
+
+    private bool HasRow(Row row) => row.IsOnOrder
+        ? _draft.Quote.Find(row.ProductId) is not null
+        : Call.Stock.Exists(line => line.ProductId == row.ProductId);
+
+    private void Ask(Row row, Guid productId, RepProductDto? replaces = null) =>
+        _entry = new Entry(row, productId, _draft.Quote.Find(productId)?.Quantity, replaces);
+
+    /// <summary>The box for a quantity, in the row where the rep asked for it.</summary>
+    private RenderFragment? AskQuantity(Row row)
+    {
+        if (_entry is not { } entry || entry.Row != row || _draft.Prices?.Find(entry.ProductId) is not { } product)
+            return null;
+
+        string? stock = Call.Stock.Find(line => line.ProductId == product.Id)?.StockText;
+        return @<OrderQuantity @key="entry.ProductId" Product="product" IsOnOrder="entry.Before is not null" Line="_draft.Quote.Order.FindLine(product.Id)" Stock="@stock" InsteadOf="@entry.Replaces?.Name"
+                               Quantity="@entry.Quantity" QuantityChanged="(string? value) => TypeQuantity(entry, value)" Problem="@(entry.Problem ?? Problem(nameof(Entry)))"
+                               Save="() => OrderAsync(product, entry)" Cancel="CloseEntry" />;
+    }
+
+    private async Task OrderAsync(RepProductDto product, Entry entry)
+    {
+        decimal? quantity = Units.Read(entry.Quantity);
+        entry.Problem = product.Measure.FindProblem(quantity);
+        if (entry.Problem is not null)
+            return;
+
+        CloseEntry();
+        await OrderAsync(async () => _isOrderFull = !await _draft.SetAsync(product, quantity!.Value, entry.Replaces?.Id));
+    }
+
+    /// <summary>Changes the Order, and keeps the Call that it is taken on.</summary>
+    private async Task OrderAsync(Func<Task> change)
+    {
+        _isOrderFull = false;
+        await change();
+        await KeepAsync();
+    }
+
+    private Task AddMissingAsync(MissingProductDto missing) => _draft.Prices?.Find(missing.Product!.Id) is { } product
+        ? OrderAsync(async () => _isOrderFull = !await _draft.AddAsync(product, missing.Quantity))
+        : Task.CompletedTask;
 
     private void Leave() => Navigation.NavigateTo(Day.FindPlacePage(Call), replace: true);
 }

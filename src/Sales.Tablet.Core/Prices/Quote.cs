@@ -28,6 +28,9 @@ public sealed class QuotedLine
 
     [JsonIgnore] public decimal? Amount => Units.Read(Quantity);
 
+    /// <summary>How much of it is there, such as "2" or "0.5 kg".</summary>
+    [JsonIgnore] internal string AmountText => Units.Describe(Amount ?? 0m, Unit);
+
     internal static QuotedLine Of(RepProductDto product, bool isFree, decimal quantity) => new()
     {
         ProductId = product.Id,
