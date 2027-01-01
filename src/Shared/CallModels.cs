@@ -44,6 +44,11 @@ public sealed record SuggestedProductDto(
     };
 }
 
+/// <summary>Another call that a call is linked to.</summary>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+public sealed record LinkedCallDto(int Id, string Channel, DateTimeOffset At, string? RepName);
+
 /// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
 public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);
 

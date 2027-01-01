@@ -403,7 +403,14 @@ public sealed record SnapshotCall(
 
     /// <summary>What became of the Range changes that it proposed, or null when there were none.</summary>
     public SavedRangeReviewDto? RangeReview { get; init; }
+
+    /// <summary>What a follow-up to it starts from. Null in a day saved by an older app.</summary>
+    public SnapshotFollowUp? FollowUp { get; init; }
 }
+
+/// <param name="Original">The Call that it adds to: the one that it is recorded from, or the first when that is a follow-up.</param>
+/// <param name="NotChecked">The products that nobody had checked on that Call or on its follow-ups.</param>
+public sealed record SnapshotFollowUp(LinkedCallDto Original, Guid[] NotChecked);
 
 /// <summary>What was recorded on a Call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on the Call.</param>

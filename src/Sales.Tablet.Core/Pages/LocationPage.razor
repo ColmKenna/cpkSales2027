@@ -185,6 +185,33 @@ else
                 {
                     <p><a href="@recordedHere.Page">Open the Call on this tablet</a></p>
                 }
+                @if (call.FollowUp is { Original: var original })
+                {
+                    SnapshotCall[] later = [.. location.RecentCalls.Where(other => other.IsFollowUp && other.FollowUp?.Original.Id == call.Id).Reverse()];
+                    CapturedCall[] waiting = [.. recorded.Where(own => own.FollowUpOf == call.Id && own.SavedAt is not null && !IsRecent(own, location)).Reverse()];
+                    if (call.IsFollowUp)
+                    {
+                        <p>Follow-up to: @WorkText.Describe(original)</p>
+                    }
+                    if (later.Length + waiting.Length > 0)
+                    {
+                        <p>Follow-up Calls. The latest count of a product is its current one.</p>
+                        <ul class="counts">
+                            @foreach (SnapshotCall followUp in later)
+                            {
+                                <li>@RecordedActivityDto.DescribeCall(followUp.Channel) on @WorkText.Format(followUp.At) by @(followUp.RepName ?? "you")</li>
+                            }
+                            @foreach (CapturedCall own in waiting)
+                            {
+                                <li><a href="@own.Page">@RecordedActivityDto.DescribeCall(own.Channel) on @WorkText.Format(own.SavedAt!.Value)</a>, on this tablet</li>
+                            }
+                        </ul>
+                    }
+                    if (!match.IsClosed)
+                    {
+                        <p><button type="button" class="btn btn-secondary" aria-label="Record follow-up call to the @RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @WorkText.Format(call.At)" @onclick="() => FollowUp(location, call)">Record follow-up call</button></p>
+                    }
+                }
             </details>
         }
     </section>
@@ -216,6 +243,9 @@ else
 
     private void RecordFor(SnapshotLocation location, int oneOffId) =>
         Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, location, oneOffId).Page);
+
+    private void FollowUp(SnapshotLocation location, SnapshotCall call) =>
+        Navigation.NavigateTo(Day.Calls.StartFollowUp(Day.Snapshot!, location, call).Page);
 
     /// <summary>Whether the recent Calls and Orders have it, with what became of it.</summary>
     private static bool IsRecent(LocationWork work, SnapshotLocation location) => work.ServerId is { } id && work switch

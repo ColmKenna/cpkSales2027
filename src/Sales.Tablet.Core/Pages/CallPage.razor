@@ -15,7 +15,7 @@ else
     <p>@call.Location, @call.Place</p>
     @if (call.FollowUpText is { } original && call.State == WorkState.InProgress)
     {
-        <p class="call-help">Adds to your @original. Record only what is new. The first Call stays as it is.</p>
+        <p class="call-help">Adds to the @original. Record only what is new. The first Call stays as it is.</p>
     }
     <PlaceNotice Work="call" />
     @if (call.State == WorkState.InProgress && !_isReviewing)

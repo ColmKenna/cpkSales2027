@@ -303,6 +303,57 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhatAFollowUpAddsTo_When_TheFirstCallIsNotAmongTheRecentOnes()
+    {
+        StaffMember aoife = new("rep-aoife", "Aoife", null);
+        await _reps.SaveAsync(aoife);
+        int shop = await AddShopAsync();
+        var catalog = new CatalogStore(_db, _clock);
+        Guid balm = (await catalog.TryAddAsync("BAL-1", "Balm", 10m)).Item!.Id;
+        Guid soap = (await catalog.TryAddAsync("SOA-1", "Soap", 10m)).Item!.Id;
+        Call first = Add(0, aoife, null, Line(balm, null), Line(soap, null));
+        await _db.SaveChangesAsync();
+        Call counted = Add(1, Colm, first.Id, Line(soap, 2m));
+        Call alone = Add(2, Colm, null, Line(balm, null), Line(soap, null));
+        Call later = Add(3, aoife, first.Id);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        SnapshotLocation location = Assert.Single((await CreateSnapshotStore().TakeAsync(Colm)).Locations);
+
+        Assert.Equal([later.Id, alone.Id, counted.Id], location.RecentCalls.Select(call => call.Id));
+        Assert.Equal([true, false, true], location.RecentCalls.Select(call => call.IsFollowUp));
+        Assert.Equal([first.Id, alone.Id, first.Id], location.RecentCalls.Select(call => call.FollowUp!.Original.Id));
+        Assert.Equal(["Aoife", null, "Aoife"], location.RecentCalls.Select(call => call.FollowUp!.Original.RepName));
+
+        // The soap was counted on a follow-up. What another Call found says nothing about this one.
+        Assert.Equal([balm], location.RecentCalls[0].FollowUp!.NotChecked);
+        Assert.Equal(new[] { balm, soap }.Order(), location.RecentCalls[1].FollowUp!.NotChecked.Order());
+
+        // The website starts a follow-up from the same.
+        FollowUpStart page = (await new StockSuggestionStore(_db, _coverage, _repProducts)
+            .ReadFollowUpAsync(shop, Colm.Id, later.Id))!;
+        Assert.Equal(location.RecentCalls[0].FollowUp!.Original, page.Original);
+        Assert.Equal([balm], page.NotChecked.Select(product => product.Id));
+
+        Call Add(int minute, StaffMember rep, int? followUpOf, params CallStockLine[] lines)
+        {
+            var call = new Call
+            {
+                SubmissionId = Guid.NewGuid(), LocationId = shop, RepId = rep.Id, Channel = CallChannel.InPerson,
+                CapturedAtUtc = Morning.AddMinutes(minute), FollowUpOfId = followUpOf, StockLines = [.. lines]
+            };
+            _db.Calls.Add(call);
+            return call;
+        }
+
+        static CallStockLine Line(Guid product, decimal? count) => new()
+        {
+            ProductId = product, Count = count, IsLow = false
+        };
+    }
+
+    [Fact]
     public async Task Should_GiveALocationItsOwnLevels_When_ItHasAThresholdOfItsOwn()
     {
         int town = await _geography.AddTownAsync("Arklow");
@@ -501,6 +552,18 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         SnapshotContent snapshot = await CreateSnapshotStore().TakeAsync(Colm);
         Assert.Empty(snapshot.Replacements);
         Assert.DoesNotContain(_sql.Commands, sql => sql.Contains("ProductReplacements"));
+    }
+
+    /// <summary>Adds a location in a town that the rep has.</summary>
+    private async Task<int> AddShopAsync()
+    {
+        int town = await _geography.AddTownAsync("Arklow");
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int shop = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Town, town), Colm, "manager", [new ExpectedMove(null, 1)]));
+        return shop;
     }
 
     private RepLocationStore CreateLocationStore() => new(

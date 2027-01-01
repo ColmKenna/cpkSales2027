@@ -206,6 +206,9 @@ internal sealed record SnapshotCall(
 
     /// <summary>What became of the range changes that it proposed, or null when there were none.</summary>
     public SavedRangeReview? RangeReview { get; init; }
+
+    /// <summary>What a follow-up to it adds to: the call itself, or the first one when it is a follow-up.</summary>
+    public FollowedUpCall? FollowUp { get; init; }
 }
 
 /// <summary>What a rep recorded on a call about a campaign.</summary>

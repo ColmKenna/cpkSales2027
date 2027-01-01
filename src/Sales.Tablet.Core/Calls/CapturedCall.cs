@@ -25,7 +25,7 @@ public sealed class CapturedCall : LocationWork
     /// <summary>The Call on the server that it adds to, or null when it stands alone.</summary>
     public int? FollowUpOf { get; init; }
 
-    /// <summary>What that Call was, such as "In-person Call on 28 Dec 2026, 10:05".</summary>
+    /// <summary>What that Call was, such as "In-person Call on 28 Dec 2026, 10:05", and who recorded it if that was someone else.</summary>
     public string? FollowUpText { get; init; }
 
     /// <summary>InPerson or Phone, or null until the rep has said.</summary>

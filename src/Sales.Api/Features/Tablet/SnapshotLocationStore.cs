@@ -348,7 +348,7 @@ internal sealed class SnapshotLocationStore(
                 call.CapturedAtUtc,
                 call.RepId,
                 RepName = call.Rep.Name,
-                IsFollowUp = call.FollowUpOfId != null,
+                call.FollowUpOfId,
                 OneOff = oneOffs.FirstOrDefault(oneOff => oneOff.Id == call.OneOffVisitId),
                 call.PitchNotes,
                 Stock = call.StockLines.OrderBy(line => line.Product.Name).ThenBy(line => line.Product.Sku)
@@ -360,19 +360,22 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, SnapshotOutcome> outcomes = await ReadOutcomesAsync(recent, cancellationToken);
         IReadOnlyDictionary<int, SavedRangeReview> reviews =
             await SavedRangeReview.ReadByCallAsync(db, products.NameableTo(repId), recent, cancellationToken);
+        IReadOnlyDictionary<int, FollowedUpCall> followedUp = await suggestions.ReadFollowedUpAsync(
+            [.. rows.Select(call => call.FollowUpOfId ?? call.Id).Distinct()], repId, cancellationToken);
         return rows.ToLookup(call => call.LocationId, call => new SnapshotCall(
             call.Id,
             call.Channel,
             BusinessCalendar.ToLocal(call.CapturedAtUtc),
             call.RepId == repId ? null : call.RepName,
-            call.IsFollowUp,
+            call.FollowUpOfId is not null,
             call.PitchNotes,
             call.Stock,
             call.Notes)
         {
             OneOff = call.OneOff,
             Outcomes = [.. outcomes[call.Id]],
-            RangeReview = reviews.GetValueOrDefault(call.Id)
+            RangeReview = reviews.GetValueOrDefault(call.Id),
+            FollowUp = followedUp[call.FollowUpOfId ?? call.Id]
         });
     }
 

@@ -45,11 +45,37 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
     {
         // Following up a follow-up adds to the first Call, as on the server.
         int original = sent.FollowUpOf ?? sent.ServerId!.Value;
+        if (Array.Find(location.RecentCalls, call => call.FollowUp?.Original.Id == original) is { } recent)
+            return StartFollowUp(snapshot, location, recent);
+
         IEnumerable<IGrouping<Guid, CountedProduct>> products = All
             .Where(call => call.SavedAt is not null && (call.ServerId == original || call.FollowUpOf == original))
             .SelectMany(call => call.Recorded)
             .GroupBy(line => line.ProductId);
-        return Begin(new CapturedCall
+        return BeginFollowUp(
+            snapshot, location, original, sent.FollowUpText ?? $"{sent.Title} on {WorkText.Format(sent.SavedAt!.Value)}",
+            products.Where(lines => lines.All(line => line.IsBlank)).Select(lines => lines.Key));
+    }
+
+    /// <summary>
+    ///     Begins a Call that adds to one that the server had at the last Sync, whoever recorded it. It starts with what nobody
+    ///     had checked by then, without what this tablet has counted since.
+    /// </summary>
+    /// <param name="call">One that says what a follow-up starts from.</param>
+    public CapturedCall StartFollowUp(RepSnapshot snapshot, SnapshotLocation location, SnapshotCall call)
+    {
+        (LinkedCallDto original, Guid[] notChecked) = call.FollowUp!;
+        IEnumerable<Guid> counted = All.Where(own => own.SavedAt is not null && own.FollowUpOf == original.Id)
+            .SelectMany(own => own.Recorded)
+            .Where(line => !line.IsBlank)
+            .Select(line => line.ProductId);
+        return BeginFollowUp(snapshot, location, original.Id, WorkText.Describe(original), notChecked.Except(counted));
+    }
+
+    /// <param name="original">The Call on the server that it adds to.</param>
+    private CapturedCall BeginFollowUp(
+        RepSnapshot snapshot, SnapshotLocation location, int original, string text, IEnumerable<Guid> notChecked) =>
+        Begin(new CapturedCall
         {
             Id = Guid.NewGuid(),
             RepId = snapshot.RepId,
@@ -60,21 +86,20 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
             Place = LocationWork.PlaceOf(location),
             StartedAt = Now,
             FollowUpOf = original,
-            FollowUpText = sent.FollowUpText ?? $"{sent.Title} on {WorkText.Format(sent.SavedAt!.Value)}",
+            FollowUpText = text,
             LastCheckedAt = location.LastCheckedAt,
             Campaigns = FindCampaigns(snapshot, location),
             OneOffs = FindOneOffs(snapshot, location),
             ReviewedRanges = location.Chain?.ReviewedRanges ?? [],
             Stock =
             [
-                .. products.Where(lines => lines.All(line => line.IsBlank))
-                    .Select(lines => snapshot.FindProduct(lines.Key))
+                .. notChecked.Select(snapshot.FindProduct)
                     .OfType<SnapshotProduct>()
                     .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
+                    .Take(CallLimits.MaxProducts)
                     .Select(product => CountedProduct.Of(product, "Not checked"))
             ]
         });
-    }
 
     /// <summary>The campaigns that a new Call can have an outcome for: those whose visit the rep has not made here.</summary>
     private CallCampaignDto[] FindCampaigns(RepSnapshot snapshot, SnapshotLocation location) =>
