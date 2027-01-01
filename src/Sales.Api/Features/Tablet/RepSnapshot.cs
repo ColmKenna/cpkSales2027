@@ -143,6 +143,18 @@ internal sealed record SnapshotLocation(
 
     /// <summary>The one before Position, which the rep can go back to, or none.</summary>
     public IReadOnlyList<RepPosition> EarlierPositions { get; init; } = [];
+
+    /// <summary>Set when the rep is a specialist there, also when they own it.</summary>
+    public SpecialistRole? Specialist { get; init; }
+
+    /// <summary>Set when the rep covers a visit there.</summary>
+    public RepCover? Cover { get; init; }
+
+    /// <summary>Set when it went to somebody else and a visit was left with the rep.</summary>
+    public RepHandover? Handover { get; init; }
+
+    /// <summary>Since when it is closed for good, in the reps' local time, or null while it is open.</summary>
+    public DateTimeOffset? ClosedAt { get; init; }
 }
 
 /// <summary>The branches of a Master Location, and what they agreed to stock.</summary>

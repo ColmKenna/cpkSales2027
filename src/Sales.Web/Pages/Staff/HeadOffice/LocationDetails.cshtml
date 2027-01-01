@@ -45,7 +45,7 @@ else if (Model.InvalidField(nameof(Model.Address)) is not null)
         <div class="alert alert-error" role="alert">@Model.ClosureProblem</div>
     }
     <div class="alert alert-warning">
-        <strong>@PermanentClosureDto.Describe(closedAt)</strong><br />
+        <strong>@ClosedDaysDto.DescribeForGood(closedAt)</strong><br />
         No new Calls or Orders can be recorded here, and Draft Orders can't be submitted. Submitted Orders carry on.
         <form method="post" asp-page-handler="ReopenLocation">
             <button class="btn btn-secondary" type="submit">Reopen this location</button>

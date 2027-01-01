@@ -41,10 +41,6 @@ public sealed record PermanentClosureDto(DateTimeOffset? ClosedAt, int DraftOrde
         _ => $"{OpenVisits} visits that are due are cancelled, and no more will be due here."
     };
 
-    /// <summary>Such as "Closed for good since 14 Oct 2026".</summary>
-    public static string Describe(DateTimeOffset closedAt) =>
-        $"Closed for good since {closedAt.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}";
-
     /// <summary>What closing it does to the drafts that it has, or null when there are none.</summary>
     public string? DraftText => DraftOrders switch
     {

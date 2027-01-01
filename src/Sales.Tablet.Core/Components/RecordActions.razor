@@ -5,29 +5,31 @@
 @{
     CapturedCall? unfinished = Day.Calls.All.FirstOrDefault(call => call.State == WorkState.InProgress && call.IsAt(Location));
     CapturedOrder? draft = Day.Orders.All.FirstOrDefault(order => order.State == WorkState.InProgress && order.IsAt(Location));
+    CapturedBranchOrder? started = Day.BranchOrders.All.FirstOrDefault(order => order.State == WorkState.InProgress && order.IsAt(Location));
+
+    // A chain is ordered for as a whole, so that comes first at its Master Location.
+    bool isForChain = Location.Chain is { Branches.Length: > 0 };
+    string first = isForChain ? "btn-secondary" : "btn-primary";
 }
 <p class="actions">
+    @if (isForChain && started is not null)
+    {
+        <a class="btn btn-primary" href="@started.Page">Continue multi-branch order</a>
+    }
+    else if (isForChain)
+    {
+        <button type="button" class="btn btn-primary" @onclick="OrderForBranches">Start multi-branch order</button>
+    }
     @if (unfinished is not null)
     {
-        <a class="btn btn-primary" href="@unfinished.Page">Continue Call</a>
+        <a class="btn @first" href="@unfinished.Page">Continue Call</a>
     }
-    <button type="button" class="btn @(unfinished is null ? "btn-primary" : "btn-secondary")" @onclick="Record">Record @(unfinished is null ? "a" : "another") Call</button>
+    <button type="button" class="btn @(unfinished is null ? first : "btn-secondary")" @onclick="Record">Record @(unfinished is null ? "a" : "another") Call</button>
     @if (draft is not null)
     {
-        <a class="btn btn-primary" href="@draft.Page">Continue Order</a>
+        <a class="btn @first" href="@draft.Page">Continue Order</a>
     }
-    <button type="button" class="btn btn-secondary" @onclick="TakeOrder">Take @(draft is null ? "an" : "another") Order</button>
-    @if (Location.Chain is { Branches.Length: > 0 })
-    {
-        if (Day.BranchOrders.All.FirstOrDefault(order => order.State == WorkState.InProgress && order.IsAt(Location)) is { } started)
-        {
-            <a class="btn btn-secondary" href="@started.Page">Continue multi-branch order</a>
-        }
-        else
-        {
-            <button type="button" class="btn btn-secondary" @onclick="OrderForBranches">Start multi-branch order</button>
-        }
-    }
+    <button type="button" class="btn btn-secondary" @onclick="TakeOrder">Take @(draft is null ? "an" : "another") Order@(isForChain ? " for this Location" : null)</button>
     <a class="btn btn-secondary" href="@($"{Location.Page}/prices")">Prices and offers</a>
 </p>
 

@@ -16,6 +16,10 @@ public sealed record ClosedDaysDto(DateOnly StartsOn, DateOnly EndsOn)
         : StartsOn == EndsOn ? $"Will be closed on {Format(StartsOn)}"
         : $"Will be closed from {Format(StartsOn)} until {Format(EndsOn)}";
 
+    /// <summary>Such as "Closed for good since 14 Oct 2026".</summary>
+    public static string DescribeForGood(DateTimeOffset closedAt) =>
+        $"Closed for good since {Format(DateOnly.FromDateTime(closedAt.DateTime))}";
+
     private static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 }
 

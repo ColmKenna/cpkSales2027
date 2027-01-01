@@ -254,6 +254,21 @@ public sealed record SnapshotLocation(
     /// </summary>
     public RepPositionDto[]? EarlierPositions { get; init; }
 
+    /// <summary>Set when the rep is a Specialist there, also when they own it. Null in a day saved by an older app.</summary>
+    public SpecialistRoleDto? Specialist { get; init; }
+
+    /// <summary>Set when the rep covers a visit there. Null in a day saved by an older app.</summary>
+    public RepCoverDto? Cover { get; init; }
+
+    /// <summary>
+    ///     Set when it went to somebody else and a visit was left with the rep, as at the last Sync. What they did here since
+    ///     is in <see cref="TabletDay.FindHandover" />. Null in a day saved by an older app.
+    /// </summary>
+    public RepHandoverDto? Handover { get; init; }
+
+    /// <summary>Since when it is closed for good. Null while it is open, and in a day saved by an older app.</summary>
+    public DateTimeOffset? ClosedAt { get; init; }
+
     /// <summary>Its page in the app. One that stands in for a Prospect has that one's.</summary>
     [JsonIgnore] public string Page => Match.Id == 0 ? $"prospects/{ProspectId}" : $"locations/{Match.Id}";
 

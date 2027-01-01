@@ -270,6 +270,20 @@ public sealed class TabletDay(
     public ClosedDaysDto? FindClosure(SnapshotLocation location) =>
         closures.Find(Snapshot!, Today, location.Match.Id, location.Closure);
 
+    /// <summary>The rep's part at a Location that went to somebody else, after the visits that they made here. Null at any other.</summary>
+    internal RepHandoverDto? FindHandover(SnapshotLocation location)
+    {
+        if (location.Handover is not { IsVisitOpen: true } handover)
+            return location.Handover;
+
+        PlannedVisitDto[] left =
+        [
+            .. Planner!.Locations.Where(stop => stop.Location.Id == location.Match.Id)
+                .SelectMany(stop => stop.Visits).Where(visit => visit.IsLeft)
+        ];
+        return handover with { IsVisitOpen = left.Length == 0 || Array.Exists(left, visit => visit.State == "Open") };
+    }
+
     /// <summary>Finds the chain of a Master Location, with the closures that the rep entered here. Null at any other.</summary>
     internal SnapshotChain? FindChain(SnapshotLocation location) => location.Chain is { } chain
         ? chain with

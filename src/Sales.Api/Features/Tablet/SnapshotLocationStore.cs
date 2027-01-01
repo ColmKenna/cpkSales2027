@@ -68,12 +68,14 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, RepBrand> brands = await ReadSpecialistBrandsAsync(
             ids, repId, [.. countable.SelectMany(product => product.SpecialistBrandIds)], cancellationToken);
 
+        LocationRoles roles = await ReadRolesAsync(matches, ids, repId, brands, cancellationToken);
+
         ILookup<int, ContactAccount> contacts =
             await db.ReadContactAccountsByLocationAsync(ids, repId, calendar.Now, cancellationToken);
 
         var data = new LocationSnapshotData(
             visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf, agreed, brands,
-            contacts);
+            contacts, roles);
         return new SnapshotLocationsBatch(
             BuildSnapshotLocations(matches, details, data),
             levels,
@@ -106,6 +108,9 @@ internal sealed class SnapshotLocationStore(
                 Closure = db.TemporaryClosures
                     .Where(c => c.LocationId == l.Id && c.EndsOn >= today)
                     .Select(c => new ClosedDays(c.StartsOn, c.EndsOn))
+                    .FirstOrDefault(),
+                ClosedAtUtc = l.PermanentClosures.Where(c => c.ReopenedAtUtc == null)
+                    .Select(c => (DateTimeOffset?)c.ClosedAtUtc)
                     .FirstOrDefault()
             })
             .ToDictionaryAsync(l => l.Id, cancellationToken);
@@ -177,10 +182,56 @@ internal sealed class SnapshotLocationStore(
                 SpecialistBrandIds = [.. data.SpecialistBrands[match.Id].Select(brand => brand.Id)],
                 ProspectId = detail.ProspectId,
                 Contacts = [.. data.Contacts[match.Id]],
-                EarlierPositions = [.. data.Positions[match.Id].Skip(1)]
+                EarlierPositions = [.. data.Positions[match.Id].Skip(1)],
+                Specialist = data.Roles.Specialist.GetValueOrDefault(match.Id),
+                Cover = data.Roles.Cover.GetValueOrDefault(match.Id),
+                Handover = data.Roles.Handover.GetValueOrDefault(match.Id),
+                ClosedAt = detail.ClosedAtUtc is { } closedAt ? BusinessCalendar.ToLocal(closedAt) : null
             };
         })
     ];
+
+    /// <summary>Reads what the rep's part is at the locations that they don't simply own, as their Location page says.</summary>
+    /// <param name="brands">What the rep is a specialist for at each location, as far as they may see it.</param>
+    private async Task<LocationRoles> ReadRolesAsync(
+        List<RepLocationMatch> matches,
+        int[] ids,
+        string repId,
+        ILookup<int, RepBrand> brands,
+        CancellationToken cancellationToken)
+    {
+        List<int> specialistIds = await db.SpecialistMatchesNow()
+            .Where(match => match.RepId == repId && ids.Contains(match.LocationId))
+            .Select(match => match.LocationId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        int[] coveredIds = [.. matches.Where(match => match.CoveringFor is not null).Select(match => match.Id)];
+        ILookup<int, VisitCover> covers = (coveredIds.Length == 0 ? [] : await db.CoversNow(calendar.Today)
+                .Where(cover => cover.RepId == repId && coveredIds.Contains(cover.LocationId))
+                .ToListAsync(cancellationToken))
+            .ToLookup(cover => cover.LocationId);
+        int[] leftIds = [.. matches.Where(match => match.IsFinishing).Select(match => match.Id)];
+        HashSet<int> openIds = leftIds.Length == 0 ? [] : await db.LeftVisits(repId, calendar.Today)
+            .Where(due => leftIds.Contains(due.LocationId) && due.State == VisitDueState.Open)
+            .Select(due => due.LocationId)
+            .ToHashSetAsync(cancellationToken);
+
+        int[] othersIds = [.. specialistIds.Union(leftIds)];
+        Dictionary<int, (string? Id, string? Name)> owners = othersIds.Length == 0 ? [] : await db.OwnersNow()
+            .Where(owner => othersIds.Contains(owner.Location.Id))
+            .Select(owner => new
+            {
+                owner.Location.Id,
+                owner.RepId,
+                Name = db.Reps.Where(rep => rep.Id == owner.RepId).Select(rep => rep.Name).FirstOrDefault()
+            })
+            .ToDictionaryAsync(owner => owner.Id, owner => (owner.RepId, (string?)owner.Name), cancellationToken);
+        return new LocationRoles(
+            specialistIds.ToDictionary(
+                id => id, id => new SpecialistRole([.. brands[id]], owners[id].Name, owners[id].Id == repId)),
+            covers.ToDictionary(group => group.Key, group => PlannerStore.Describe(group)!),
+            leftIds.ToDictionary(id => id, id => new RepHandover(owners[id].Name, openIds.Contains(id))));
+    }
 
     /// <summary>Counts the branches of those locations that are a Master Location.</summary>
     private Task<Dictionary<int, int>> CountBranchesAsync(int[] locationIds, CancellationToken cancellationToken) =>
@@ -479,7 +530,14 @@ internal sealed class SnapshotLocationStore(
         public required string? Address { get; init; }
         public required Guid? ProspectId { get; init; }
         public required ClosedDays? Closure { get; init; }
+        public required DateTimeOffset? ClosedAtUtc { get; init; }
     }
+
+    /// <summary>The rep's part at locations, by location.</summary>
+    private sealed record LocationRoles(
+        IReadOnlyDictionary<int, SpecialistRole> Specialist,
+        IReadOnlyDictionary<int, RepCover> Cover,
+        IReadOnlyDictionary<int, RepHandover> Handover);
 
     private sealed record LocationSnapshotData(
         ILookup<int, VisitDueSummary> VisitsDue,
@@ -495,5 +553,6 @@ internal sealed class SnapshotLocationStore(
         IReadOnlyDictionary<int, SnapshotChain> Chains,
         ILookup<int, SnapshotRange> Agreed,
         ILookup<int, RepBrand> SpecialistBrands,
-        ILookup<int, ContactAccount> Contacts);
+        ILookup<int, ContactAccount> Contacts,
+        LocationRoles Roles);
 }
