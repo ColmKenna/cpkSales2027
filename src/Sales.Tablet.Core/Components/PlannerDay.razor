@@ -1,0 +1,45 @@
+@* A day of the planner: how full it is and the visits on it. *@
+
+<li class="@(On == Planner.Today ? "today" : null)">
+    <h3>
+        <span class="day-mark @PlannerDto.Style(On)" aria-hidden="true">@PlannerDto.Mark(On)</span>
+        @VisitDueDto.Name(On)@(On == Planner.Today ? " (today)" : null)
+    </h3>
+    @if (Planner.IsOff(On))
+    {
+        <p class="notice">Day off</p>
+    }
+    else if (Planner.MinutesOff(On) is { } minutesOff)
+    {
+        <p class="notice">Off for @DayLoad.Format(minutesOff)</p>
+    }
+    @if (Planner.LoadOn(On) is { } load)
+    {
+        <p class="@(load.IsOver ? "notice" : null)">@load.Text</p>
+        @if (load.WithoutDurationText is { } untimed)
+        {
+            <p>@untimed</p>
+        }
+    }
+    @if (Planner.On(On).Any())
+    {
+        <ul class="visits" role="list">
+            @foreach (PlannedLocationDto stop in Planner.On(On))
+            {
+                <PlannedStop @key="stop.Stop" Planner="Planner" Stop="stop" On="On" Moved="Moved" />
+            }
+        </ul>
+    }
+    else if (!Planner.IsOff(On))
+    {
+        <p>No visits</p>
+    }
+</li>
+
+@code {
+    [Parameter, EditorRequired] public PlannerDto Planner { get; set; } = null!;
+    [Parameter, EditorRequired] public DateOnly On { get; set; }
+
+    /// <summary>See <see cref="MoveVisit.Moved" />.</summary>
+    [Parameter] public EventCallback<VisitMoved> Moved { get; set; }
+}

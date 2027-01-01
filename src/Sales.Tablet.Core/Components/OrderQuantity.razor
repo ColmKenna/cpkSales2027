@@ -1,0 +1,83 @@
+@* Asks how much of a product goes on the Order of a Call, and says what it costs while the rep types. *@
+@{
+    PriceOverrideDto? lower = Line?.ActiveOverride;
+    string unit = Product.Measure.Unit;
+    decimal? entered = Units.Read(Quantity);
+    PriceStart price = PriceStart.Find(PriceStart.ListFor(Product, lower?.Price), Product, entered);
+    BreakPrompt? prompt = entered is { } amount
+        ? BreakPrompt.Find(lower is null ? Product : Product.WithOverride(lower.Price), amount)
+        : null;
+}
+<div class="order-quantity" id="order-entry">
+    @if (InsteadOf is not null)
+    {
+        <p><strong>@Product.Name</strong> instead of @InsteadOf</p>
+    }
+    @if (Stock is not null)
+    {
+        <p>Stock: <strong>@Stock</strong></p>
+    }
+    <p role="status">Price without tax: <strong>@Units.RateText(price.Price, unit)</strong> — @price.SourceText</p>
+    @if (Product.Breaks.Length > 0)
+    {
+        <p>Quantity breaks: @Product.BreaksText</p>
+    }
+    <div class="field">
+        <label for="order-quantity">Quantity@(Units.LabelSuffix(unit))</label>
+        <input id="order-quantity" @ref="_input" type="text" inputmode="@Units.InputMode(unit)" autocomplete="off"
+               aria-label="Quantity@(Units.LabelSuffix(unit)): @Product.Name"
+               aria-describedby="@(Product.Measure.IsEach ? null : "order-quantity-rule ")order-quantity-error" aria-invalid="@(Problem is null ? null : "true")"
+               @bind:event="oninput" @bind:get="Quantity" @bind:set="value => QuantityChanged.InvokeAsync(value)" />
+        @if (!Product.Measure.IsEach)
+        {
+            <span id="order-quantity-rule" class="source">Sold @Product.Measure.RuleText</span>
+        }
+        <FieldProblem Id="order-quantity-error" Text="@Problem" />
+    </div>
+    <div role="status">
+        @if (prompt is not null)
+        {
+            <p class="break-prompt">@prompt.MoreText(entered!.Value) @prompt.OfferText(Line?.IsInOffer == true)</p>
+        }
+    </div>
+    <div class="actions">
+        <button type="button" class="btn btn-primary" @onclick="Save">@(IsOnOrder ? "Change quantity" : "Add to order")</button>
+        <button type="button" class="btn btn-secondary" @onclick="Cancel">Cancel</button>
+    </div>
+</div>
+
+@code {
+    private ElementReference _input;
+
+    /// <summary>One that can be ordered.</summary>
+    [Parameter, EditorRequired] public RepProductDto Product { get; set; } = null!;
+
+    [Parameter] public bool IsOnOrder { get; set; }
+
+    /// <summary>What it costs on the Order as it is, or null when it has no price there.</summary>
+    [Parameter] public DraftOrderLineDto? Line { get; set; }
+
+    /// <summary>What the rep recorded about its stock, or null.</summary>
+    [Parameter] public string? Stock { get; set; }
+
+    /// <summary>The name of the product that it replaces, or null.</summary>
+    [Parameter] public string? InsteadOf { get; set; }
+
+    /// <summary>What is in the box.</summary>
+    [Parameter] public string? Quantity { get; set; }
+
+    [Parameter] public EventCallback<string?> QuantityChanged { get; set; }
+
+    /// <summary>What is wrong with it, or null.</summary>
+    [Parameter] public string? Problem { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback Save { get; set; }
+
+    [Parameter, EditorRequired] public EventCallback Cancel { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await _input.FocusAsync();
+    }
+}

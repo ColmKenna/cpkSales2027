@@ -32,7 +32,7 @@
         <div class="alert alert-error" role="alert">@Model.ClosureProblem</div>
     }
     <div class="alert alert-warning">
-        <strong>@PermanentClosureDto.Describe(closedAt)</strong><br />
+        <strong>@ClosedDaysDto.DescribeForGood(closedAt)</strong><br />
         No new Calls or Orders can be recorded here, and Draft Orders can't be submitted. Submitted Orders carry on.
     </div>
 }
@@ -47,29 +47,16 @@ else if (Model.Hub.Closure is { Text: { } closed })
 {
     <p>
         <strong>@specialist.Text.</strong>
-        @(specialist.IsPrimaryRep ? "You are also its Primary Rep." : $"Primary Rep: {specialist.PrimaryRep ?? "nobody yet"}.")
+        @specialist.OwnerText
     </p>
 }
 @if (Model.Hub.Cover is { } cover)
 {
-    <div class="notice"><span><strong>@cover.FullText.</strong> Finish Draft Orders by then. The Location stays theirs.</span></div>
+    <div class="notice"><span><strong>@cover.FullText.</strong> @RepCoverDto.Help</span></div>
 }
 @if (Model.Hub.Handover is { } handover)
 {
-    <div class="notice">
-        <span>
-            @if (handover.IsVisitOpen)
-            {
-                <strong>@RepHandoverDto.FinishVisit.</strong>
-                @:@handover.OwnerText You can work here until you have made the visit.
-            }
-            else
-            {
-                <strong>You have made your last visit here.</strong>
-                @:@handover.OwnerText Finish Draft Orders today.
-            }
-        </span>
-    </div>
+    <div class="notice"><span><strong>@handover.Text.</strong> @handover.OwnerText @handover.HelpText</span></div>
 }
 @if (Model.Hub.CanRecord)
 {

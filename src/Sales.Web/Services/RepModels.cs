@@ -51,16 +51,6 @@ public sealed record CapturedPositionDto(FarReadingDto? Far);
 
 public sealed record RevertedPositionDto(int Id);
 
-/// <param name="Brands">The brands that the rep is there for. Those can be none.</param>
-/// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
-/// <param name="IsPrimaryRep">Whether the rep owns it as well.</param>
-public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep, bool IsPrimaryRep)
-{
-    public string Text => Brands.Length == 0
-        ? "You are a Specialist here"
-        : $"You are a Specialist here for {string.Join(", ", Brands.Select(brand => brand.Name))}";
-}
-
 /// <param name="IsAssigned">False when the location was the rep's before but is not now.</param>
 /// <param name="Specialist">Null unless the rep is a Specialist there.</param>
 /// <param name="Cover">Null unless the rep covers a visit there.</param>

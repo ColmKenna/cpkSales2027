@@ -343,6 +343,37 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
     }
 
     [Fact]
+    public async Task Should_GoBackToTheEarlierPosition_When_TheRepFindsTheLastOneWrong()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        RepSnapshot day = await site.DownloadAsync(rep);
+        Assert.Empty(day.FindLocation(location)!.EarlierPositions!);
+        await site.SendAcceptedAsync(await TakeAsync(day, location), rep);
+        await site.SendAcceptedAsync(await TakeAsync(day, location, latitude: 52.934), rep);
+        day = await site.DownloadAsync(rep);
+        SnapshotLocation before = day.FindLocation(location)!;
+        Assert.Equal(52.9339, Assert.Single(before.EarlierPositions!).Latitude);
+        PositionCorrectionBook book = new(
+            new WorkFiles<CapturedPositionCorrection>(
+                RepTablet.Settings(_folder), "position-corrections", TabletJson.Default.CapturedPositionCorrection),
+            TimeProvider.System);
+        Assert.True(await book.SaveAsync(day, before, before.Position!, before.EarlierPositions![0]));
+        CapturedPositionCorrection correction = Assert.Single(book.All);
+        (StaffSite.Account other, int elsewhere) = await site.AddRepAsync();
+        Assert.Equal(400, (await site.SendAsync(correction, other)).RefusedWith);
+        correction.LocationId = elsewhere;
+        Assert.Equal(400, (await site.SendAsync(correction, rep)).RefusedWith);
+        correction.LocationId = location;
+
+        for (int i = 0; i < 2; i++)
+            Assert.Empty((await site.SendAcceptedAsync(correction, rep)).Changes);
+
+        SnapshotLocation after = (await site.DownloadAsync(rep)).FindLocation(location)!;
+        Assert.Equal((before.EarlierPositions[0].Id, 52.9339), (after.Position!.Id, after.Position.Latitude));
+        Assert.Empty(after.EarlierPositions!);
+    }
+
+    [Fact]
     public async Task Should_AcceptAPositionAndSaySo_When_TheLocationWentToAnotherRepAndClosed()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
@@ -392,8 +423,8 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
 
         SnapshotLocation downloaded = (await site.DownloadAsync(rep)).FindLocation(location)!;
 
-        Assert.Null(downloaded.FindFar(InTheShop.Reading!));
-        Assert.Equal("Rathdrum", downloaded.FindFar(InTheShop.Reading! with { Latitude = 53 })!.Town);
+        Assert.Null(downloaded.FindFar(InTheShop.Reading!, downloaded.Position));
+        Assert.Equal("Rathdrum", downloaded.FindFar(InTheShop.Reading! with { Latitude = 53 }, downloaded.Position)!.Town);
     }
 
     private async Task<(StaffSite.Account Rep, int Town, string Name)> AddTownAsync()

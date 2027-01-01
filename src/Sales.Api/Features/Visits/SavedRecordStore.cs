@@ -201,6 +201,11 @@ internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decim
     /// <summary>Reads an order's offers with their promotions, in the order in which those were created.</summary>
     public static Task<List<LocationOrderOffer>> ReadAsync(
         OrderingDbContext db, int orderId, CancellationToken cancellationToken) =>
+        ReadAsync(db, [orderId], cancellationToken);
+
+    /// <summary>The same for several orders together.</summary>
+    public static Task<List<LocationOrderOffer>> ReadAsync(
+        OrderingDbContext db, IReadOnlyCollection<int> orderIds, CancellationToken cancellationToken) =>
         db.LocationOrderOffers.AsNoTracking()
             .Include(offer => ((BuyXGetYPromotion)offer.Promotion).TriggerProduct)
             .Include(offer => ((BuyXGetYPromotion)offer.Promotion).TriggerRange)
@@ -211,7 +216,7 @@ internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decim
             .Include(offer => ((MixAndMatchPromotion)offer.Promotion).Products).ThenInclude(product => product.Product)
             .Include(offer => offer.Matches)
             .AsSplitQuery()
-            .Where(offer => offer.OrderId == orderId)
+            .Where(offer => orderIds.Contains(offer.OrderId))
             .OrderBy(offer => offer.PromotionId)
             .ToListAsync(cancellationToken);
 }

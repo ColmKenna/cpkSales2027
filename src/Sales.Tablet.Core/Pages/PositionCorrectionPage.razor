@@ -1,0 +1,36 @@
+@page "/position-corrections/{Id:guid}"
+@inherits DayView
+
+@if (Day.PositionCorrections.Find(Id) is not { } correction)
+{
+    <ScreenHeading Text="Position correction not on this tablet" />
+    <p>A Position correction stays here for a week after it was sent. <a href="sync">See your unsent work</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="locations">Find a Location</a>
+        <LocationLink Id="correction.LocationId" Name="@correction.Location" />
+        <span aria-current="page">@correction.Title</span>
+    </nav>
+    <ScreenHeading Text="@correction.Title" />
+    <p>@correction.Location, @correction.Place</p>
+    <WorkActions @key="correction.Id" Work="correction" />
+    <SnapshotNotices Work="correction" />
+    <section class="card">
+        <h2>Details</h2>
+        <dl class="summary">
+            <dt>Wrong position</dt>
+            <dd>@correction.TakenBack.PlaceText, set on @correction.TakenBack.TakenText</dd>
+            <dt>Position before it</dt>
+            <dd>@(correction.Earlier is { } earlier ? $"{earlier.PlaceText}, set on {earlier.TakenText}" : "None")</dd>
+            <dt>Taken back</dt>
+            <dd>@WorkText.Format(correction.SavedAt ?? correction.StartedAt)</dd>
+        </dl>
+    </section>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

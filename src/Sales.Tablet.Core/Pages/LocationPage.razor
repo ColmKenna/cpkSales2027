@@ -1,5 +1,6 @@
 @page "/locations/{Id:int}"
 @inherits DayView
+@inject NavigationManager Navigation
 
 @if (Day.Snapshot!.FindLocation(Id) is not { } location)
 {
@@ -26,21 +27,37 @@ else
     <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
     @if (match.IsClosed)
     {
-        <div class="alert alert-warning"><strong>Closed for good</strong></div>
+        <div class="alert alert-warning">
+            <strong>@(location.ClosedAt is { } closedAt ? ClosedDaysDto.DescribeForGood(closedAt) : "Closed for good")</strong><br />
+            No new Calls or Orders can be recorded here. Submitted Orders carry on.
+        </div>
     }
     else if (Day.FindClosure(location)?.Describe(Day.Today) is { } closed)
     {
         <div class="alert alert-warning"><strong>@closed</strong><br />You can still record Calls and take Orders.</div>
     }
-    @if (match.IsSpecialist)
+    @* A day that an older app saved has only the short texts. *@
+    @if (location.Specialist is { } specialist)
+    {
+        <p><strong>@specialist.Text.</strong> @specialist.OwnerText</p>
+    }
+    else if (match.IsSpecialist)
     {
         <p><strong>You are a Specialist here.</strong></p>
     }
-    @if (match.CoveringFor is { } owner)
+    @if (location.Cover is { } cover)
+    {
+        <div class="notice"><span><strong>@cover.FullText.</strong> @RepCoverDto.Help</span></div>
+    }
+    else if (match.CoveringFor is { } owner)
     {
         <div class="notice"><strong>@RepCoverDto.Describe(owner).</strong></div>
     }
-    @if (match.IsFinishing)
+    @if (Day.FindHandover(location) is { } handover)
+    {
+        <div class="notice"><span><strong>@handover.Text.</strong> @handover.OwnerText @handover.HelpText</span></div>
+    }
+    else if (match.IsFinishing)
     {
         <div class="notice"><strong>@RepHandoverDto.FinishVisit.</strong></div>
     }
@@ -54,9 +71,17 @@ else
         {
             <p>Customer: <strong>@match.Customer</strong></p>
         }
-        @if (location.MainContact is { } contact)
+        @if (Day.OpenProspects.FirstOrDefault(prospect => prospect.SubmissionId == location.ProspectId) is { } prospect)
         {
-            <p>Main contact: <strong>@(contact.IsActive ? contact.Name : RepMainContactDto.DescribeReplacementNeeded(contact.Name))</strong></p>
+            <p><a href="@($"prospects/{prospect.SubmissionId}")">What you wrote down about this Prospect</a></p>
+        }
+        @if (location.MainContact is { IsActive: false } inactive)
+        {
+            <div class="alert alert-warning"><span>Main contact: <strong>@RepMainContactDto.DescribeReplacementNeeded(inactive.Name)</strong></span></div>
+        }
+        else if (location.MainContact is { } active)
+        {
+            <p>Main contact: <strong>@active.Name</strong> (active)</p>
         }
         else if (!match.IsProspect)
         {
@@ -66,6 +91,10 @@ else
         {
             <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>
             <VisitReason Campaign="due.Campaign" OneOff="due.OneOff" />
+            @if (due.OneOff is { } oneOff && !match.IsClosed && Array.Exists(location.OneOffs, item => item.OneOff.Id == oneOff.Id))
+            {
+                <p><button type="button" class="btn btn-secondary" aria-label="Record Call for this visit, @due.DeadlineText" @onclick="() => RecordFor(location, oneOff.Id)">Record Call for this visit</button></p>
+            }
         }
     </section>
     @if (!match.IsClosed)
@@ -184,6 +213,9 @@ else
 
     /// <summary>What became of the visit that the rep has just moved. After a Sync, the office can have another version.</summary>
     private (string Text, RepSnapshot On)? _moved;
+
+    private void RecordFor(SnapshotLocation location, int oneOffId) =>
+        Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, location, oneOffId).Page);
 
     /// <summary>Whether the recent Calls and Orders have it, with what became of it.</summary>
     private static bool IsRecent(LocationWork work, SnapshotLocation location) => work.ServerId is { } id && work switch

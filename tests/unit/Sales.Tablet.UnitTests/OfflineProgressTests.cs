@@ -63,6 +63,35 @@ public sealed class OfflineProgressTests : TabletTestBase
         Assert.Contains("Unavailable product: 1 free with an offer not supplied: nothing else on the Order could be supplied", orders);
     }
 
+    [Fact]
+    public async Task Should_NameEachOffer_When_TheOrderHasSome()
+    {
+        await SignInAsync(location => location with
+        {
+            RecentOrders =
+            [
+                new SnapshotOrder(31, "Accepted", At(7), null, 68m, [new SnapshotOrderLine(Days.Cream.Id, 6m, "Each", 12m, false)])
+                {
+                    OfferDiscount = 7m,
+                    Offers =
+                    [
+                        new OrderOfferDto(new SpendThresholdTermsDto("Spring spend", 50m, 5m), 1m, 5m),
+                        new OrderOfferDto(new SpendThresholdTermsDto("Big basket", 90m, 9m), 1m, 2m) { IsPartial = true },
+                        new OrderOfferDto(null, 1m, 0m)
+                    ]
+                }
+            ]
+        });
+
+        await GoAsync("locations/1");
+
+        string orders = Words("#recent-orders");
+        Assert.Contains("Spring spend: On the whole Order, €5.00 offSpend €50.00, get €5.00 off", orders);
+        Assert.Contains("Big basket: Its share for what could be supplied, €2.00 off", orders);
+        Assert.Contains("An offer on a product that is no longer available to you", orders);
+        Assert.Contains("Offers take €7.00 off the total.", orders);
+    }
+
     [Theory]
     [InlineData("Pending", "Pending", "Submitted, and waiting for the order cut-off.")]
     [InlineData("Held", "Held", "On hold — we'll be in touch")]

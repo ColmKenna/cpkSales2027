@@ -48,6 +48,7 @@ public sealed class TabletDay(
     ProspectBook prospects,
     ProspectUpdateBook prospectUpdates,
     PositionBook positions,
+    PositionCorrectionBook positionCorrections,
     ClosureBook closures,
     DurationBook durations,
     DecisionBook decisions,
@@ -68,7 +69,7 @@ public sealed class TabletDay(
     private readonly WorkBook[] _books =
     [
         moves, closures, durations, decisions, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects,
-        prospectUpdates, positions, invitations, accountRequests, answers
+        prospectUpdates, positions, positionCorrections, invitations, accountRequests, answers
     ];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
@@ -81,7 +82,7 @@ public sealed class TabletDay(
         [moves, closures, durations, decisions, leads],
         [leadUpdates, prospects],
         [sequences, calls, prospectUpdates],
-        [orders, branchOrders, positions, invitations, accountRequests, answers]
+        [orders, branchOrders, positions, positionCorrections, invitations, accountRequests, answers]
     ];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
@@ -167,6 +168,13 @@ public sealed class TabletDay(
 
     /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
     public PositionBook Positions => positions;
+
+    /// <summary>The positions that the rep took back here. It is empty while the day is closed.</summary>
+    public PositionCorrectionBook PositionCorrections => positionCorrections;
+
+    /// <summary>Where a Location is, with what the rep took and took back here since the last Sync.</summary>
+    internal StandingPosition FindPosition(SnapshotLocation location) =>
+        StandingPosition.Of(Snapshot!, location, positions, positionCorrections);
 
     /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
     public MoveBook Moves => moves;
@@ -261,6 +269,20 @@ public sealed class TabletDay(
     /// </summary>
     public ClosedDaysDto? FindClosure(SnapshotLocation location) =>
         closures.Find(Snapshot!, Today, location.Match.Id, location.Closure);
+
+    /// <summary>The rep's part at a Location that went to somebody else, after the visits that they made here. Null at any other.</summary>
+    internal RepHandoverDto? FindHandover(SnapshotLocation location)
+    {
+        if (location.Handover is not { IsVisitOpen: true } handover)
+            return location.Handover;
+
+        PlannedVisitDto[] left =
+        [
+            .. Planner!.Locations.Where(stop => stop.Location.Id == location.Match.Id)
+                .SelectMany(stop => stop.Visits).Where(visit => visit.IsLeft)
+        ];
+        return handover with { IsVisitOpen = left.Length == 0 || Array.Exists(left, visit => visit.State == "Open") };
+    }
 
     /// <summary>Finds the chain of a Master Location, with the closures that the rep entered here. Null at any other.</summary>
     internal SnapshotChain? FindChain(SnapshotLocation location) => location.Chain is { } chain
@@ -761,7 +783,8 @@ public sealed class TabletDay(
             if (!await RenewAsync())
                 return;
 
-            // The server would save a Prospect without its Lead, and keep that one open. It can't change what it never got.
+            // The server would save a Prospect without its Lead, and keep that one open. It would also save an Order without
+            // its Call. It can't change what it never got.
             waiting.AddRange(stage.Where(work => work.State == WorkState.Ready && FindAwaited(work) is not null));
             Progress = stage.Length == 1
                 ? $"Sending {before + 1} of {count}…"
@@ -840,7 +863,10 @@ public sealed class TabletDay(
         if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
             AddProblem($"The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you moved. " +
                 "See Schedule Conflicts in your Planner.");
-        foreach (IGrouping<string, CapturedWork> group in waiting.GroupBy(work => work is CapturedProspect or CapturedLeadUpdate ? "Lead" : "Prospect"))
+        foreach (IGrouping<string, CapturedWork> group in waiting.GroupBy(work =>
+                     work is CapturedProspect or CapturedLeadUpdate ? "Lead"
+                     : FindAwaited(work) is CapturedProspect ? "Prospect"
+                     : "Call"))
             AddProblem($"{CapturedWork.Count(group)} not sent yet, because the {group.Key} has to go first. See Unsent work.");
 
         void AddProblem(string text) => Message = Message! with { Text = $"{Message.Text} {text}", IsProblem = true };
@@ -917,7 +943,7 @@ public sealed class TabletDay(
 
     /// <summary>
     ///     Finds what has to be sent before something: the Lead or the Prospect that it is about, while only this tablet has
-    ///     that.
+    ///     that, or the Call that an Order was taken on, while the rep is still writing it.
     /// </summary>
     internal CapturedWork? FindAwaited(CapturedWork work)
     {
@@ -929,7 +955,13 @@ public sealed class TabletDay(
             LocationWork { ProspectId: { } prospectId } => prospects.Find(prospectId),
             _ => null
         };
-        return first?.IsUnsent == true ? first : null;
+        if (first?.IsUnsent == true)
+            return first;
+
+        // A Call that the server refused holds nothing up, because the customer waits for the Order.
+        return work is CapturedOrder { CallId: { } callId } && calls.Find(callId) is { State: WorkState.InProgress } call
+            ? call
+            : null;
     }
 
     private static string SentText(IReadOnlyCollection<CapturedWork> sent) =>

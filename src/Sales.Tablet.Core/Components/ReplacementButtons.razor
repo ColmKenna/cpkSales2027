@@ -1,0 +1,21 @@
+@* Offers what replaces a product, or what replaces that when it can't be ordered either, without what is on the Order. *@
+@foreach (RepProductDto replacement in List(Product, Quote))
+{
+    string text = $"Order {replacement.Name} instead ({Units.PriceText(replacement.UnitPrice, replacement.Measure.Unit)})";
+    <button type="button" class="btn btn-secondary" aria-label="@text, for @Product.Name" @onclick="() => Choose.InvokeAsync(replacement)">@text</button>
+}
+
+@code {
+    [Parameter, EditorRequired] public RepProductDto Product { get; set; } = null!;
+
+    /// <summary>What is on the Order.</summary>
+    [Parameter, EditorRequired] public Quote Quote { get; set; } = null!;
+
+    [Parameter, EditorRequired] public EventCallback<RepProductDto> Choose { get; set; }
+
+    internal static RepProductDto[] List(RepProductDto product, Quote quote) =>
+        [.. ListOrderable(product).DistinctBy(found => found.Id).Where(found => quote.Find(found.Id) is null)];
+
+    private static IEnumerable<RepProductDto> ListOrderable(RepProductDto product) =>
+        product.Replacements.SelectMany(found => found.IsOrderable ? [found] : ListOrderable(found));
+}

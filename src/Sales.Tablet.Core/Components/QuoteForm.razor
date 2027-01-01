@@ -36,15 +36,9 @@
                         {
                             <div class="source">Free of charge@(priced is null ? null : $": {0m:C}")</div>
                         }
-                        else if (product is not null && priced?.Total is { } total)
+                        else if (product is not null && priced is { Total: not null })
                         {
-                            PriceOverrideDto? lower = priced.ActiveOverride;
-                            RepProductDto offered = lower is null ? product : product.WithOverride(lower.Price);
-                            <PriceDetails Product="product" Quantity="priced.Quantity" Total="total" Override="lower?.Price" Offers="LineOfferNote.ListFor(priced, order.Offers)" />
-                            @if (BreakPrompt.Find(offered, priced.Quantity) is { } prompt)
-                            {
-                                <div class="break-prompt">@prompt.MoreText(priced.Quantity) @prompt.OfferText(priced.IsInOffer)</div>
-                            }
+                            <LineDetails Product="product" Line="priced" Offers="order.Offers" />
                             @if (priced.IsInOffer && Prices.DiscountPercent > 0m)
                             {
                                 <div class="source">@DraftOrderLineDto.InOfferText@(line.LowerPrice is null ? null : " The price that you gave isn't used meanwhile.")</div>
@@ -191,7 +185,7 @@
                                 {
                                     <div class="notice">@notice</div>
                                 }
-                                <div>@(line is not null ? $"Added ({Units.Describe(line.Amount ?? 0m, line.Unit)})" : isReplaced ? "Replaced" : "Not added")</div>
+                                <div>@(line is not null ? $"Added ({line.AmountText})" : isReplaced ? "Replaced" : "Not added")</div>
                             }
                             <OutsideRanges IsShown="product.IsOutsideRanges" />
                         </div>
@@ -238,7 +232,7 @@
                 <div class="actions">
                     @if (Quote.Find(product.Id) is { } line)
                     {
-                        <span>Added@(Quote.Problems.ContainsKey(line) ? null : $" ({Units.Describe(line.Amount ?? 0m, line.Unit)})")</span>
+                        <span>Added@(Quote.Problems.ContainsKey(line) ? null : $" ({line.AmountText})")</span>
                     }
                     else if (product.IsOrderable)
                     {
@@ -309,16 +303,8 @@
             ? null
             : @<button type="button" class="btn btn-secondary" aria-label="Give free: @product.Name" @onclick="() => AddAsync(product, isFree: true)">Give free</button>;
 
-    /// <summary>Offers what replaces a product, or what replaces that when it can't be ordered either.</summary>
     private RenderFragment Replace(RepProductDto product) =>
-        @<text>@foreach (RepProductDto replacement in ListOrderable(product).DistinctBy(found => found.Id).Where(found => Quote.Find(found.Id) is null))
-        {
-            string text = $"Order {replacement.Name} instead ({Units.PriceText(replacement.UnitPrice, replacement.Measure.Unit)})";
-            <button type="button" class="btn btn-secondary" aria-label="@text, for @product.Name" @onclick="() => AddInsteadAsync(product, replacement)">@text</button>
-        }</text>;
-
-    private static IEnumerable<RepProductDto> ListOrderable(RepProductDto product) =>
-        product.Replacements.SelectMany(found => found.IsOrderable ? [found] : ListOrderable(found));
+        @<ReplacementButtons Product="product" Quote="Quote" Choose="(RepProductDto replacement) => AddInsteadAsync(product, replacement)" />;
 
     private static string? DescribeReason(QuotedLine line, DraftOrderLineDto? priced) =>
         line is not { LowerPrice: { } lower, Reason: { Length: > 0 } reason } ? null

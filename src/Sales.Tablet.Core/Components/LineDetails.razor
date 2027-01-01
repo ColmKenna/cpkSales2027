@@ -1,0 +1,19 @@
+@* What a line of an Order costs, and how much more would reach the next quantity break. *@
+@{
+    PriceOverrideDto? lower = Line.ActiveOverride;
+}
+<PriceDetails Product="Product" Quantity="Line.Quantity" Total="Line.Total" Override="lower?.Price" Offers="LineOfferNote.ListFor(Line, Offers)" />
+@if (BreakPrompt.Find(lower is null ? Product : Product.WithOverride(lower.Price), Line.Quantity) is { } prompt)
+{
+    <div class="break-prompt">@prompt.MoreText(Line.Quantity) @prompt.OfferText(Line.IsInOffer)</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public RepProductDto Product { get; set; } = null!;
+
+    /// <summary>One that has a price.</summary>
+    [Parameter, EditorRequired] public DraftOrderLineDto Line { get; set; } = null!;
+
+    /// <summary>All the offers on the Order.</summary>
+    [Parameter, EditorRequired] public DraftOrderOfferDto[] Offers { get; set; } = [];
+}

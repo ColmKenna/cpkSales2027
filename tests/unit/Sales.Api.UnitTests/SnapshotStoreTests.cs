@@ -6,6 +6,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Pricing;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Tablet;
 using Sales.Api.Features.Visits;
@@ -205,6 +206,20 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
             ProductId = secret, IsReward = true, Quantity = 2m, Unit = UnitOfMeasure.Each, UnitPrice = 0m,
             Reason = NotSuppliedReason.Retired, RemovedAtUtc = Morning
         });
+        first.Offers.Add(Offer(new SpendThresholdPromotion
+        {
+            Name = "Spend 50", NormalizedName = "SPEND 50", MinimumSpend = 50m, OrderDiscount = 5m, CreatedAtUtc = Morning
+        }, 5m));
+        first.Offers.Add(Offer(new SpendThresholdPromotion
+        {
+            Name = "Spend 500", NormalizedName = "SPEND 500", MinimumSpend = 500m, OrderDiscount = 3m, CreatedAtUtc = Morning
+        }, 3m));
+        first.Offers.Add(Offer(new BuyXGetYPromotion
+        {
+            Name = "Secret treat", NormalizedName = "SECRET TREAT", CreatedAtUtc = Morning,
+            TriggerProductId = balm, TriggerQuantity = 5m, TriggerUnit = UnitOfMeasure.Each,
+            RewardProductId = secret, RewardQuantity = 1m, RewardUnit = UnitOfMeasure.Each, RewardPrice = 0m
+        }, 0m));
         var visit = new VisitDue
         {
             LocationId = shop, IsOneOff = true, StartsOn = _calendar.Today, EndsOn = _calendar.Today, State = VisitDueState.Open
@@ -243,6 +258,14 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         RepNotSuppliedLine missing = Assert.Single(order.NotSupplied);
         Assert.Equal((secret, null, 2m, true), (missing.ProductId, missing.Product, missing.Quantity, missing.IsReward));
         Assert.Empty(location.RecentOrders[0].NotSupplied);
+
+        // The name of an offer can give such a product away too. One that the Order no longer earns in full says so.
+        Assert.Equal(
+            [("Spend 50", 5m, false), ("Spend 500", 3m, true), (null, 0m, false)],
+            order.Offers.OrderByDescending(offer => offer.Discount == 5m).ThenByDescending(offer => offer.Discount)
+                .Select(offer => (offer.Terms?.Name, offer.Discount, offer.IsPartial)));
+        Assert.Equal((8m, 6m * 9m + 9m - 8m), (order.OfferDiscount, order.Total));
+        Assert.Empty(location.RecentOrders[0].Offers);
         OneOffSummary oneOff = Assert.Single(location.RecentCalls).OneOff!;
         Assert.Equal((visit.Id, null), (oneOff.Id, oneOff.Reason));
 
@@ -263,6 +286,11 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
             return added;
         }
 
+        static LocationOrderOffer Offer(Promotion promotion, decimal discount) => new()
+        {
+            PromotionId = 0, Promotion = promotion, Quantity = 1m, Discount = discount
+        };
+
         static LocationOrderLine Line(Guid product, decimal quantity, string reason) => new()
         {
             ProductId = product, Quantity = quantity, UnitPrice = 9m, PriceBeforeOverride = 10m, OverrideReason = reason
@@ -279,7 +307,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     {
         int town = await _geography.AddTownAsync("Arklow");
         var customers = new CustomerStore(_db);
-        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id, other = (await customers.AddAsync("Byrne Ltd"))!.Id;
         int[] shops = new int[4];
         for (int i = 0; i < shops.Length; i++)
             shops[i] = (await customers.AddLocationAsync(customer, $"Shop {i}", town)).Location!.Id;
@@ -390,6 +418,78 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         Assert.Equal(["Aveda", "Zest"], content.SpecialistBrands.Select(brand => brand.Name).Order());
         Assert.Equal([first.Id, second.Id], content.Locations.Single(shop => shop.Match.Id == here).SpecialistBrandIds);
         Assert.Equal([second.Id], content.Locations.Single(shop => shop.Match.Id == there).SpecialistBrandIds);
+        SpecialistRole role = content.Locations.Single(shop => shop.Match.Id == here).Specialist!;
+        Assert.Equal(["Aveda", "Zest"], role.Brands.Select(brand => brand.Name));
+        Assert.Equal(("Colm", true), (role.PrimaryRep, role.IsPrimaryRep));
+    }
+
+    [Fact]
+    public async Task Should_SayWhyTheRepHasALocation_When_TheyDontSimplyOwnIt()
+    {
+        StaffMember aoife = new("rep-aoife", "Aoife", null);
+        int arklow = await _geography.AddTownAsync("Arklow");
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id, other = (await customers.AddAsync("Byrne Ltd"))!.Id;
+        int[] shops = new int[5];
+        for (int i = 0; i < shops.Length; i++)
+            shops[i] = (await customers.AddLocationAsync(i == 4 ? other : customer, $"Shop {i}", arklow)).Location!.Id;
+        (int closed, int covered, int left, int made, int special) = (shops[0], shops[1], shops[2], shops[3], shops[4]);
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Town, arklow), aoife, "manager", [new ExpectedMove(null, 5)]));
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Location, closed), Colm, "manager", [new ExpectedMove(aoife.Id, 1)]));
+
+        DateOnly today = _calendar.Today;
+        _db.PermanentClosures.Add(new PermanentClosure { LocationId = closed, ClosedById = "office", ClosedAtUtc = Morning.AddDays(-3) });
+        VisitDue[] visits = [.. new[] { covered, left, made }.Select(shop => new VisitDue
+        {
+            LocationId = shop, StartsOn = today.AddDays(-5), EndsOn = today.AddDays(2), State = VisitDueState.Open,
+            LeftWithId = shop == covered ? null : Colm.Id
+        })];
+        _db.VisitDues.AddRange(visits);
+        var absence = new PlannedAbsence
+        {
+            RepId = aoife.Id, StartsOn = today, EndsOn = today.AddDays(1), ChangedById = "manager", ChangedAtUtc = Morning
+        };
+        _db.PlannedAbsences.Add(absence);
+        Brand brand = new() { Name = "Aveda", NormalizedName = "AVEDA" };
+        _db.Brands.Add(brand);
+        await _db.SaveChangesAsync();
+        _db.AbsenceVisits.Add(new AbsenceVisit
+        {
+            AbsenceId = absence.Id, VisitDueId = visits[0].Id, Decision = AbsenceDecision.Cover, CoveringRepId = Colm.Id
+        });
+        _db.SpecialistAssignments.Add(new SpecialistAssignment
+        {
+            RepId = Colm.Id, AssignedAtUtc = Morning, AssignedById = "manager",
+            Groups = [new SpecialistScopeGroup { BrandId = brand.Id, CustomerId = other }]
+        });
+        await _db.SaveChangesAsync();
+        await new CallStore(_db, _coverage, _repProducts, _clock).SaveAsync(
+            made, Colm.Id, new CallSubmission(Guid.NewGuid(), CallChannel.InPerson, "Made the visit", [], []));
+        _db.ChangeTracker.Clear();
+
+        Dictionary<int, SnapshotLocation> found =
+            (await CreateSnapshotStore().TakeAsync(Colm)).Locations.ToDictionary(shop => shop.Match.Id);
+
+        Assert.Equal(Morning.AddDays(-3), found[closed].ClosedAt);
+        Assert.Equal(new RepCover("Aoife", today.AddDays(2)), found[covered].Cover);
+        Assert.Equal(new RepHandover("Aoife", true), found[left].Handover);
+        Assert.Equal(new RepHandover("Aoife", false), found[made].Handover);
+
+        // No product of the brand is the rep's to see, so it is not named.
+        Assert.Equal(("Aoife", false, 0), (
+            found[special].Specialist!.PrimaryRep, found[special].Specialist!.IsPrimaryRep, found[special].Specialist!.Brands.Count));
+
+        // The website's Location page says the same.
+        RepLocationStore locations = CreateLocationStore();
+        foreach (int shop in shops)
+        {
+            RepLocation page = (await locations.FindAsync(shop, Colm.Id))!;
+            Assert.Equal(
+                (page.Cover, page.Handover, page.ClosedAt, page.Specialist?.PrimaryRep),
+                (found[shop].Cover, found[shop].Handover, found[shop].ClosedAt, found[shop].Specialist?.PrimaryRep));
+        }
     }
 
     [Fact]
@@ -403,13 +503,16 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
         Assert.DoesNotContain(_sql.Commands, sql => sql.Contains("ProductReplacements"));
     }
 
+    private RepLocationStore CreateLocationStore() => new(
+        _db, _coverage, new LocationPositionStore(_db, _coverage, _clock), new TemporaryClosureStore(_db, _coverage, _clock),
+        _repProducts, new ChainStore(_db, _coverage, _repProducts, _calendar), _calendar);
+
     private SnapshotStore CreateSnapshotStore()
     {
         var setups = new LocationSetupStore(_db);
         var positions = new LocationPositionStore(_db, _coverage, _clock);
         var chains = new ChainStore(_db, _coverage, _repProducts, _calendar);
-        var locations = new RepLocationStore(
-            _db, _coverage, positions, new TemporaryClosureStore(_db, _coverage, _clock), _repProducts, chains, _calendar);
+        RepLocationStore locations = CreateLocationStore();
         var calls = new CallStore(_db, _coverage, _repProducts, _clock);
         var pricing = new SnapshotPricingStore(_db, _orders, _calendar);
         var leads = new LeadStore(_db, _clock, Options.Create(new LeadOptions()));

@@ -248,6 +248,27 @@ public sealed record SnapshotLocation(
     /// </summary>
     public ContactAccountDto[]? Contacts { get; init; }
 
+    /// <summary>
+    ///     The one before <see cref="Position" />, which the rep can go back to, or none. Null in a day saved by an older app,
+    ///     which doesn't say whether there is one.
+    /// </summary>
+    public RepPositionDto[]? EarlierPositions { get; init; }
+
+    /// <summary>Set when the rep is a Specialist there, also when they own it. Null in a day saved by an older app.</summary>
+    public SpecialistRoleDto? Specialist { get; init; }
+
+    /// <summary>Set when the rep covers a visit there. Null in a day saved by an older app.</summary>
+    public RepCoverDto? Cover { get; init; }
+
+    /// <summary>
+    ///     Set when it went to somebody else and a visit was left with the rep, as at the last Sync. What they did here since
+    ///     is in <see cref="TabletDay.FindHandover" />. Null in a day saved by an older app.
+    /// </summary>
+    public RepHandoverDto? Handover { get; init; }
+
+    /// <summary>Since when it is closed for good. Null while it is open, and in a day saved by an older app.</summary>
+    public DateTimeOffset? ClosedAt { get; init; }
+
     /// <summary>Its page in the app. One that stands in for a Prospect has that one's.</summary>
     [JsonIgnore] public string Page => Match.Id == 0 ? $"prospects/{ProspectId}" : $"locations/{Match.Id}";
 
@@ -255,10 +276,10 @@ public sealed record SnapshotLocation(
     ///     Says how far a reading is from where the location should be, or returns null when it is close enough or nobody
     ///     knows where that is. The rule is the website's.
     /// </summary>
-    public FarReadingDto? FindFar(ReadPositionDto reading)
+    /// <param name="saved">Where it is now, with what the rep did here since the last Sync. Null while nobody has said.</param>
+    public FarReadingDto? FindFar(ReadPositionDto reading, RepPositionDto? saved)
     {
-        if ((TownPosition ?? (Position is { } saved ? new PositionDto(saved.Latitude, saved.Longitude) : null))
-            is not { } expected)
+        if ((TownPosition ?? (saved is null ? null : new PositionDto(saved.Latitude, saved.Longitude))) is not { } expected)
             return null;
 
         double distance = new GeoPosition(reading.Latitude, reading.Longitude)
@@ -413,6 +434,9 @@ public sealed record SnapshotOrder(
     /// <summary>What its offers take off together.</summary>
     public decimal OfferDiscount { get; init; }
 
+    /// <summary>Those offers, and the ones that give something free. Null in a day saved by an older app.</summary>
+    public OrderOfferDto[]? Offers { get; init; }
+
     /// <summary>What was taken off at the order cut-off. The snapshot has the names of the products.</summary>
     public NotSuppliedLineDto[] NotSupplied { get; init; } = [];
 
@@ -461,6 +485,8 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(ProspectUpdateUpload))]
 [JsonSerializable(typeof(CapturedPosition))]
 [JsonSerializable(typeof(PositionUpload))]
+[JsonSerializable(typeof(CapturedPositionCorrection))]
+[JsonSerializable(typeof(PositionCorrectionUpload))]
 [JsonSerializable(typeof(CapturedMove))]
 [JsonSerializable(typeof(MoveUpload))]
 [JsonSerializable(typeof(CapturedClosure))]

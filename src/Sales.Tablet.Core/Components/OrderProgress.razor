@@ -50,6 +50,23 @@
         }
     </ul>
 }
+@if (Order.Offers is { Length: > 0 } offers)
+{
+    <h3>Offers</h3>
+    <ul class="counts">
+        @foreach (OrderOfferDto offer in offers)
+        {
+            <li>
+                @offer.Name@(offer.GetsText is null ? null : $": {offer.GetsText}")@if (offer.Discount > 0m)
+                {<text>, <strong>@offer.Discount.ToString("C") off</strong></text>}
+                @if (offer.Terms is { } terms)
+                {
+                    <div class="source">@terms.Text</div>
+                }
+            </li>
+        }
+    </ul>
+}
 @if (Order.OfferDiscount > 0m)
 {
     <p>Offers take <strong>@Order.OfferDiscount.ToString("C")</strong> off the total.</p>

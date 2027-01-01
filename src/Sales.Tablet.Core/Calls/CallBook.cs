@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Work;
 
@@ -12,7 +13,8 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
         All.Where(call => call.IsVisit && call.IsAheadOf(snapshot)).Reverse();
 
     /// <summary>Begins a Call at a Location of the snapshot.</summary>
-    public CapturedCall Start(RepSnapshot snapshot, SnapshotLocation location) => Begin(new CapturedCall
+    /// <param name="oneOffId">The one-off visit that it is for, or null while the rep has not said.</param>
+    public CapturedCall Start(RepSnapshot snapshot, SnapshotLocation location, int? oneOffId = null) => Begin(new CapturedCall
     {
         Id = Guid.NewGuid(),
         RepId = snapshot.RepId,
@@ -25,6 +27,7 @@ public sealed class CallBook(WorkFiles<CapturedCall> files, TimeProvider timePro
         LastCheckedAt = location.LastCheckedAt,
         Campaigns = FindCampaigns(snapshot, location),
         OneOffs = FindOneOffs(snapshot, location),
+        VisitFor = oneOffId?.ToString(CultureInfo.InvariantCulture),
         ReviewedRanges = location.Chain?.ReviewedRanges ?? [],
         Stock =
         [

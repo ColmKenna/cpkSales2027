@@ -27,6 +27,25 @@ else
         <section class="card">
             <p>The Call is not finished yet.</p>
             <CallSummary Call="call" />
+            @if (Day.Orders.FindDraft(call.Id) is { Lines.Count: > 0 } draft)
+            {
+                <h3>Draft Order</h3>
+                <p>It is not sent with the Call. Once the Call is saved, check the Order with the customer and save it too.</p>
+                @if (draft.Agreed is not null)
+                {
+                    <OrderSummary Order="draft" />
+                }
+                else
+                {
+                    <ul class="counts">
+                        @foreach (QuotedLine line in draft.Lines)
+                        {
+                            <li>@line.Name: <strong>@line.AmountText@(line.IsFree ? " free of charge" : null)</strong></li>
+                        }
+                    </ul>
+                    <p class="source">Something on it has to change before you can save it.</p>
+                }
+            }
             <div class="actions">
                 <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(call)">Save Call</button>
                 <button type="button" class="btn btn-secondary" @onclick="() => ReviewAsync(false)">Change</button>
@@ -44,7 +63,18 @@ else
         {
             CapturedOrder[] orders = [.. Day.Orders.All.Where(order => order.CallId == call.Id)];
             <WorkList Title="Orders on this Call" Items="orders" />
-            <p class="actions"><button type="button" class="btn btn-primary" @onclick="() => TakeOrder(here, call)">Take @(orders.Length == 0 ? "an" : "another") Order</button></p>
+            CapturedOrder? draft = Day.Orders.FindDraft(call.Id);
+            @if (draft is not null)
+            {
+                <div class="notice"><span><strong>The Order on this Call is not finished.</strong> Check it with the customer and save it, so that it is sent.</span></div>
+            }
+            <p class="actions">
+                @if (draft is not null)
+                {
+                    <a class="btn btn-primary" href="@draft.Page">Finish the Order</a>
+                }
+                <button type="button" class="btn @(draft is null ? "btn-primary" : "btn-secondary")" @onclick="() => TakeOrder(here, call)">Take @(orders.Length == 0 ? "an" : "another") Order</button>
+            </p>
         }
         <section class="card">
             <h2>Details</h2>
