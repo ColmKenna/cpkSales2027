@@ -62,7 +62,12 @@ public sealed record PlannedVisitDto(
 
 /// <summary>How much fits in each of the rep's days.</summary>
 /// <param name="TravelMinutes">The Travel Allowance, which counts once for each visit.</param>
-public sealed record WorkingDayDto(int Minutes, int TravelMinutes);
+public sealed record WorkingDayDto(int Minutes, int TravelMinutes)
+{
+    /// <summary>Says what each day's total has besides the visits, or null when that is nothing.</summary>
+    public string? TravelText =>
+        TravelMinutes > 0 ? $"Each day's total has {DayLoad.Format(TravelMinutes)} of travel for every visit." : null;
+}
 
 /// <summary>What a day's visits take together, with travel.</summary>
 /// <param name="WorkingDayMinutes">How long the rep works.</param>
@@ -74,6 +79,14 @@ public sealed record DayLoad(int Minutes, int WorkingDayMinutes, int WithoutDura
     /// <summary>Such as "8h 20m of 8h · Over by 20m" or "5h 15m of 8h".</summary>
     public string Text => $"{Format(Minutes)} of {Format(WorkingDayMinutes)}" +
         (IsOver ? $" · Over by {Format(Minutes - WorkingDayMinutes)}" : "");
+
+    /// <summary>Says that the day can take longer, such as "1 visit has no duration, so only its travel counts.", or null.</summary>
+    public string? WithoutDurationText => WithoutDuration switch
+    {
+        0 => null,
+        1 => "1 visit has no duration, so only its travel counts.",
+        _ => $"{WithoutDuration} visits have no duration, so only their travel counts."
+    };
 
     /// <summary>Such as "8h 20m", "8h" or "20m".</summary>
     public static string Format(int minutes) =>
@@ -310,8 +323,12 @@ public sealed record PlannerDto(
     /// <summary>
     ///     The days that a visit can move to: those of the week and of the next one that have not passed.
     /// </summary>
-    public IEnumerable<DateOnly> DaysToMoveTo =>
-        Enumerable.Range(0, 14).Select(WeekStartsOn.AddDays).Where(day => day >= Today);
+    public IEnumerable<DateOnly> DaysToMoveTo => TwoWeeks.Where(day => day >= Today);
+
+    /// <summary>The other days of the two weeks.</summary>
+    public IEnumerable<DateOnly> PassedDays => TwoWeeks.Where(day => day < Today);
+
+    private IEnumerable<DateOnly> TwoWeeks => Enumerable.Range(0, 14).Select(WeekStartsOn.AddDays);
 
     /// <summary>The locations with a visit on a day, in the rep's sequence. See <see cref="VisitSequence" />.</summary>
     public IEnumerable<PlannedLocationDto> On(DateOnly day) =>
