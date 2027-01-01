@@ -285,6 +285,17 @@ public sealed record SnapshotChain(
     ChainBranchDto[] Branches, int ClosedBranches, SnapshotRange[] AgreedRanges, bool IsOrderStarted)
 {
     public ReviewedRange[] ReviewedRanges { get; init; } = [];
+
+    /// <summary>
+    ///     AgreedRanges and the archived ones, with when each was agreed, oldest first. Null in a day saved by an older app.
+    /// </summary>
+    public ChainRangeDto[]? AllAgreedRanges { get; init; }
+
+    /// <summary>The Range Proposals that waited for Head Office, oldest first.</summary>
+    public OpenRangeProposalDto[] Proposals { get; init; } = [];
+
+    /// <summary>The Orders for the branches that the rep could still change, drafts first.</summary>
+    public ChainOrderDto[] Orders { get; init; } = [];
 }
 
 /// <summary>Agreed ranges can be removed, other active ranges added, unless a decision is pending.</summary>

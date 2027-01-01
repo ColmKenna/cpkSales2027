@@ -448,6 +448,12 @@ public sealed partial class ChainTests(StaffSite site) : IClassFixture<StaffSite
         Assert.Contains("2 Draft Orders created, one for each branch that gets something.", saved);
         Assert.Contains(">Start multi-branch order<", saved);
         Assert.Contains("Your Orders for branches (2)", saved);
+
+        // The rep's tablet lists them too.
+        Assert.Equal(
+            [(branches[0], "Arklow shop", "Rathdrum", "Draft", true), (branches[1], "Bray shop", "Rathdrum", "Draft", true)],
+            (await site.DownloadAsync(rep)).FindLocation(master)!.Chain!.Orders.Select(row =>
+                (row.BranchId, row.Branch, row.Town, row.Order.State, row.Order.CanDraftForChain)));
         int bray = (await FindOrderAsync(branches[1])).Id;
         string path = $"/rep/locations/{branches[1]}", order = $"{path}/orders/{bray}";
         Assert.Matches($@"(?s)Bray shop, Rathdrum</h3>.*href=""{order}\?tab=review""[^>]*>Continue<", saved);

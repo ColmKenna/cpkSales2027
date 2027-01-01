@@ -1,0 +1,32 @@
+@* Opens a page of the website, which takes a connection. *@
+@implements IDisposable
+@inject ITabletDevice Device
+@inject TabletSettings Settings
+
+<button type="button" class="btn btn-secondary" aria-label="@Label" aria-disabled="@(Device.HasConnection ? null : "true")"
+        aria-describedby="@(Device.HasConnection ? null : _noteId)" @onclick="OpenAsync">@Text</button>
+@if (!Device.HasConnection)
+{
+    <span id="@_noteId">Needs a connection</span>
+}
+
+@code {
+    // A page can have several of these buttons.
+    private readonly string _noteId = $"needs-connection-{Guid.NewGuid():N}";
+
+    /// <summary>The address, after that of the website.</summary>
+    [Parameter, EditorRequired] public string Page { get; set; } = "";
+
+    [Parameter] public string Text { get; set; } = "Open on website";
+
+    /// <summary>What tells it from others with the same text. It starts with the text. Null when there are none.</summary>
+    [Parameter] public string? Label { get; set; }
+
+    protected override void OnInitialized() => Device.ConnectionChanged += Refresh;
+
+    public void Dispose() => Device.ConnectionChanged -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    private Task OpenAsync() => Device.HasConnection ? Device.OpenAsync(new Uri(Settings.Website, Page)) : Task.CompletedTask;
+}

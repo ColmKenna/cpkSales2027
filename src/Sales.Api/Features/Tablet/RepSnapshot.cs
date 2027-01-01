@@ -152,6 +152,15 @@ internal sealed record SnapshotChain(
 {
     /// <summary>The ranges the rep can review on a call, including changes awaiting Head Office.</summary>
     public IReadOnlyList<ReviewedRange> ReviewedRanges { get; init; } = [];
+
+    /// <summary>AgreedRanges and the archived ones, with when each was agreed. See <see cref="Chain.AgreedRanges" />.</summary>
+    public IReadOnlyList<ChainRange> AllAgreedRanges { get; init; } = [];
+
+    /// <summary>See <see cref="Chain.Proposals" />.</summary>
+    public IReadOnlyList<OpenRangeProposal> Proposals { get; init; } = [];
+
+    /// <summary>See <see cref="Chain.Orders" />.</summary>
+    public IReadOnlyList<ChainOrder> Orders { get; init; } = [];
 }
 
 /// <param name="ProductIds">Its products that are among the snapshot's.</param>

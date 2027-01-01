@@ -244,6 +244,10 @@ internal sealed class SnapshotLocationStore(
             .Select(order => order.MasterLocationId)
             .ToHashSetAsync(cancellationToken);
         ILookup<int, ChainBranch> branches = await chains.ReadBranchesByMasterAsync(masterIds, repId, cancellationToken);
+        ILookup<int, ChainRange> ranges = await chains.ReadAgreedByMasterAsync(masterIds, repId, cancellationToken);
+        ILookup<int, OpenRangeProposal> proposals =
+            await chains.ReadProposalsByMasterAsync(masterIds, repId, cancellationToken);
+        ILookup<int, ChainOrder> orders = await chains.ReadOrdersByMasterAsync(masterIds, repId, cancellationToken);
         Dictionary<int, SnapshotChain> chainOf = [];
         foreach ((int masterId, int count) in branchesOf)
         {
@@ -254,7 +258,10 @@ internal sealed class SnapshotLocationStore(
                 [.. agreed[masterId]],
                 started.Contains(masterId))
             {
-                ReviewedRanges = [.. reviews[masterId]]
+                ReviewedRanges = [.. reviews[masterId]],
+                AllAgreedRanges = [.. ranges[masterId]],
+                Proposals = [.. proposals[masterId]],
+                Orders = [.. orders[masterId]]
             };
         }
 
