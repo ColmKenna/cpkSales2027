@@ -433,6 +433,53 @@ public sealed class DirectorySqlServerTests(OrderingSqlServer sqlServer) : Order
     }
 
     [Fact]
+    public async Task Should_UndoNobodysThresholdUnseen_When_TwoPeopleSetOneForALocationAtOnce()
+    {
+        await MigrateAsync();
+        await using OrderingDbContext db = CreateContext();
+        Guid product = (await new CatalogStore(db, TimeProvider.System).TryAddAsync("SUN-200", "SPF30", 12m)).Item!.Id;
+        var geography = new GeographyStore(db);
+        int region = (await geography.AddAsync("Leinster", null, null)).Place!.Id;
+        int county = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
+        int town = (await geography.AddAsync("Rathdrum", region, county)).Place!.Id;
+        var customers = new CustomerStore(db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int location = (await customers.AddLocationAsync(customer, "Shop", town)).Location!.Id;
+        int large = (await new LocationProfileStore(db).AddAsync("Large pharmacy"))!.Id;
+        db.LocationProfileLinks.Add(new LocationProfileLink { LocationId = location, ProfileId = large });
+        await db.SaveChangesAsync();
+
+        // Nobody set one before, so both saw none. Then both saw the same one.
+        OwnThreshold? seen = null;
+        for (int round = 0; round < 5; round++)
+        {
+            decimal[] wanted = [2 * round + 1.5m, 2 * round + 2.5m];
+            SetLocationThresholdStatus[] results =
+                await Task.WhenAll(wanted.Select(threshold => SetAsync(threshold, seen)));
+
+            Assert.Equal(
+                [SetLocationThresholdStatus.Saved, SetLocationThresholdStatus.ThresholdChanged], results.Order());
+            seen = (await new LocationThresholdStore(db, new LocationSetupStore(db))
+                .FindAsync(customer, location, product))!.Threshold.Own;
+            Assert.Equal(wanted[Array.IndexOf(results, SetLocationThresholdStatus.Saved)], seen!.Threshold);
+        }
+
+        // The profile can no longer change what is low there, and says so.
+        Assert.Equal(
+            new LocationProfileImpact(1, 0),
+            await new LocationProfileStore(db).PreviewThresholdAsync(large, product, 50m));
+
+        async Task<SetLocationThresholdStatus> SetAsync(decimal threshold, OwnThreshold? replaces)
+        {
+            await using var own = new OrderingDbContext(new DbContextOptionsBuilder<OrderingDbContext>()
+                .UseSqlServer(_connectionString, sql => sql.EnableRetryOnFailure())
+                .Options);
+            return await new LocationThresholdStore(own, new LocationSetupStore(own)).SetAsync(
+                customer, location, product, threshold, UnitOfMeasure.Each, replaces);
+        }
+    }
+
+    [Fact]
     public async Task Should_KeepOneLevelOfBranches_When_LocationsChooseEachOtherAtOnce()
     {
         await MigrateAsync();
@@ -460,7 +507,7 @@ public sealed class DirectorySqlServerTests(OrderingSqlServer sqlServer) : Order
         LocationOverview overview = (await new LocationSetupStore(db).FindOverviewAsync(customer, branch, null))!;
         Assert.NotNull(overview.MasterLocation);
         Assert.Empty(overview.Branches);
-        Assert.Equal(6m, Assert.Single(overview.Thresholds).Threshold.Value);
+        Assert.Equal(6m, Assert.Single(overview.Thresholds).FromProfiles?.Value);
 
         async Task<SetLocationSetupStatus> LinkAsync(int location, int master)
         {

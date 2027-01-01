@@ -49,16 +49,11 @@ public sealed class LocationProfileThresholdModel(HeadOfficeLocationProfileClien
         if (!ModelState.IsValid)
             return BadRequest();
 
-        bool isEach = Unit == Units.Each;
-        if (Units.Read(Threshold) is not { } threshold || !LocationProfileRules.IsThreshold(threshold, isWhole: isEach))
-        {
-            ModelState.AddModelError(nameof(Threshold), isEach
-                ? $"Enter a whole number from 1 to {CallLimits.MaxOrderQuantity}."
-                : $"Enter a number above zero and up to {CallLimits.MaxOrderQuantity}, such as 2.5.");
-            return await ShowAsync(cancellationToken);
-        }
+        if (ThresholdForm.Read(Threshold, Unit, out string problem) is { } threshold)
+            return await SaveAsync(threshold, cancellationToken);
 
-        return await SaveAsync(threshold, cancellationToken);
+        ModelState.AddModelError(nameof(Threshold), problem);
+        return await ShowAsync(cancellationToken);
     }
 
     public async Task<IActionResult> OnPostRemoveAsync(CancellationToken cancellationToken) =>
@@ -72,9 +67,7 @@ public sealed class LocationProfileThresholdModel(HeadOfficeLocationProfileClien
             ProfileId, ProductId, threshold, Unit ?? Units.Each, expected, cancellationToken));
         if (result.StatusCode == HttpStatusCode.PreconditionFailed)
         {
-            ModelState.AddModelError(nameof(Threshold),
-                "Someone else changed the unit of this product while you had the page open, so nothing was saved. " +
-                "Enter the threshold in the unit shown now.");
+            ModelState.AddModelError(nameof(Threshold), ThresholdForm.UnitChanged);
             return await ShowAsync(cancellationToken);
         }
 
@@ -88,7 +81,10 @@ public sealed class LocationProfileThresholdModel(HeadOfficeLocationProfileClien
             IActionResult page = await ShowAsync(cancellationToken);
             ToConfirm = threshold;
             if (Details is not null)
-                Impact = new LocationImpact(Details.Profile.Name, impact, HasChanged: ExpectedLocations is not null);
+                Impact = new LocationImpact(Details.Profile.Name, impact, HasChanged: ExpectedLocations is not null)
+                {
+                    WhyKept = "because another Location Profile asks for at least as much or the Location has its own threshold"
+                };
             return page;
         }
 

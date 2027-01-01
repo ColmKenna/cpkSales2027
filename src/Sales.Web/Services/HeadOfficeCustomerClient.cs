@@ -94,6 +94,27 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
         _sender.GetAfterAsync<LocationOverviewDto>(
             $"{LocationPath(customerId, locationId)}/overview", afterSku, cancellationToken);
 
+    public Task<ApiCallResult<LocationThresholdDetailsDto>> GetLocationThresholdAsync(
+        int customerId, int locationId, Guid productId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationThresholdDetailsDto>(
+            ThresholdPath(customerId, locationId, productId), cancellationToken);
+
+    /// <summary>
+    ///     Saves the location's own Low Stock Threshold for a product, or takes it away when it is null. Answers 412 when
+    ///     the product is sold by another unit now, and 409 when the location has another one than the caller saw.
+    /// </summary>
+    /// <param name="replaces">The location's own threshold that the caller saw, or null for none.</param>
+    public Task<ApiCallResult<SavedThresholdDto>> SetLocationThresholdAsync(
+        int customerId,
+        int locationId,
+        Guid productId,
+        decimal? threshold,
+        string unit,
+        OwnThresholdDto? replaces,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedThresholdDto>(
+            ThresholdPath(customerId, locationId, productId), new { threshold, unit, replaces }, cancellationToken);
+
     public Task<ApiCallResult<ClosureStateDto>> GetClosureAsync(
         int customerId, int locationId, CancellationToken cancellationToken) =>
         _sender.GetAsync<ClosureStateDto>($"{LocationPath(customerId, locationId)}/closure", cancellationToken);
@@ -185,6 +206,9 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
 
     private static string LocationPath(int customerId, int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomerPath(customerId)}/locations/{locationId}");
+
+    private static string ThresholdPath(int customerId, int locationId, Guid productId) =>
+        $"{LocationPath(customerId, locationId)}/thresholds/{productId}";
 
     private static string TypesPath(string list) => $"/api/v1/staff/head-office/{list}";
 

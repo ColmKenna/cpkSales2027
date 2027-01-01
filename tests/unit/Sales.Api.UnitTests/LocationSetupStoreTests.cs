@@ -62,7 +62,7 @@ public sealed class LocationSetupStoreTests : OrderingTestBase
         AssertDefault(45, ["Rural"], overview.Visits.ProfileMinutes);
         ResolvedThreshold threshold = Assert.Single(overview.Thresholds);
         Assert.Equal(product, threshold.Product.Id);
-        AssertDefault(6m, ["Large pharmacy"], threshold.Threshold);
+        AssertDefault(6m, ["Large pharmacy"], threshold.FromProfiles);
         Assert.Null(overview.Next);
     }
 
