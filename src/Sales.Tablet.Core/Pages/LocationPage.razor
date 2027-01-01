@@ -181,12 +181,7 @@ else
                 @if (call.RangeReview is { } review)
                 {
                     <p>Range Review: <strong>@review.StatusText</strong></p>
-                    <ul class="counts">
-                        @foreach (SavedRangeChangeDto change in review.Changes)
-                        {
-                            <li>@change.NameText: <strong>@change.OutcomeText</strong>@(change.RejectionReason is { } reason ? $". Reason: {reason}" : null)</li>
-                        }
-                    </ul>
+                    <RangeDecisions Review="review" />
                 }
                 @if (Array.Find(recorded, own => own.ServerId == call.Id) is { } recordedHere)
                 {

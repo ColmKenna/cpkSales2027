@@ -103,6 +103,30 @@ public sealed class OfflineCallTests : TabletTestBase
         Assert.Equal(snapshot, call.GetProperty("captured").GetProperty("snapshotId").GetGuid());
         Assert.Equal([(5, "Remove"), (6, "Assign")], call.GetProperty("rangeChanges").EnumerateArray()
             .Select(change => (change.GetProperty("rangeId").GetInt32(), change.GetProperty("kind").GetString())));
+        await GoAsync(Assert.Single(Calls.All).Page);
+        Assert.Contains("Add Christmas Open on the website to see the Head Office decision.", Text(".summary"));
+
+        // A Sync brings what Head Office decided, also for a day on which there is no connection.
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(1, row => row with
+        {
+            RecentCalls =
+            [
+                new SnapshotCall(700, "InPerson", _tablet.Clock.GetUtcNow(), null, false, null, [], [])
+                {
+                    RangeReview = new SavedRangeReviewDto("PartlyConfirmed", _tablet.Clock.GetUtcNow().AddHours(1),
+                    [
+                        new SavedRangeChangeDto(6, "Christmas", "Assign", true, null),
+                        new SavedRangeChangeDto(5, "Everyday", "Remove", false, "Contracted until year end")
+                    ])
+                }
+            ]
+        });
+        await SyncAsync();
+        _tablet.IsOnline = false;
+        Assert.Contains("Partly Confirmed", Text(".summary"));
+        Assert.Contains("Christmas: Add: Confirmed", Text(".summary"));
+        Assert.Contains("Everyday: Remove: Rejected. Reason: Contracted until year end", Text(".summary"));
+        Assert.Contains("As at your last Sync. Head Office decided it on 28 Dec 2026, 09:00.", Text(".summary"));
     }
 
     [Fact]

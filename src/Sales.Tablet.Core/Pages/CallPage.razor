@@ -78,7 +78,7 @@ else
         }
         <section class="card">
             <h2>Details</h2>
-            <CallSummary Call="call" />
+            <CallSummary Call="call" Review="FindReview(call)" />
         </section>
     }
 }
@@ -105,6 +105,10 @@ else
             return;
         await ReviewAsync(false);
     }
+
+    private SavedRangeReviewDto? FindReview(CapturedCall call) => call.ServerId is { } id
+        ? Day.FindLocation(call)?.RecentCalls.FirstOrDefault(recent => recent.Id == id)?.RangeReview
+        : null;
 
     private void FollowUp(SnapshotLocation location, CapturedCall call) =>
         Navigation.NavigateTo(Day.Calls.StartFollowUp(Day.Snapshot!, location, call).Page);
