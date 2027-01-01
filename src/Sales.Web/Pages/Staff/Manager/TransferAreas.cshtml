@@ -109,9 +109,7 @@
             <p>Locations that belong to other reps stay with them. Calls and Orders already recorded stay with the rep who
                 recorded them. Locations added later to an area that goes to @to also go to @to. When you tick
                 Towns instead of their County, the County itself stays with @from.</p>
-            <p>Open visits go to @to too, without the days planned for them. To leave some with @from, use
-                <a asp-page="./ReassignLocations" asp-route-fromRepId="@form.From.Id">Reassign Locations</a>.</p>
-            <form method="post" class="actions" asp-page="./TransferAreas">
+            <form method="post" class="handover-form" asp-page="./TransferAreas">
                 <input type="hidden" name="FromRepId" value="@form.From.Id" />
                 <input type="hidden" name="ToRepId" value="@form.To.Id" />
                 @foreach (string place in Model.Places)
@@ -123,8 +121,11 @@
                 {
                     <input type="hidden" name="AgreedRegionIds" value="@region.Id" />
                 }
-                <button class="btn btn-primary" type="submit">Transfer to @to</button>
-                <a class="btn btn-secondary" asp-page="./Territories">Cancel</a>
+                <partial name="_OpenVisitQuestion" model="Model.AskAboutVisits(impact)" />
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit">Transfer to @to</button>
+                    <a class="btn btn-secondary" asp-page="./Territories">Cancel</a>
+                </div>
             </form>
         </section>
     }

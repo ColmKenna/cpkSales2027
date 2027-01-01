@@ -64,7 +64,10 @@ internal sealed class SnapshotStore(
             {
                 Conflicts = await conflicts.ListOpenAsync(rep.Id, cancellationToken)
             },
-            reminders.Value.LateFrom);
+            reminders.Value.LateFrom)
+        {
+            AgreedRanges = batch.AgreedRanges
+        };
 
         db.RepSnapshots.Add(new RepSnapshot
         {

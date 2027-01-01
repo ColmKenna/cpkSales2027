@@ -113,7 +113,7 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
             await db.SaveNewOwnersAsync(
                 db.Locations.Where(l => returnedIds.Contains(l.Id)),
                 new BusinessCalendar(timeProvider).Today,
-                leaveAt: null,
+                choice: null,
                 cancellation);
             return (IReadOnlyList<OwnedLocations>?)OwnedLocations.Combine(returns.Select(location =>
                 (location.Shown.ReturnsTo?.RepId, location.Shown.ReturnsTo?.RepName, 1)));

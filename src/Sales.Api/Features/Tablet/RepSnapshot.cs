@@ -63,7 +63,11 @@ internal sealed record SnapshotContent(
     IReadOnlyList<OpenLead> Leads,
     IReadOnlyList<TownSummary> Towns,
     RepPlanner Planner,
-    TimeOnly LateFrom);
+    TimeOnly LateFrom)
+{
+    /// <summary>The ranges that <see cref="SnapshotLocation.AgreedRangeIds" /> name, once for all branches.</summary>
+    public IReadOnlyList<SnapshotRange> AgreedRanges { get; init; } = [];
+}
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>
 /// <param name="Campaigns">See <see cref="CallStore.ReadCampaignsAsync" />.</param>
@@ -103,6 +107,12 @@ internal sealed record SnapshotLocation(
 
     /// <summary>Its temporary closure that has not ended, which can be still to come, or null.</summary>
     public ClosedDays? Closure { get; init; }
+
+    /// <summary>
+    ///     What the chain of a branch agreed to stock, oldest first, without archived ranges. A Master Location has them in
+    ///     its Chain.
+    /// </summary>
+    public IReadOnlyList<int> AgreedRangeIds { get; init; } = [];
 }
 
 /// <summary>The branches of a Master Location, and what they agreed to stock.</summary>

@@ -21,7 +21,8 @@ internal static class CoverageEndpoints
 
     private sealed record AssignedPlace(IReadOnlyList<CoveredPlace> Path, StaffMember Rep);
 
-    private sealed record AssignRep(string? RepId, ExpectedMove[]? Moving);
+    /// <param name="Visits">What happens to the open visits. Null when nobody was asked.</param>
+    private sealed record AssignRep(string? RepId, ExpectedMove[]? Moving, VisitChoice? Visits);
 
     public static IServiceCollection AddCoverageFeature(this IServiceCollection services)
     {
@@ -111,6 +112,8 @@ internal static class CoverageEndpoints
         // Someone who is no longer a rep is left out of the answer, so the caller has to choose again.
         StaffMember? rep = FindRep(reps, repId);
         AssignmentImpact? impact = rep is null ? null : await store.PreviewAsync(place, rep.Id, cancellationToken);
+        if (impact is not null && impact.Moving.Any(move => move.RepId is not null))
+            impact = impact with { Visits = await store.ReadMovingVisitsAsync(place, cancellationToken) };
         return Results.Ok(new AssignmentForm(path, reps, rep, impact));
     }
 
@@ -131,9 +134,12 @@ internal static class CoverageEndpoints
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (FindRep(reps, request.RepId) is not { } rep)
             return ValidationProblems.SingleField(nameof(request.RepId), "Choose a current rep.");
+        if (request.Visits is { LeavesAny: true } &&
+            Array.Exists(request.Moving, move => move.RepId is not null && FindRep(reps, move.RepId) is null))
+            return ValidationProblems.SingleField(nameof(request.Visits), TransferEndpoints.NotARepText);
 
         AssignStatus status = await store.AssignAsync(
-            place, rep, context.User.FindFirstValue("sub")!, request.Moving, cancellationToken);
+            place, rep, context.User.FindFirstValue("sub")!, request.Moving, request.Visits, cancellationToken);
         return status switch
         {
             AssignStatus.PlaceNotFound => Results.NotFound(),

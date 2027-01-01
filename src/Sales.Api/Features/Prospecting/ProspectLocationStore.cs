@@ -95,7 +95,8 @@ internal static class ProspectLocations
             return;
 
         AssignStatus status = await coverage.AssignInTransactionAsync(
-            new PlaceKey(CoverageLevel.Location, locationId), repId, assignedById, [new ExpectedMove(owner, 1)], cancellationToken);
+            new PlaceKey(CoverageLevel.Location, locationId), repId, assignedById, [new ExpectedMove(owner, 1)],
+            visits: null, cancellationToken);
         if (status != AssignStatus.Assigned)
             throw new InvalidOperationException($"Location {locationId} could not be assigned: {status}.");
     }

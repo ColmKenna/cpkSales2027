@@ -13,6 +13,7 @@
 </nav>
 <h1>Record Despatch</h1>
 <p>Order @order.Id for @order.Location.Name, @order.Location.Town.Name (@order.Customer.Name)</p>
+<p class="typed">Address: @(order.Address ?? "Not entered yet")</p>
 @if (Model.ErrorMessage is not null)
 {
     <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>

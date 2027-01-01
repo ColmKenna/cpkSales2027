@@ -5,9 +5,11 @@ using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Tablet;
 
+/// <param name="AgreedRanges">Those of the branches among the locations.</param>
 internal sealed record SnapshotLocationsBatch(
     IReadOnlyList<SnapshotLocation> Locations,
     IReadOnlyList<IReadOnlyList<LowStockLevel>> LowStockLevels,
+    IReadOnlyList<SnapshotRange> AgreedRanges,
     ILookup<int, int> TiersOf);
 
 /// <summary>Reads location-scoped history, visits, profiles, chains, and tiers for a rep's tablet snapshot.</summary>
@@ -51,14 +53,22 @@ internal sealed class SnapshotLocationStore(
         IReadOnlyDictionary<int, RepPosition> taken = await positions.ReadLatestAsync(ids, repId, cancellationToken);
         (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
             await ReadLowStockLevelsAsync(ids, productIds, cancellationToken);
+        Dictionary<int, int> branchesOf = await CountBranchesAsync(ids, cancellationToken);
+        int[] mastersOfBranches = [.. details.Values.Select(location => location.MasterLocationId).OfType<int>().Distinct()];
+        ILookup<int, SnapshotRange> agreed = await ReadAgreedRangesAsync(
+            [.. branchesOf.Keys.Union(mastersOfBranches)], repId, visible, cancellationToken);
         IReadOnlyDictionary<int, SnapshotChain> chainOf =
-            await ReadChainsAsync(ids, repId, visible, cancellationToken);
+            await ReadChainsAsync(branchesOf, agreed, repId, cancellationToken);
         ILookup<int, int> tiersOf = await pricing.ReadTiersOfAsync(
             [.. details.Values.Select(location => location.CustomerId).Distinct()], cancellationToken);
 
         var data = new LocationSnapshotData(
-            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf);
-        return new SnapshotLocationsBatch(BuildSnapshotLocations(matches, details, data), levels, tiersOf);
+            visitsDue, outcomes, single, suggested, levelsOf, recent, tiersOf, recentOrders, usual, taken, chainOf, agreed);
+        return new SnapshotLocationsBatch(
+            BuildSnapshotLocations(matches, details, data),
+            levels,
+            [.. mastersOfBranches.SelectMany(id => agreed[id]).DistinctBy(range => range.Id)],
+            tiersOf);
     }
 
     private Task<Dictionary<int, LocationDetails>> ReadLocationDetailsAsync(
@@ -68,6 +78,7 @@ internal sealed class SnapshotLocationStore(
             {
                 Id = l.Id,
                 CustomerId = l.CustomerId,
+                MasterLocationId = l.MasterLocationId,
                 Town = new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
                 Latitude = l.Town.Latitude,
                 Longitude = l.Town.Longitude,
@@ -144,21 +155,50 @@ internal sealed class SnapshotLocationStore(
                 data.Chains.GetValueOrDefault(match.Id))
             {
                 Address = detail.Address,
-                Closure = detail.Closure
+                Closure = detail.Closure,
+                AgreedRangeIds = detail.MasterLocationId is { } master
+                    ? [.. data.Agreed[master].Select(range => range.Id)]
+                    : []
             };
         })
     ];
 
-    /// <summary>Reads all chains for the snapshot together.</summary>
-    /// <param name="visible">The products that the snapshot has.</param>
-    private async Task<IReadOnlyDictionary<int, SnapshotChain>> ReadChainsAsync(
-        int[] locationIds, string repId, HashSet<Guid> visible, CancellationToken cancellationToken)
-    {
-        Dictionary<int, int> branchesOf = await db.Locations.AsNoTracking()
+    /// <summary>Counts the branches of those locations that are a Master Location.</summary>
+    private Task<Dictionary<int, int>> CountBranchesAsync(int[] locationIds, CancellationToken cancellationToken) =>
+        db.Locations.AsNoTracking()
             .Where(l => l.MasterLocationId != null && locationIds.Contains(l.MasterLocationId.Value))
             .GroupBy(l => l.MasterLocationId!.Value)
             .Select(branches => new { MasterId = branches.Key, Count = branches.Count() })
             .ToDictionaryAsync(chain => chain.MasterId, chain => chain.Count, cancellationToken);
+
+    /// <summary>Reads what each Master Location's chain agreed to stock, oldest first.</summary>
+    /// <param name="visible">The products that the snapshot has.</param>
+    private async Task<ILookup<int, SnapshotRange>> ReadAgreedRangesAsync(
+        int[] masterIds, string repId, HashSet<Guid> visible, CancellationToken cancellationToken)
+    {
+        ILookup<int, RepRange> agreed = await products.ReadAgreedRangesByMasterAsync(repId, masterIds, cancellationToken);
+        RepRange[] ranges = [.. agreed.SelectMany(group => group).DistinctBy(range => range.Id)];
+        int[] rangeIds = [.. ranges.Select(range => range.Id)];
+        ILookup<int, Guid> productsOf = (await db.RangeProducts.AsNoTracking()
+                .Where(link => rangeIds.Contains(link.RangeId))
+                .Select(link => new { link.RangeId, link.ProductId })
+                .ToListAsync(cancellationToken))
+            .Where(link => visible.Contains(link.ProductId))
+            .ToLookup(link => link.RangeId, link => link.ProductId);
+        Dictionary<int, SnapshotRange> described = ranges.ToDictionary(
+            range => range.Id, range => new SnapshotRange(range.Id, range.Name, [.. productsOf[range.Id]]));
+        return agreed.SelectMany(group => group, (group, range) => (MasterId: group.Key, Range: described[range.Id]))
+            .ToLookup(row => row.MasterId, row => row.Range);
+    }
+
+    /// <summary>Reads all chains for the snapshot together.</summary>
+    /// <param name="branchesOf">How many branches each Master Location has.</param>
+    private async Task<IReadOnlyDictionary<int, SnapshotChain>> ReadChainsAsync(
+        Dictionary<int, int> branchesOf,
+        ILookup<int, SnapshotRange> agreed,
+        string repId,
+        CancellationToken cancellationToken)
+    {
         if (branchesOf.Count == 0)
             return new Dictionary<int, SnapshotChain>();
 
@@ -169,14 +209,6 @@ internal sealed class SnapshotLocationStore(
             .Select(order => order.MasterLocationId)
             .ToHashSetAsync(cancellationToken);
         ILookup<int, ChainBranch> branches = await chains.ReadBranchesByMasterAsync(masterIds, repId, cancellationToken);
-        ILookup<int, RepRange> agreed = await products.ReadAgreedRangesByMasterAsync(repId, masterIds, cancellationToken);
-        int[] rangeIds = [.. agreed.SelectMany(group => group).Select(range => range.Id).Distinct()];
-        ILookup<int, Guid> productsOf = (await db.RangeProducts.AsNoTracking()
-                .Where(link => rangeIds.Contains(link.RangeId))
-                .Select(link => new { link.RangeId, link.ProductId })
-                .ToListAsync(cancellationToken))
-            .Where(link => visible.Contains(link.ProductId))
-            .ToLookup(link => link.RangeId, link => link.ProductId);
         Dictionary<int, SnapshotChain> chainOf = [];
         foreach ((int masterId, int count) in branchesOf)
         {
@@ -184,7 +216,7 @@ internal sealed class SnapshotLocationStore(
             chainOf[masterId] = new SnapshotChain(
                 open,
                 count - open.Length,
-                [.. agreed[masterId].Select(range => new SnapshotRange(range.Id, range.Name, [.. productsOf[range.Id]]))],
+                [.. agreed[masterId]],
                 started.Contains(masterId))
             {
                 ReviewedRanges = [.. reviews[masterId]]
@@ -319,6 +351,7 @@ internal sealed class SnapshotLocationStore(
     {
         public required int Id { get; init; }
         public required int CustomerId { get; init; }
+        public required int? MasterLocationId { get; init; }
         public required TownSummary Town { get; init; }
         public required double? Latitude { get; init; }
         public required double? Longitude { get; init; }
@@ -338,5 +371,6 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, SnapshotOrder> RecentOrders,
         ILookup<int, UsualQuantity> Usual,
         IReadOnlyDictionary<int, RepPosition> Positions,
-        IReadOnlyDictionary<int, SnapshotChain> Chains);
+        IReadOnlyDictionary<int, SnapshotChain> Chains,
+        ILookup<int, SnapshotRange> Agreed);
 }

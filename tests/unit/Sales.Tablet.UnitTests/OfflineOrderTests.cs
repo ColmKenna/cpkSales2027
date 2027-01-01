@@ -542,6 +542,88 @@ public sealed class OfflineOrderTests : TabletTestBase
         Assert.Single(_tablet.Files("orders"));
     }
 
+    [Fact]
+    public async Task Should_OpenWithTheRepsProducts_When_AnOrderStarts()
+    {
+        SnapshotProduct rival = Like("Rival Balm") with { IsOutsideRanges = true };
+        SnapshotProduct gone = Like("Gone Balm") with { Availability = AvailabilityNames.Unavailable };
+        await SignInAsync(day => day with
+        {
+            Products = [.. day.Products, .. Enumerable.Range(10, 20).Select(i => Like($"Soap {i}")), rival, gone]
+        });
+        await StartOrderAsync();
+
+        Assert.StartsWith(
+            "These are the products in your Ranges and those in no Range.", Text("#products .form-row ~ p"));
+        Assert.Equal("Showing 20 of 23 products", Text("#products [role=status]"));
+        await ClickAsync("Show more products");
+        Assert.Equal("23 products", Text("#products [role=status]"));
+        Assert.Equal(23, _screen.FindAll("#products li").Count);
+        await ClickAsync("Add", "Add: Soap 29");
+        Assert.Equal(23, _screen.FindAll("#products li").Count);
+
+        // A category finds what is outside the rep's Ranges too, and only words find what is off sale.
+        await _screen.Find("#product-category").ChangeAsync("2");
+        Assert.Equal("Showing 20 of 23 products", Text("#products [role=status]"));
+        Assert.DoesNotContain("These are the products", Text("#products"));
+        await _screen.Find("#product-search").InputAsync("balm");
+        Assert.Equal(["Rival Balm", "Gone Balm"], Listed("#products"));
+        Assert.Contains("Outside your ranges", Text("#products"));
+        await _screen.Find("#product-search").InputAsync("nothing");
+        Assert.Equal("No products match 'nothing'", Text("#products [role=status]"));
+
+        // Trying out prices still starts with a search.
+        await GoAsync("locations/1/prices");
+        Assert.Empty(_screen.FindAll("#products li"));
+    }
+
+    [Fact]
+    public async Task Should_ListTheAgreedRangesFirst_When_TheLocationIsABranch()
+    {
+        await SignInAsync(day => day.With(1, location => location with { AgreedRangeIds = [6, 5] }) with
+        {
+            Products = [.. day.Products, Like("Soap"), Like("Rival Balm") with { IsOutsideRanges = true }],
+            AgreedRanges =
+            [
+                new SnapshotRange(5, "Christmas", [Days.Cream.Id, Days.Plasters.Id]),
+                new SnapshotRange(6, "Everyday", [Days.Cream.Id, Days.Gauze.Id]),
+                new SnapshotRange(7, "Another chain's", [Days.Gauze.Id])
+            ]
+        });
+        await StartOrderAsync();
+
+        // The one agreed first is at the top, and has what both have.
+        Assert.Equal(["agreed-6", "agreed-5"], _screen.FindAll("#products .agreed-products").Select(range => range.Id));
+        Assert.All(_screen.FindAll("#products .agreed-products"), range => Assert.True(range.HasAttribute("open")));
+        Assert.Equal("Everyday Agreed Range · 2 products", Text("#agreed-6 summary"));
+        Assert.Equal(["Gauze Roll", "Hand Cream"], Listed("#agreed-6"));
+        Assert.Equal(["Plasters"], Listed("#agreed-5"));
+        Assert.Equal(["Gauze Roll", "Hand Cream", "Plasters", "Soap"], Listed("#products"));
+        Assert.Equal("1 product", Text("#products [role=status]"));
+
+        // One that the rep closes stays closed while they add products, but never hides what they search for.
+        await _screen.Find("#agreed-6 summary").ClickAsync();
+        await ClickAsync("Add", "Add: Plasters");
+        Assert.False(_screen.Find("#agreed-6").HasAttribute("open"));
+        await _screen.Find("#product-search").InputAsync("cream");
+        Assert.Equal("agreed-6", Assert.Single(_screen.FindAll("#products .agreed-products[open]")).Id);
+        Assert.Equal(["Hand Cream"], Listed("#products"));
+        Assert.Equal("No other products match", Text("#products [role=status]"));
+        await _screen.Find("#product-search").InputAsync("");
+        Assert.Equal("agreed-5", Assert.Single(_screen.FindAll("#products .agreed-products[open]")).Id);
+
+        // A Location without a chain has none.
+        await StartOrderAsync(3);
+        Assert.Empty(_screen.FindAll("#products .agreed-products"));
+        Assert.DoesNotContain("Other products", Text("#products"));
+    }
+
+    private static SnapshotProduct Like(string name) =>
+        Days.Gauze with { Id = Guid.NewGuid(), Sku = name.ToUpperInvariant(), Name = name };
+
+    private string[] Listed(string selector) =>
+        [.. _screen.FindAll($"{selector} li strong:first-child").Select(name => name.TextContent)];
+
     private Task SignInAsync(Func<RepSnapshot, RepSnapshot> change)
     {
         _screen.WaitForElement(".card button");
@@ -549,9 +631,9 @@ public sealed class OfflineOrderTests : TabletTestBase
         return ClickAsync("Sign in");
     }
 
-    private async Task<CapturedOrder> StartOrderAsync()
+    private async Task<CapturedOrder> StartOrderAsync(int location = 1)
     {
-        await GoAsync("locations/1");
+        await GoAsync($"locations/{location}");
         await _screen.FindAll("button").First(button => button.TextContent is "Take an Order" or "Take another Order").ClickAsync();
         string id = _app.Services.GetRequiredService<NavigationManager>().Uri.Split('/')[^1];
         return Orders.Find(Guid.Parse(id))!;

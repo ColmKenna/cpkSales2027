@@ -207,6 +207,16 @@ public sealed class CoverageSqlServerTests(OrderingSqlServer sqlServer) : Orderi
         })
             Assert.Equal(AssignStatus.Assigned, await coverage.AssignAsync(
                 place, colm, "manager", moving == 0 ? [] : [new ExpectedMove(null, moving)]));
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        db.VisitDues.Add(new VisitDue
+        {
+            LocationId = shop, StartsOn = today.AddDays(-5), EndsOn = today.AddDays(20), State = VisitDueState.Open
+        });
+        await db.SaveChangesAsync();
+        TransferImpact impact = (await new TransferStore(db, coverage, new RepStore(db), TimeProvider.System)
+            .PreviewAsync("colm", places))!;
+        Assert.Equal(shop, Assert.Single(impact.Visits.Items).At.Location.Id);
+        Assert.Equal(0, (await coverage.ReadMovingVisitsAsync(new PlaceKey(CoverageLevel.Region, region))).Count);
 
         TransferStatus[] results = await Task.WhenAll(Enumerable.Range(0, 6).Select(async rival =>
         {
@@ -215,7 +225,7 @@ public sealed class CoverageSqlServerTests(OrderingSqlServer sqlServer) : Orderi
                 .Options);
             return await new TransferStore(own, CoverageOn(own), new RepStore(own), TimeProvider.System).TransferAsync(
                 "colm", new StaffMember($"rep-{rival}", $"Rep {rival}", null), places,
-                new AgreedTransfer(1, [region]), "manager");
+                new AgreedTransfer(1, [region]), "manager", new VisitChoice(true, null));
         }));
 
         Assert.Single(results, TransferStatus.Transferred);
@@ -226,6 +236,7 @@ public sealed class CoverageSqlServerTests(OrderingSqlServer sqlServer) : Orderi
         string winner = Assert.Single(current.Select(a => a.RepId).Distinct());
         Assert.StartsWith("rep-", winner);
         Assert.Equal(1, await coverage.OwnedBy(winner).CountAsync());
+        Assert.Equal("colm", await db.VisitDues.Select(due => due.LeftWithId).SingleAsync());
         Assert.Equal(RepOwnership.Former, await coverage.ReadOwnershipAsync(shop, "colm"));
 
         static CoverageStore CoverageOn(OrderingDbContext context) =>

@@ -57,7 +57,7 @@
 </section>
 @if (Model.Form is { Rep: { } chosen, Impact: { } impact })
 {
-    <section class="card" aria-labelledby="impact-heading">
+    <section class="card" id="impact" aria-labelledby="impact-heading">
         @if (Model.IsAssignedAlready)
         {
             <h2 id="impact-heading">@chosen.Name is already assigned to @place.Name</h2>
@@ -111,21 +111,22 @@
             {
                 <p>Locations added to @place.Name later will also go to @chosen.Name, unless they are assigned more specifically.</p>
             }
-            @if (impact.Moving.Any(moving => moving.RepId is not null))
-            {
-                <p>Open visits go to @chosen.Name too, without the days planned for them. To leave some with the rep who has
-                    them now, use <a asp-page="./ReassignLocations">Reassign Locations</a>.</p>
-            }
-            <form method="post" class="actions" asp-route-level="@Model.Level" asp-route-id="@Model.Id">
+            <form method="post" class="handover-form" asp-route-level="@Model.Level" asp-route-id="@Model.Id">
                 <input type="hidden" name="RepId" value="@chosen.Id" />
                 @for (int i = 0; i < impact.Moving.Length; i++)
                 {
                     <input type="hidden" name="Moving[@i].RepId" value="@impact.Moving[i].RepId" />
                     <input type="hidden" name="Moving[@i].Count" value="@impact.Moving[i].Count" />
                 }
-                <button class="btn btn-primary" type="submit">Assign to @chosen.Name</button>
-                <a class="btn btn-secondary" asp-page="./Territories"
-                   asp-all-route-data="@TerritoriesModel.RouteTo(path[..^1])">Cancel</a>
+                @if (Model.VisitQuestion is { } question)
+                {
+                    <partial name="_OpenVisitQuestion" model="question" />
+                }
+                <div class="actions">
+                    <button class="btn btn-primary" type="submit">Assign to @chosen.Name</button>
+                    <a class="btn btn-secondary" asp-page="./Territories"
+                       asp-all-route-data="@TerritoriesModel.RouteTo(path[..^1])">Cancel</a>
+                </div>
             </form>
         }
     </section>

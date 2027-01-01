@@ -16,6 +16,26 @@ namespace Sales.Api.Features.Visits;
 internal sealed record OpenVisit(
     int LocationId, DateOnly EndsOn, bool IsOverdue, DateOnly? ScheduledOn, string? HeldBy);
 
+/// <summary>An open visit at a location that is about to go to another rep.</summary>
+internal sealed record MovingVisit(BatchLocation At, OpenVisit Visit);
+
+/// <summary>The open visits at all the locations that go to another rep together.</summary>
+/// <param name="Items">First deadline first. Empty when there are too many to choose from one by one.</param>
+internal sealed record MovingVisits(int Count, IReadOnlyList<MovingVisit> Items)
+{
+    public static readonly MovingVisits None = new(0, []);
+}
+
+/// <summary>What a manager decided about the open visits of locations that go to another rep.</summary>
+/// <param name="LeaveAll">Whether every visit stays with the rep who has it now.</param>
+/// <param name="LeaveAt">The locations whose visits stay when not all do. Those of the others move.</param>
+internal sealed record VisitChoice(bool LeaveAll, HashSet<int>? LeaveAt)
+{
+    public bool LeavesAny => LeaveAll || LeaveAt is { Count: > 0 };
+
+    public bool Leaves(int locationId) => LeaveAll || LeaveAt?.Contains(locationId) == true;
+}
+
 /// <summary>
 ///     What happens to open visits when their location goes to another rep. They move with it, without the day that the
 ///     previous rep chose, or a manager leaves them with that rep, who then finishes them.
@@ -72,20 +92,38 @@ internal static class VisitHandovers
         ];
     }
 
+    /// <summary>Reads the open visits that <see cref="SaveNewOwnersAsync" /> would hand over, for a manager to decide about.</summary>
+    /// <param name="locations">The locations that get another owner.</param>
+    public static async Task<MovingVisits> ReadMovingVisitsAsync(
+        this OrderingDbContext db, IQueryable<Location> locations, DateOnly today, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<OpenVisit> visits = await db.ReadOpenVisitsAsync(locations, today, cancellationToken);
+        if (visits.Count is 0 or > BatchLimits.MaxLocations)
+            return new MovingVisits(visits.Count, []);
+
+        int[] ids = [.. visits.Select(visit => visit.LocationId)];
+        Dictionary<int, BatchLocation> places = await db.Locations.AsNoTracking()
+            .Where(location => ids.Contains(location.Id))
+            .ToBatchLocations()
+            .ToDictionaryAsync(place => place.Location.Id, cancellationToken);
+        return new MovingVisits(
+            visits.Count, [.. visits.Select(visit => new MovingVisit(places[visit.LocationId], visit))]);
+    }
+
     /// <summary>
     ///     Saves new assignments, and hands over the open visits of the locations that get another owner by them. The
     ///     caller has a serializable transaction, and has not saved the assignments yet.
     /// </summary>
     /// <param name="locations">Every location that can get another owner.</param>
-    /// <param name="leaveAt">
-    ///     The locations whose visits stay with the rep who has them now. Those of the others move. Null when nobody was
-    ///     asked: then all move, except those that were left with a rep before.
+    /// <param name="choice">
+    ///     Which visits stay with the rep who has them now. Null when nobody was asked: then all move, except those that
+    ///     were left with a rep before.
     /// </param>
     public static async Task SaveNewOwnersAsync(
         this OrderingDbContext db,
         IQueryable<Location> locations,
         DateOnly today,
-        IReadOnlySet<int>? leaveAt,
+        VisitChoice? choice,
         CancellationToken cancellationToken)
     {
         IQueryable<VisitCover> covers = db.CoversNow(today);
@@ -116,7 +154,7 @@ internal static class VisitHandovers
         foreach (VisitDue due in await db.VisitDues.Where(due => changedIds.Contains(due.Id)).ToListAsync(cancellationToken))
         {
             string? newOwnerId = newOwners[due.LocationId], holderId = due.LeftWithId ?? before[due.Id].OwnerId;
-            bool stays = leaveAt?.Contains(due.LocationId) ?? due.LeftWithId is not null;
+            bool stays = choice?.Leaves(due.LocationId) ?? due.LeftWithId is not null;
             if (stays || holderId == newOwnerId)
             {
                 // Someone who owns the location has nothing to finish for anybody else.

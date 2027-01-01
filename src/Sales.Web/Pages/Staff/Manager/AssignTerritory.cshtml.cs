@@ -11,6 +11,7 @@ public sealed record TransferOffer(string RepId, string RepName, string? Place);
 ///     Assigns a rep to one place in two steps: choosing a rep opens this page with the impact of the
 ///     assignment, and only confirming it changes anything.
 /// </summary>
+[RequestFormLimits(ValueCountLimit = 2 * BatchLimits.MaxLocations + 100)]
 public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
 {
     [BindProperty(SupportsGet = true)] public string Level { get; set; } = string.Empty;
@@ -23,6 +24,12 @@ public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
     /// <summary>The moves that the page showed, sent back so that nothing else is moved.</summary>
     [BindProperty] public List<ExpectedMoveDto> Moving { get; set; } = [];
 
+    /// <summary>What happens to the open visits there. Null when there were none to ask about.</summary>
+    [BindProperty] public string? Visits { get; set; }
+
+    /// <summary>The locations whose open visits stay with the rep who loses them, when the manager chooses for each.</summary>
+    [BindProperty] public List<int> LeaveVisitsAt { get; set; } = [];
+
     public string? ErrorMessage { get; private set; }
 
     public AssignmentFormDto Form { get; private set; } = null!;
@@ -31,6 +38,16 @@ public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
 
     /// <summary>Whether the chosen rep is assigned to this very place, rather than through a broader one.</summary>
     public bool IsAssignedAlready => Place.IsAssignedDirectly && Place.Owner?.RepId == Form.Rep?.Id;
+
+    /// <summary>
+    ///     Asks about the open visits. Null when no rep loses a location. Those that move follow this place, so they all
+    ///     come from one rep.
+    /// </summary>
+    public OpenVisitQuestion? VisitQuestion =>
+        Form is { Rep: { } to, Impact: { } impact } && Array.Find(impact.Moving, move => move.RepId is not null) is { } from
+            ? new OpenVisitQuestion(
+                from.RepName!, to.Name, impact.Visits, Array.Exists(Form.Reps, rep => rep.Id == from.RepId), Visits, LeaveVisitsAt)
+            : null;
 
     /// <summary>Another rep who holds this place, when it can be transferred instead. A single location has no parts.</summary>
     public EffectiveOwnerDto? HeldByAnother =>
@@ -52,11 +69,12 @@ public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
 
     public async Task<IActionResult> OnPostAsync(CancellationToken cancellationToken)
     {
-        if (!ModelState.IsValid || RepId is null)
+        if (!ModelState.IsValid || RepId is null || !OpenVisitQuestion.IsAnswer(Visits))
             return BadRequest();
 
         ApiCallResult<AssignedPlaceDto> result = await ReadAccessAsync(
-            api.AssignTerritoryAsync(Level, Id, RepId, Moving, cancellationToken));
+            api.AssignTerritoryAsync(
+                Level, Id, RepId, Moving, OpenVisitQuestion.ToAnswer(Visits, LeaveVisitsAt), cancellationToken));
         if (result.StatusCode == HttpStatusCode.Conflict)
         {
             ErrorMessage = "The Locations or their owners have changed, so nothing was assigned. Check the new impact below.";
@@ -84,6 +102,8 @@ public sealed class AssignTerritoryModel(ManagerClient api) : StaffDataPageModel
         Form = result.Value;
         if (!string.IsNullOrEmpty(RepId) && Form.Rep is null)
             ModelState.AddModelError(nameof(RepId), "This person is no longer a rep. Choose someone else.");
+        else if (Visits is OpenVisitQuestion.Leave or OpenVisitQuestion.Choose && VisitQuestion is { CanLeave: false } question)
+            ErrorMessage ??= $"Nothing was assigned, because {question.From} is no longer a rep. Their open visits can only move.";
         return Page();
     }
 }
