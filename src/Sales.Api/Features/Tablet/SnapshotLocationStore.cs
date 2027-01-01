@@ -266,7 +266,10 @@ internal sealed class SnapshotLocationStore(
             order.Lines));
     }
 
-    /// <summary>Hundreds of locations share a few combinations of profiles, so each combination is settled once.</summary>
+    /// <summary>
+    ///     Hundreds of locations share a few combinations of profiles, so each combination is settled once. A location
+    ///     with thresholds of its own gets its own levels.
+    /// </summary>
     private async Task<(IReadOnlyDictionary<int, int>, IReadOnlyList<IReadOnlyList<LowStockLevel>>)> ReadLowStockLevelsAsync(
         int[] locationIds, Guid[] productIds, CancellationToken cancellationToken)
     {
@@ -285,12 +288,19 @@ internal sealed class SnapshotLocationStore(
             groups.Add([.. alike.First().Select(link => link.ProfileId)]);
         }
 
-        var thresholds = await setups.ReadThresholdsByGroupAsync(groups, productIds, cancellationToken);
-        List<IReadOnlyList<LowStockLevel>> levels = [];
-        foreach (var group in thresholds)
-            levels.Add([.. group.Select(applied => new LowStockLevel(applied.ProductId, applied.Threshold.Value, applied.Unit))]);
+        List<IReadOnlyList<AppliedThreshold>> thresholds =
+            [.. await setups.ReadThresholdsByGroupAsync(groups, productIds, cancellationToken)];
+        foreach (IGrouping<int, AppliedThreshold> own in
+                 await setups.ReadOwnThresholdsAsync(locationIds, productIds, cancellationToken))
+        {
+            IReadOnlyList<AppliedThreshold> shared =
+                levelsOf.TryGetValue(own.Key, out int group) ? thresholds[group] : [];
+            levelsOf[own.Key] = thresholds.Count;
+            thresholds.Add(LocationSetupStore.Override(shared, own));
+        }
 
-        return (levelsOf, levels);
+        return (levelsOf, thresholds.ConvertAll<IReadOnlyList<LowStockLevel>>(group =>
+            [.. group.Select(applied => new LowStockLevel(applied.ProductId, applied.Threshold, applied.Unit))]));
     }
 
     private sealed class LocationDetails

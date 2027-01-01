@@ -14,8 +14,6 @@ namespace Sales.Web.Pages.Staff.HeadOffice;
 public sealed class LocationProfileDetailsModel(
     HeadOfficeLocationProfileClient api, HeadOfficeCatalogClient catalog) : StaffDataPageModel
 {
-    internal const int MaxFound = 20;
-
     [BindProperty(SupportsGet = true)] public int ProfileId { get; set; }
 
     /// <summary>The SKU of the last product on the page before this one.</summary>
@@ -123,9 +121,8 @@ public sealed class LocationProfileDetailsModel(
 
         if (!string.IsNullOrWhiteSpace(Find))
         {
-            // A product that nobody can order now may come back, and is still counted in a Stock Check.
-            ApiCallResult<FoundProductsDto> found = await ReadAccessAsync(catalog.SearchProductsAsync(
-                new ProductSearchDto(Find, null, null, null, IncludeUnavailable: true), null, MaxFound, cancellationToken));
+            ApiCallResult<FoundProductsDto> found = await ReadAccessAsync(
+                ThresholdProductSearch.FindAsync(catalog, Find, cancellationToken));
             if (found.Value is null)
                 return StaffAccessFilter.Failure(found.StatusCode);
             Found = found.Value.Products;

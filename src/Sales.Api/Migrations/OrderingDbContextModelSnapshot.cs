@@ -16,7 +16,7 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231214401_AddLocationAddresses";
+    public override string LastMigrationId => "20261231233300_AddLocationThresholds";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1150,6 +1150,28 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProductId");
 
                 b.ToTable("LocationProfileThresholds");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationThreshold", b =>
+            {
+                b.Property<int>("LocationId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("ProductId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Threshold")
+                    .HasPrecision(9, 3)
+                    .HasColumnType("decimal(9,3)");
+
+                b.Property<int>("Unit")
+                    .HasColumnType("int");
+
+                b.HasKey("LocationId", "ProductId");
+
+                b.HasIndex("ProductId");
+
+                b.ToTable("LocationThresholds");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.LocationType", b =>
@@ -4281,6 +4303,23 @@ partial class OrderingDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Product");
 
                 b.Navigation("Profile");
+            });
+
+        modelBuilder.Entity("Sales.Api.Features.Directory.LocationThreshold", b =>
+            {
+                b.HasOne("Sales.Api.Features.Directory.Location", null)
+                    .WithMany()
+                    .HasForeignKey("LocationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Sales.Api.Features.Catalog.CatalogItem", "Product")
+                    .WithMany()
+                    .HasForeignKey("ProductId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Product");
             });
 
         modelBuilder.Entity("Sales.Api.Features.Directory.LocationVisitPlan", b =>

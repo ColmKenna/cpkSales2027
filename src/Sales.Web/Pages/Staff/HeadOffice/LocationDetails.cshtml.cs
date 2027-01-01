@@ -6,11 +6,12 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     A location's type, Location Profiles and Master Location, the defaults that follow, whether it is closed
+///     A location's type, Location Profiles and Master Location, the defaults that follow, its own Low Stock
+///     Thresholds, which each have a page, whether it is closed
 ///     for a while or for good, and its contacts. Replacing the main contact or marking them inactive takes two steps: choosing it opens this page
 ///     with a question that names who is affected, and only the answer changes anything.
 /// </summary>
-public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : ClosurePageModel
+public sealed class LocationDetailsModel(HeadOfficeCustomerClient api, HeadOfficeCatalogClient catalog) : ClosurePageModel
 {
     private ClosureStateDto? _closure;
 
@@ -21,6 +22,10 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
     /// <summary>The SKU of the last Low Stock Threshold on the page before this one.</summary>
     [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxSkuLength)]
     public string? After { get; set; }
+
+    /// <summary>Words that the names and codes of the products to set a threshold for contain.</summary>
+    [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxNameLength)]
+    public string? Find { get; set; }
 
     /// <summary>The contact chosen to become the main contact.</summary>
     [BindProperty(SupportsGet = true)] public int? NewMainId { get; set; }
@@ -53,6 +58,8 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
     public LocationDetailsDto Details { get; private set; } = null!;
 
     public LocationOverviewDto Overview { get; private set; } = null!;
+
+    public ProductMatchesDto? Found { get; private set; }
 
     public override ClosureStateDto? Closure => _closure;
 
@@ -251,7 +258,9 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
         Task<ApiCallResult<ClosureStateDto>> closureTask = api.GetClosureAsync(CustomerId, LocationId, cancellationToken);
         Task<ApiCallResult<PermanentClosureDto>> permanentTask =
             api.GetPermanentClosureAsync(CustomerId, LocationId, cancellationToken);
-        await Task.WhenAll(detailsTask, overviewTask, closureTask, permanentTask);
+        Task<ApiCallResult<FoundProductsDto>>? foundTask =
+            string.IsNullOrWhiteSpace(Find) ? null : ThresholdProductSearch.FindAsync(catalog, Find, cancellationToken);
+        await Task.WhenAll(detailsTask, overviewTask, closureTask, permanentTask, foundTask ?? Task.CompletedTask);
 
         (LocationDetailsDto? details, IActionResult? failure) = await ReadOrFailAsync(detailsTask);
         if (failure is not null)
@@ -264,6 +273,14 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
         (ClosureStateDto? closure, IActionResult? closureFailure) = await ReadOrFailAsync(closureTask);
         if (closureFailure is not null)
             return closureFailure;
+
+        if (foundTask is not null)
+        {
+            (FoundProductsDto? found, IActionResult? foundFailure) = await ReadOrFailAsync(foundTask);
+            if (foundFailure is not null)
+                return foundFailure;
+            Found = found!.Products;
+        }
 
         return await LoadPageAsync(
             permanentTask,

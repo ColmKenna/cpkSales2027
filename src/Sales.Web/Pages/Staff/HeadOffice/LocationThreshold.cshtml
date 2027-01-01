@@ -1,0 +1,58 @@
+@page "/head-office/customers/{customerId:int}/locations/{locationId:int}/thresholds/{productId:guid}"
+@model Sales.Web.Pages.Staff.HeadOffice.LocationThresholdModel
+@{
+    LocationDto location = Model.Details.Location;
+    ResolvedThresholdDto current = Model.Details.Threshold;
+    string unit = current.Product.Measure.Unit;
+    bool isRefused = !ViewData.ModelState.IsValid;
+    ViewData["Title"] = $"Low Stock Threshold for {current.Product.Name} at {location.Name}";
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Worklist">Worklist</a>
+    <a asp-page="./Customers">Customers</a>
+    <a asp-page="./CustomerDetails" asp-route-customerId="@Model.CustomerId">@Model.Details.Customer.Name</a>
+    <a asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId" asp-route-locationId="@Model.LocationId">@location.Name</a>
+    <span aria-current="page">Low Stock Threshold</span>
+</nav>
+<h1>Low Stock Threshold for @current.Product.Name</h1>
+<p>@Model.Details.Customer.Name · @location.FullName</p>
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<section class="card">
+    <h2>From its Location Profiles</h2>
+    <dl class="summary">
+        <dt>Low Stock Threshold</dt>
+        <dd>@current.ProfileText</dd>
+    </dl>
+</section>
+<section class="card">
+    <h2>For this Location</h2>
+    <p>A count at or below this is low here, whatever the Location Profiles say, also when they change.</p>
+    @if (current.IsOutOfUse)
+    {
+        <div class="alert alert-warning">The threshold was @current.OwnText. It is not in use, because the product's unit
+            has changed since. Enter it again in the unit shown now, or follow the Location Profiles again.</div>
+    }
+    <form method="post" class="form-row" asp-page-handler="">
+        <input type="hidden" name="Unit" value="@unit" />
+        <input type="hidden" name="SeenThreshold" value="@Model.SeenThreshold" />
+        <input type="hidden" name="SeenUnit" value="@Model.SeenUnit" />
+        <div class="field">
+            <label for="threshold">Low Stock Threshold@(Units.LabelSuffix(unit))</label>
+            <input id="threshold" name="Threshold" value="@Model.Threshold" type="text"
+                   inputmode="@Units.InputMode(unit)" required autocomplete="off" aria-describedby="threshold-error"
+                   aria-invalid="@(isRefused ? "true" : null)" />
+            <span id="threshold-error" asp-validation-for="Threshold"></span>
+        </div>
+        <button class="btn btn-primary" type="submit">Save threshold</button>
+        @if (current.Own is not null)
+        {
+            <button class="btn btn-secondary" type="submit" asp-page-handler="Remove" formnovalidate>Follow the Location Profiles again</button>
+        }
+        <a class="btn btn-secondary" asp-page="./LocationDetails" asp-route-customerId="@Model.CustomerId"
+           asp-route-locationId="@Model.LocationId" asp-fragment="thresholds">Cancel</a>
+    </form>
+</section>

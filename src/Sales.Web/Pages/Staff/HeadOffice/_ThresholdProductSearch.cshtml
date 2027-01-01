@@ -1,0 +1,32 @@
+@model Sales.Web.Pages.Staff.HeadOffice.ThresholdProductSearch
+@using Sales.Web.Pages.Staff.HeadOffice
+<form method="get" role="search" class="form-row" action="#thresholds">
+    <div class="field">
+        <label for="find">Product name or code</label>
+        <input id="find" name="find" value="@Model.Text" type="search" required
+               maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
+    </div>
+    <button class="btn btn-secondary" type="submit">Find a product</button>
+</form>
+@if (Model.Found is { } found)
+{
+    <p role="status">@(found.Matching == 0 ? $"No products match '{Model.Text}'"
+        : found.Matching > found.Items.Length ? $"Showing the first {found.Items.Length} of {found.Matching} products. Type more to narrow them down."
+        : ProductCount.Describe(found.Matching))</p>
+    <ul class="products" role="list">
+        @foreach (ProductMatchDto match in found.Items)
+        {
+            <li>
+                <div>
+                    <strong>@match.Item.Name</strong> @match.Item.Sku
+                    @if (match.Availability != AvailabilityNames.Active)
+                    {
+                        <div class="source">@match.AvailabilityText</div>
+                    }
+                </div>
+                <a class="btn btn-secondary" asp-page="@Model.ThresholdPage" asp-all-route-data="Model.Route.ToDictionary()"
+                   asp-route-productId="@match.Item.Id">Set threshold<span class="sr-only">: @match.Item.Name</span></a>
+            </li>
+        }
+    </ul>
+}

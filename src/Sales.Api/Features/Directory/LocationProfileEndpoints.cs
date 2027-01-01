@@ -146,7 +146,8 @@ internal static class LocationProfileEndpoints
         return errors.Count == 0 ? null : Results.ValidationProblem(errors);
     }
 
-    private static IResult? CheckThreshold(decimal? threshold, bool isWhole) =>
+    /// <summary>Refuses a Low Stock Threshold that no count can be compared with. A null is fine.</summary>
+    internal static IResult? CheckThreshold(decimal? threshold, bool isWhole) =>
         threshold is not { } level || LocationProfileRules.IsThreshold(level, isWhole)
             ? null
             : ValidationProblems.SingleField("Threshold", "Enter a threshold above zero that fits the product's unit.");

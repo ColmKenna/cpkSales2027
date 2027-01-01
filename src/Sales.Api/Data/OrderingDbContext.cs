@@ -79,6 +79,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
     public DbSet<LocationProfileThreshold> LocationProfileThresholds => Set<LocationProfileThreshold>();
     public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
+    public DbSet<LocationThreshold> LocationThresholds => Set<LocationThreshold>();
     public DbSet<LocationVisitPlan> LocationVisitPlans => Set<LocationVisitPlan>();
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
@@ -249,6 +250,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasKey(l => new { l.LocationId, l.ProfileId });
             link.HasOne(l => l.Location).WithMany().HasForeignKey(l => l.LocationId).OnDelete(DeleteBehavior.Cascade);
             link.HasOne(l => l.Profile).WithMany().HasForeignKey(l => l.ProfileId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LocationThreshold>(threshold =>
+        {
+            threshold.HasKey(t => new { t.LocationId, t.ProductId });
+            threshold.HasOne<Location>().WithMany().HasForeignKey(t => t.LocationId).OnDelete(DeleteBehavior.Cascade);
+            threshold.HasOne(t => t.Product).WithMany().HasForeignKey(t => t.ProductId).OnDelete(DeleteBehavior.Cascade);
+            threshold.Property(t => t.Threshold).HasPrecision(9, Quantities.MaxDecimals);
         });
 
         modelBuilder.Entity<LocationVisitPlan>(plan =>

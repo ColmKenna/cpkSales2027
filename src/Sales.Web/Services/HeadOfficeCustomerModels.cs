@@ -88,10 +88,45 @@ public sealed record ResolvedDefaultDto<T>(T Value, string[] From) where T : str
         : $"from {string.Join(", ", From[..^1])} and {From[^1]}";
 }
 
-public sealed record ResolvedThresholdDto(CatalogItemDto Product, ResolvedDefaultDto<decimal> Threshold)
+/// <summary>What Head Office set for a location itself, in the unit that the product had then.</summary>
+public sealed record OwnThresholdDto(decimal Threshold, string Unit);
+
+/// <summary>What decides the Low Stock Threshold of a product at a location.</summary>
+/// <param name="FromProfiles">What its Location Profiles settle on, or null when none sets it.</param>
+/// <param name="Own">What is set for the location itself, or null. It beats the Location Profiles.</param>
+public sealed record ResolvedThresholdDto(
+    CatalogItemDto Product, ResolvedDefaultDto<decimal>? FromProfiles, OwnThresholdDto? Own)
 {
-    public string ThresholdText => Units.Describe(Threshold.Value, Product.Measure.Unit);
+    /// <summary>
+    ///     Whether the product is sold by another unit than the location's own threshold is in, so that the Location
+    ///     Profiles decide until it is set again.
+    /// </summary>
+    public bool IsOutOfUse => Own is not null && Own.Unit != Product.Measure.Unit;
+
+    /// <summary>The threshold that applies.</summary>
+    public string ThresholdText =>
+        Own is not null && !IsOutOfUse ? OwnText
+        : FromProfiles is null ? "Not set"
+        : Units.Describe(FromProfiles.Value, Product.Measure.Unit);
+
+    /// <summary>Such as "This Location" or "Large pharmacy, Rural".</summary>
+    public string SourceText =>
+        !IsOutOfUse ? Own is not null ? "This Location" : ProfileNames
+        : $"{(FromProfiles is null ? "" : $"{ProfileNames}. ")}Its own, {OwnText}, is not in use: " +
+          "the product's unit has changed, so set it again";
+
+    public string OwnText => Own is null ? "Not set" : Units.Describe(Own.Threshold, Own.Unit);
+
+    /// <summary>What the Location Profiles ask for, such as "6 (from Large pharmacy)", whatever is set here.</summary>
+    public string ProfileText => FromProfiles is null
+        ? "Not set"
+        : $"{Units.Describe(FromProfiles.Value, Product.Measure.Unit)} ({FromProfiles.FromText})";
+
+    private string ProfileNames => string.Join(", ", FromProfiles?.From ?? []);
 }
+
+public sealed record LocationThresholdDetailsDto(
+    CustomerDto Customer, LocationDto Location, ResolvedThresholdDto Threshold);
 
 /// <summary>A location's setup in words, with the defaults that its Location Profiles settle on together.</summary>
 /// <param name="Visits">Also has what a Sales Manager set for the location itself.</param>

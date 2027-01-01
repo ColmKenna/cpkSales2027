@@ -67,36 +67,9 @@ else
 <section class="card" id="thresholds">
     <h2 id="thresholds-heading">Low Stock Thresholds</h2>
     <p>A count at or below a product's threshold is low at these Locations.</p>
-    <form method="get" role="search" class="form-row">
-        <div class="field">
-            <label for="find">Product name or code</label>
-            <input id="find" name="find" value="@Model.Find" type="search" required
-                   maxlength="@CatalogLimits.MaxNameLength" autocomplete="off" />
-        </div>
-        <button class="btn btn-secondary" type="submit">Find a product</button>
-    </form>
-    @if (Model.Found is { } found)
-    {
-        <p role="status">@(found.Matching == 0 ? $"No products match '{Model.Find}'"
-            : found.Matching > found.Items.Length ? $"Showing the first {found.Items.Length} of {found.Matching} products. Type more to narrow them down."
-            : ProductCount.Describe(found.Matching))</p>
-        <ul class="products" role="list">
-            @foreach (ProductMatchDto match in found.Items)
-            {
-                <li>
-                    <div>
-                        <strong>@match.Item.Name</strong> @match.Item.Sku
-                        @if (match.Availability != AvailabilityNames.Active)
-                        {
-                            <div class="source">@match.AvailabilityText</div>
-                        }
-                    </div>
-                    <a class="btn btn-secondary" asp-page="./LocationProfileThreshold" asp-route-profileId="@profile.Id"
-                       asp-route-productId="@match.Item.Id">Set threshold<span class="sr-only">: @match.Item.Name</span></a>
-                </li>
-            }
-        </ul>
-    }
+    <partial name="_ThresholdProductSearch"
+             model='new ThresholdProductSearch(
+                 Model.Find, Model.Found, "./LocationProfileThreshold", new Dictionary<string, string> { ["profileId"] = profile.Id.ToString() })' />
     @if (Model.Details.Thresholds.Length > 0)
     {
         <div class="table-scroll" role="region" aria-labelledby="thresholds-heading" tabindex="0">

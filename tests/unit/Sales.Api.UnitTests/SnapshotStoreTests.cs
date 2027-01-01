@@ -179,6 +179,50 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_GiveALocationItsOwnLevels_When_ItHasAThresholdOfItsOwn()
+    {
+        int town = await _geography.AddTownAsync("Arklow");
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int[] shops = new int[4];
+        for (int i = 0; i < shops.Length; i++)
+            shops[i] = (await customers.AddLocationAsync(customer, $"Shop {i}", town)).Location!.Id;
+        Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Town, town), Colm, "manager", [new ExpectedMove(null, shops.Length)]));
+        var catalog = new CatalogStore(_db, _clock);
+        Guid balm = (await catalog.TryAddAsync("LOW-1", "Balm", 1m)).Item!.Id;
+        Guid soap = (await catalog.TryAddAsync("LOW-2", "Soap", 1m)).Item!.Id;
+        int profile = (await new LocationProfileStore(_db).AddAsync("Standard"))!.Id;
+        _db.LocationProfileThresholds.AddRange(
+            new LocationProfileThreshold { ProfileId = profile, ProductId = balm, Threshold = 6 },
+            new LocationProfileThreshold { ProfileId = profile, ProductId = soap, Threshold = 3 });
+
+        // The first two only follow the profile, the third has it too, and the last has no profile at all.
+        _db.LocationProfileLinks.AddRange(
+            shops[..3].Select(shop => new LocationProfileLink { LocationId = shop, ProfileId = profile }));
+        _db.LocationThresholds.AddRange(
+            new LocationThreshold { LocationId = shops[2], ProductId = balm, Threshold = 2 },
+            new LocationThreshold { LocationId = shops[2], ProductId = soap, Threshold = 9, Unit = UnitOfMeasure.Litre },
+            new LocationThreshold { LocationId = shops[3], ProductId = soap, Threshold = 4 });
+        await _db.SaveChangesAsync();
+
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+
+        Dictionary<int, int?> groups = content.Locations.ToDictionary(shop => shop.Match.Id, shop => shop.LowStock);
+        Assert.Equal(groups[shops[0]], groups[shops[1]]);
+        Assert.Equal((6m, 3m), LevelsAt(shops[0]));
+        Assert.Equal((2m, 3m), LevelsAt(shops[2]));
+        Assert.Equal((null, 4m), LevelsAt(shops[3]));
+
+        (decimal? Balm, decimal? Soap) LevelsAt(int shop)
+        {
+            IReadOnlyList<LowStockLevel> levels = content.LowStockLevels[groups[shop]!.Value];
+            return (levels.SingleOrDefault(level => level.ProductId == balm)?.Level,
+                levels.SingleOrDefault(level => level.ProductId == soap)?.Level);
+        }
+    }
+
+    [Fact]
     public async Task Should_SkipReplacementRead_When_NoProductsAreLeaving()
     {
         await _db.CatalogItems.ExecuteUpdateAsync(items =>
