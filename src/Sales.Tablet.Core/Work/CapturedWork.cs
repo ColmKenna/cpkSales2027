@@ -150,10 +150,18 @@ public abstract class CapturedWork
     }
 }
 
-/// <summary>Something that a rep recorded at a Location.</summary>
+/// <summary>Something that a rep recorded at a Location, or at a Prospect that the tablet knew no Location for.</summary>
 public abstract class LocationWork : CapturedWork
 {
-    public required int LocationId { get; init; }
+    /// <summary>Zero for a Prospect without one, until the server has said which Location it made for it.</summary>
+    public required int LocationId { get; set; }
+
+    /// <summary>
+    ///     The <see cref="Prospecting.OpenProspect.SubmissionId" /> of a Prospect that the tablet knew no Location for. Null
+    ///     for anything recorded at a Location.
+    /// </summary>
+    public Guid? ProspectId { get; init; }
+
     public required string Location { get; init; }
 
     /// <summary>The town and the customer.</summary>
@@ -162,7 +170,32 @@ public abstract class LocationWork : CapturedWork
     [JsonIgnore] public override string About => Location;
 
     /// <summary>Of two of a kind at a Location, the server lets the one that arrives last count, such as for a merged order.</summary>
-    [JsonIgnore] internal override object Queue => (Kind, LocationId);
+    [JsonIgnore] internal override object Queue => (Kind, ProspectId, LocationId);
+
+    internal override void Accept(SentWork sent)
+    {
+        base.Accept(sent);
+        LocationId = sent.LocationId ?? LocationId;
+    }
+
+    /// <summary>Whether it was recorded there, also when that is a Prospect that had no Location then.</summary>
+    internal bool IsAt(SnapshotLocation location) =>
+        (ProspectId is { } prospectId && prospectId == location.ProspectId) ||
+        (LocationId != 0 && LocationId == location.Match.Id);
+
+    /// <summary>Where the server takes something for the Location or the Prospect.</summary>
+    private protected string ApiPathTo(string path) =>
+        $"{(ProspectId is { } prospectId ? $"prospects/{prospectId}" : $"locations/{LocationId}")}/{path}";
+
+    /// <summary>
+    ///     Where the website has something of the Location. The server names none for a Prospect that Head Office closed,
+    ///     because what it turned out to be can be somebody else's. My Prospects says what that was.
+    /// </summary>
+    private protected string WebsitePathTo(string path) =>
+        LocationId == 0 ? "rep/prospects" : $"rep/locations/{LocationId}/{path}";
+
+    /// <summary>The <see cref="ProspectId" /> of something that is recorded there.</summary>
+    internal static Guid? ProspectOf(SnapshotLocation location) => location.Match.Id == 0 ? location.ProspectId : null;
 
     internal static string PlaceOf(SnapshotLocation location) => location.Match.IsProspect
         ? $"{location.Town.Name}, Prospect"

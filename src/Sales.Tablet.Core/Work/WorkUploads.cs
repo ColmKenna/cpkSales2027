@@ -41,6 +41,12 @@ public sealed record UploadResult(
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
+    /// <summary>
+    ///     The Location that a Prospect has now that the server has a Call or an Order there. Null for anything that was not
+    ///     sent for a Prospect, and when Head Office closed the Prospect.
+    /// </summary>
+    public int? LocationId { get; init; }
+
     /// <summary>When an Order is accepted, or null for anything else or when that has happened.</summary>
     public DateTimeOffset? CutOffAt { get; init; }
 
@@ -65,6 +71,7 @@ public sealed record SentWork(int Id, string[] Changes)
         "LeadSettled" when kind == "Lead update" => "This Lead had been archived or had become a Prospect already, so this changed nothing.",
         "LeadFollowedUp" => "You followed up this Lead on the website after you archived it here, so it stays open.",
         "LeadSettled" => "The Lead had been closed or converted already, or never arrived. The Prospect is saved without it.",
+        "ProspectClosed" when kind is "Call" or "Order" => $"Head Office had decided that this Prospect is a duplicate, so the {kind} is saved for the Location or the Prospect that it turned out to be. See My Prospects on the website.",
         "ProspectClosed" => "Head Office had decided that this Prospect is a duplicate, so this changed nothing. See My Prospects on the website.",
         "ProspectConverted" => "The Prospect had become a customer, so only details that were missing were added. Ask Head Office to change the others.",
         "DetailsKept" => "Some of these details had been changed since your last Sync, so those stay as they are now. Check them in the app or on the website.",

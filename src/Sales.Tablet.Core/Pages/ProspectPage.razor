@@ -57,6 +57,28 @@ else
                 <div class="actions"><button type="button" class="btn btn-primary" @onclick="() => UpdateAsync(open)">@(prospect.ToCompleteText is null ? "Change details or Susceptibility" : "Complete details")</button></div>
             }
         </section>
+        @if (open is not null)
+        {
+            SnapshotLocation? location = Day.FindLocationOf(Id);
+            <section class="card" id="records">
+                <h2>Calls and Orders</h2>
+                @if (location is null)
+                {
+                    <p>Its Location is assigned to someone else now, so you can't record a Call or take an Order here.</p>
+                }
+                else if (location.Match.Id != 0)
+                {
+                    <p>It has a Location for its Calls and Orders.</p>
+                    <p class="actions"><a class="btn btn-primary" href="@location.Page">Record a Call or take an Order</a></p>
+                }
+                else
+                {
+                    <p>It becomes a customer when its first Order is accepted.</p>
+                    <RecordActions Location="location" />
+                }
+            </section>
+        }
+        <WorkList Title="Calls and Orders on this tablet" Items="[.. Day.FindRecordedAt(Id)]" />
         <section class="card" id="susceptibility">
             <h2>Susceptibility</h2>
             @if (prospect.Ratings.Length == 0)

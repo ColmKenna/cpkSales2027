@@ -13,9 +13,13 @@
     {
         @:The Lead is then open again.
     }
-    else if (Work is CapturedProspect && Day.ProspectUpdates.All.Any(update => update.ProspectId == Work.Id))
+    else if (Work is CapturedProspect)
     {
-        @:The details that you added to it go too.
+        string recorded = CapturedWork.Count([.. Day.ProspectUpdates.Of(Work.Id), .. Day.FindRecordedAt(Work.Id)]);
+        @if (recorded.Length > 0)
+        {
+            @:What you added to it goes too: @recorded.
+        }
     }
     <div class="actions">
         <button type="button" class="btn btn-primary" @onclick="DeleteAsync">Delete the @Work.Kind</button>

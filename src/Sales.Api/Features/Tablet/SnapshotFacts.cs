@@ -54,7 +54,10 @@ internal sealed record SnapshotFacts(
         [.. content.Pricing.Promotions.Select(Describe)],
         [
             .. content.Locations.Select(location =>
-                new PricedLocation(location.Match.Id, location.CustomerId, [.. location.PriceTierIds]))
+                new PricedLocation(location.Match.Id, location.CustomerId, [.. location.PriceTierIds])
+                {
+                    ProspectId = location.ProspectId
+                })
         ])
     {
         RangeChanges = content.Locations.Where(location => location.Chain is not null)
@@ -65,16 +68,21 @@ internal sealed record SnapshotFacts(
     };
 
     /// <summary>Works out what things cost at a location on a day, or returns null when the snapshot does not have it.</summary>
-    public SnapshotPrices? PricesAt(int locationId, DateOnly day)
-    {
-        if (!_locations.Value.TryGetValue(locationId, out PricedLocation? location))
-            return null;
+    public SnapshotPrices? PricesAt(int locationId, DateOnly day) =>
+        _locations.Value.TryGetValue(locationId, out PricedLocation? location) ? PricesFor(location, day) : null;
 
-        return new SnapshotPrices(
-            _products.Value.GetValueOrDefault,
-            [.. Tiers.Where(tier => location.TierIds.Contains(tier.Id))],
-            [.. Promotions.Where(promotion => promotion.CountsFor(location.CustomerId, location.TierIds, day))]);
-    }
+    /// <summary>
+    ///     Works out what things cost at a prospect of the rep on a day. One that the snapshot has no location for was no
+    ///     customer's, so it has no tiers and only the promotions for everyone.
+    /// </summary>
+    /// <param name="submissionId">See <see cref="Prospecting.Prospect.SubmissionId" />.</param>
+    public SnapshotPrices PricesAtProspect(Guid submissionId, DateOnly day) => PricesFor(
+        Array.Find(Locations, location => location.ProspectId == submissionId) ?? new PricedLocation(0, 0, []), day);
+
+    private SnapshotPrices PricesFor(PricedLocation location, DateOnly day) => new(
+        _products.Value.GetValueOrDefault,
+        [.. Tiers.Where(tier => location.TierIds.Contains(tier.Id))],
+        [.. Promotions.Where(promotion => promotion.CountsFor(location.CustomerId, location.TierIds, day))]);
 
     /// <summary>Makes it small enough to keep one for every sync of every rep.</summary>
     public byte[] Pack()
@@ -144,4 +152,8 @@ internal sealed record SnapshotFacts(
 }
 
 /// <summary>What the prices at a location depend on.</summary>
-internal sealed record PricedLocation(int Id, int CustomerId, int[] TierIds);
+internal sealed record PricedLocation(int Id, int CustomerId, int[] TierIds)
+{
+    /// <summary>See <see cref="SnapshotLocation.ProspectId" />. Older snapshots have none.</summary>
+    public Guid? ProspectId { get; init; }
+}

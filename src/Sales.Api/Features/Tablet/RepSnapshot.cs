@@ -125,6 +125,12 @@ internal sealed record SnapshotLocation(
 
     /// <summary>The brands that the rep is a specialist for there and has products of, by name.</summary>
     public IReadOnlyList<int> SpecialistBrandIds { get; init; } = [];
+
+    /// <summary>
+    ///     The submission id of the rep's prospect that it is or was, so that their tablet finds it for what they recorded
+    ///     at the prospect before. Null for any other location.
+    /// </summary>
+    public Guid? ProspectId { get; init; }
 }
 
 /// <summary>The branches of a Master Location, and what they agreed to stock.</summary>

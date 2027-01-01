@@ -155,7 +155,11 @@ internal sealed record OpenProspect(
     IReadOnlyList<ProspectRating> Ratings,
     IReadOnlyList<string> Sells,
     string? Notes,
-    PositionReading? Position);
+    PositionReading? Position)
+{
+    /// <summary>Whether it has a location for calls and orders. That can be somebody else's by now.</summary>
+    public bool HasLocation { get; init; }
+}
 
 /// <summary>What a rep changed about a prospect with a tablet, already checked by <see cref="ProspectEndpoints" />.</summary>
 /// <param name="ProspectSubmissionId">See <see cref="Prospect.SubmissionId" />.</param>
@@ -557,7 +561,10 @@ internal sealed class ProspectStore(
             [.. p.ListRatings().Select(Describe)],
             [.. p.SellingNotes.OrderBy(note => note.Number).Select(note => note.Text)],
             p.Notes,
-            p.Position));
+            p.Position)
+        {
+            HasLocation = p.LocationId is not null
+        });
     }
 
     /// <summary>Lists the location types that the rep can choose, by name, and the archived ones that their prospects have.</summary>

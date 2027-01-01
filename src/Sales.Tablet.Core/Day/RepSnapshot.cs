@@ -94,6 +94,10 @@ public sealed record RepSnapshot(
 
     public SnapshotLocation? FindLocation(int id) => LocationsById.Find(id);
 
+    /// <summary>Finds the Location that a Prospect of the rep has. See <see cref="SnapshotLocation.ProspectId" />.</summary>
+    internal SnapshotLocation? FindLocationOf(Guid prospectId) =>
+        Array.Find(Locations, location => location.ProspectId == prospectId);
+
     /// <summary>
     ///     Finds what the chain of a location agreed to stock, oldest first. The location can be a branch or the Master
     ///     Location itself. Empty for any other, and for a branch in a day saved by an older app.
@@ -215,6 +219,15 @@ public sealed record SnapshotLocation(
 
     /// <summary>Those of the snapshot's brands that the rep is a Specialist for there.</summary>
     public int[] SpecialistBrandIds { get; init; } = [];
+
+    /// <summary>
+    ///     The <see cref="OpenProspect.SubmissionId" /> of the rep's Prospect that it is or was. Null for any other, and in
+    ///     a day saved by an older app.
+    /// </summary>
+    public Guid? ProspectId { get; init; }
+
+    /// <summary>Its page in the app. One that stands in for a Prospect has that one's.</summary>
+    [JsonIgnore] public string Page => Match.Id == 0 ? $"prospects/{ProspectId}" : $"locations/{Match.Id}";
 
     /// <summary>Such as "Closed until 14 Oct 2026". Null when no closure is known, or once it has ended.</summary>
     public string? DescribeClosure(DateOnly today) => Closure is { } days && days.EndsOn >= today ? days.Describe(today) : null;

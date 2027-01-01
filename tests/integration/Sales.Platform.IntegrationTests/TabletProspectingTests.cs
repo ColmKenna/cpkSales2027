@@ -7,6 +7,7 @@ using Sales.Api.Features.Directory;
 using Sales.Api.Features.Prospecting;
 using Tablet::Sales.Tablet.Core.Calls;
 using Tablet::Sales.Tablet.Core.Day;
+using Tablet::Sales.Tablet.Core.Orders;
 using Tablet::Sales.Tablet.Core.Positions;
 using Tablet::Sales.Tablet.Core.Prospecting;
 using Tablet::Sales.Tablet.Core.Work;
@@ -210,6 +211,89 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
             Assert.Single((await site.DownloadAsync(rep)).Prospects).Details);
     }
 
+    [Fact]
+    public async Task Should_SaveTheCallAndTheOrderAtOneLocation_When_TheRepRecordedThemAtAProspectThatWasNotSentYet()
+    {
+        (StaffSite.Account rep, _, string town) = await AddTownAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync("Bandage at a prospect"));
+        await site.SendAcceptedAsync(await SaveLeadAsync(await site.DownloadAsync(rep), $"New chemist, {town}"), rep);
+        RepSnapshot day = await site.DownloadAsync(rep);
+        CapturedProspect prospect = await SaveProspectAsync(day);
+        SnapshotLocation shop = prospect.ToOpen().ToLocation();
+        CapturedCall call = await SaveCallAsync(day, shop);
+        CapturedOrder order = day.TakeOrder(shop, [new TabletLine(product, 2m)], call);
+
+        // The tablet waits for the prospect, because the server can't save anything at one that it does not know.
+        Assert.Equal((int)HttpStatusCode.NotFound, (await site.SendAsync(call, rep)).RefusedWith);
+        Assert.Equal((int)HttpStatusCode.NotFound, (await site.SendAsync(order, rep)).RefusedWith);
+        await site.SendAcceptedAsync(prospect, rep);
+        Assert.Equal(
+            (int)HttpStatusCode.NotFound,
+            (await site.SendAsync(call, site.CreateAccount(["Field Salesperson"]))).RefusedWith);
+        SentWork called = await site.SendAcceptedAsync(call, rep);
+        SentWork ordered = await site.SendAcceptedAsync(order, rep);
+
+        int location = called.LocationId!.Value;
+        Assert.Equal((location, 0, 0), (ordered.LocationId, called.Changes.Length, ordered.Changes.Length));
+        Assert.NotNull(ordered.CutOffAt);
+        Assert.Equal((called.Id, location), await ReadPlaceAsync(call));
+        Assert.Equal((ordered.Id, location), await ReadPlaceAsync(order));
+        using HttpClient browser = site.Browser(rep);
+        Assert.Contains("Asked about suncare", await browser.GetStringAsync($"/rep/locations/{location}/calls/{called.Id}"));
+        Assert.Contains("Bandage at a prospect", await browser.GetStringAsync($"/rep/locations/{location}/orders/{ordered.Id}/details"));
+
+        // The next day has the location, and what the rep began before it is sent for the prospect all the same.
+        RepSnapshot next = await site.DownloadAsync(rep);
+        Assert.True(Assert.Single(next.Prospects).HasLocation);
+        SnapshotLocation made = next.FindLocationOf(prospect.Id)!;
+        Assert.Equal((location, true, called.Id), (made.Match.Id, made.Match.IsProspect, Assert.Single(made.RecentCalls).Id));
+        CapturedOrder second = next.TakeOrder(
+            made with { Match = made.Match with { Id = 0 } }, [new TabletLine(product, 1m)]);
+        Assert.Equal(prospect.Id, second.ProspectId);
+        Assert.Equal(location, (await site.SendAcceptedAsync(second, rep)).LocationId);
+    }
+
+    [Fact]
+    public async Task Should_SaveTheOrderForWhatTheProspectTurnedOutToBe_When_HeadOfficeDecidedBeforeTheSync()
+    {
+        (StaffSite.Account rep, int town, string name) = await AddTownAsync();
+        Guid product = Assert.Single(await site.AddProductsAsync("Bandage elsewhere"));
+        await site.SendAcceptedAsync(await SaveLeadAsync(await site.DownloadAsync(rep), $"New chemist, {name}"), rep);
+        CapturedProspect prospect = await SaveProspectAsync(await site.DownloadAsync(rep));
+        int known;
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            CustomerStore customers = scope.ServiceProvider.GetRequiredService<CustomerStore>();
+            int customer = (await customers.AddAsync(prospect.Name!))!.Id;
+            known = (await customers.AddLocationAsync(customer, prospect.Name!, town)).Location!.Id;
+        }
+
+        int id = (await site.SendAcceptedAsync(prospect, rep)).Id;
+        RepSnapshot day = await site.DownloadAsync(rep);
+        SnapshotLocation shop = Assert.Single(day.Prospects).ToLocation();
+        CapturedCall call = await SaveCallAsync(day, shop);
+        CapturedOrder order = day.TakeOrder(shop, [new TabletLine(product, 2m)], call);
+        await using (AsyncServiceScope scope = site.ApiServices.CreateAsyncScope())
+        {
+            DuplicateStore duplicates = scope.ServiceProvider.GetRequiredService<DuplicateStore>();
+            LocationMatch match = Assert.Single((await duplicates.FindAsync(id))!.Locations);
+            Assert.Equal(DecideDuplicateStatus.Decided, await duplicates.DecideAsync(
+                id, "office", new DuplicateDecision(DuplicateOutcome.KeptWithRep, [match.MatchId], match.MatchId)));
+        }
+
+        SentWork called = await site.SendAcceptedAsync(call, rep);
+        SentWork ordered = await site.SendAcceptedAsync(order, rep);
+
+        Assert.Equal((null, null), (called.LocationId, ordered.LocationId));
+        Assert.Equal(["ProspectClosed"], called.Changes);
+        Assert.Equal(["ProspectClosed"], ordered.Changes);
+        Assert.Equal((called.Id, known), await ReadPlaceAsync(call));
+        Assert.Equal((ordered.Id, known), await ReadPlaceAsync(order));
+        Assert.Contains("it turned out to be", SentWork.Describe("ProspectClosed", order.Kind));
+        Assert.DoesNotContain("it turned out to be", SentWork.Describe("ProspectClosed", "Prospect update"));
+        Assert.Empty((await site.DownloadAsync(rep)).Prospects);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -343,6 +427,35 @@ public sealed class TabletProspectingTests(StaffSite site) : IClassFixture<Staff
         Assert.Empty(prospect.FindProblems());
         Assert.True(await book.FinishAsync(prospect));
         return prospect;
+    }
+
+    private async Task<CapturedCall> SaveCallAsync(RepSnapshot day, SnapshotLocation location)
+    {
+        var book = new CallBook(
+            new WorkFiles<CapturedCall>(RepTablet.Settings(_folder), "calls", TabletJson.Default.CapturedCall),
+            TimeProvider.System);
+        CapturedCall call = book.Start(day, location);
+        (call.Channel, call.PitchNotes) = (CapturedCall.InPerson, "Asked about suncare");
+        Assert.Empty(call.FindProblems());
+        Assert.True(await book.FinishAsync(call));
+        return call;
+    }
+
+    /// <summary>Reads the id of a Call or an Order on the server, and the location that it is saved at.</summary>
+    private async Task<(int Id, int Location)> ReadPlaceAsync(LocationWork work)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        OrderingDbContext db = scope.ServiceProvider.GetRequiredService<OrderingDbContext>();
+        if (work is CapturedCall)
+        {
+            var call = await db.Calls.Where(row => row.SubmissionId == work.Id)
+                .Select(row => new { row.Id, row.LocationId }).SingleAsync();
+            return (call.Id, call.LocationId);
+        }
+
+        var order = await db.LocationOrders.Where(row => row.SubmissionId == work.Id)
+            .Select(row => new { row.Id, row.LocationId }).SingleAsync();
+        return (order.Id, order.LocationId);
     }
 
     private async Task<CapturedPosition> TakeAsync(RepSnapshot day, int location, double latitude = 52.9339)

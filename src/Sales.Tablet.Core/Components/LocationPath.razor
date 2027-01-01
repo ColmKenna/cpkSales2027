@@ -1,0 +1,21 @@
+@* The path to something that was recorded at a Location, or at a Prospect that has none yet. *@
+@inherits DayView
+
+<nav class="path" aria-label="Breadcrumb">
+    <a href="">Home</a>
+    @if (Day.FindLocationId(Work) == 0)
+    {
+        <a href="leads">Leads and Prospects</a>
+    }
+    else
+    {
+        <a href="locations">Find a Location</a>
+    }
+    <a href="@Day.FindPlacePage(Work)">@Work.Location</a>
+    <span aria-current="page">@Current</span>
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public LocationWork Work { get; set; } = null!;
+    [Parameter, EditorRequired] public string Current { get; set; } = "";
+}

@@ -52,6 +52,11 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
     /// <summary>Every request with a Call, whatever the answer was.</summary>
     public List<(string Path, JsonElement Call)> CallsSent { get; } = [];
 
+    /// <summary>
+    ///     The Location that the API says a Prospect has after a Call or an Order there, or null when Head Office closed it.
+    /// </summary>
+    public int? ProspectLocation { get; set; }
+
     /// <summary>The Calls that the API has, each once, by submission id.</summary>
     public Dictionary<Guid, int> CallsSaved { get; } = [];
 
@@ -246,7 +251,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             case { } address when Path.GetFileName(address) is "leads" or "lead-updates" or "prospects" or "prospect-updates" or "positions" or "visit-moves" or "sequence"
                 or "captured-branch-orders":
                 return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
-            case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
+            case { } address when address.EndsWith("/calls", StringComparison.Ordinal):
                 return await SaveCallAsync(request, cancellationToken);
             default:
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -263,7 +268,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         Guid submission = call.GetProperty("submissionId").GetGuid();
         CallsSaved.TryAdd(submission, 700 + CallsSaved.Count);
         AfterCall();
-        return Answer(new { id = CallsSaved[submission], channel = "Phone", changes = Changes });
+        return Answer(new { id = CallsSaved[submission], channel = "Phone", changes = Changes, locationId = LocationOf(request) });
     }
 
     private async Task<HttpResponseMessage> SaveOrderAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -282,9 +287,13 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             cutOffAt = new DateTimeOffset(2026, 12, 28, 17, 0, 0, TimeSpan.Zero),
             changes = Changes,
             offSaleIds = OffSale,
-            oversoldIds = Oversold
+            oversoldIds = Oversold,
+            locationId = LocationOf(request)
         });
     }
+
+    private int? LocationOf(HttpRequestMessage request) =>
+        request.RequestUri!.AbsolutePath.Contains("/prospects/", StringComparison.Ordinal) ? ProspectLocation : null;
 
     private async Task<HttpResponseMessage> SaveOtherAsync(
         HttpRequestMessage request, string kind, CancellationToken cancellationToken)

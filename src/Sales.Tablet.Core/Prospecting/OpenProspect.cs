@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Sales.Tablet.Core.Day;
 
 namespace Sales.Tablet.Core.Prospecting;
 
@@ -18,6 +19,12 @@ public sealed record OpenProspect(
     string? Notes,
     ProspectPositionDto? Position)
 {
+    /// <summary>
+    ///     Whether the server had made a Location for its Calls and Orders at the last Sync. That is among the snapshot's
+    ///     unless it went to somebody else.
+    /// </summary>
+    public bool HasLocation { get; init; }
+
     /// <summary>Its page in the app.</summary>
     [JsonIgnore] public string Page => $"prospects/{SubmissionId}";
 
@@ -29,4 +36,15 @@ public sealed record OpenProspect(
         Details.MainContact is null ? "contact details" : null,
         Details.LocationTypeId is null ? "location type" : null
     }.OfType<string>()) is { Length: > 0 } missing ? missing : null;
+
+    /// <summary>
+    ///     Stands in for the Location that the server makes once it gets a Call or an Order there. Nothing is known about it,
+    ///     and it has no Price Tiers and only the offers for everyone, as on the server.
+    /// </summary>
+    internal SnapshotLocation ToLocation() => new(
+        new RepLocationMatchDto(0, Name, "", Town.Name, false, false, null, false) { IsProspect = true },
+        Town, null, [], [], [], null, [], null, [], 0, [], [], [], null, null, null)
+    {
+        Address = Details.Address, ProspectId = SubmissionId
+    };
 }

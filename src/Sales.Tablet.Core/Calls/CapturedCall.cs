@@ -66,7 +66,7 @@ public sealed class CapturedCall : LocationWork
 
     [JsonIgnore] public override string Kind => "Call";
     [JsonIgnore] public override string Page => $"calls/{Id}";
-    [JsonIgnore] internal override string WebsitePage => $"rep/locations/{LocationId}/calls/{ServerId}";
+    [JsonIgnore] internal override string WebsitePage => WebsitePathTo($"calls/{ServerId}");
 
     [JsonIgnore] public CallOneOffDto? OneOff => Array.Find(OneOffs, item => $"{item.OneOff.Id}" == VisitFor);
 
@@ -81,7 +81,7 @@ public sealed class CapturedCall : LocationWork
             : null;
 
     internal override (string Path, JsonContent Content) ToRequest() =>
-        ($"locations/{LocationId}/calls", JsonContent.Create(CallUpload.Of(this), TabletJson.Default.CallUpload));
+        (ApiPathTo("calls"), JsonContent.Create(CallUpload.Of(this), TabletJson.Default.CallUpload));
 
     /// <summary>Puts a product on the Call, unless it is full.</summary>
     public bool TryAdd(SnapshotProduct product, bool isLow, string? count)

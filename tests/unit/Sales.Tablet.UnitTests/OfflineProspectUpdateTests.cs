@@ -132,7 +132,7 @@ public sealed class OfflineProspectUpdateTests : TabletTestBase
         await GoAsync(page);
         await ClickAsync("Edit Prospect");
         await ClickAsync("Delete");
-        Assert.Contains("The details that you added to it go too.", _screen.Markup);
+        Assert.Contains("What you added to it goes too: 1 Prospect update.", _screen.Markup);
         await ClickAsync("Delete the Prospect");
 
         Assert.Empty(Day.Unsent);

@@ -1,7 +1,7 @@
 @* Why the server did not accept something, and what the rep can do. Except for a town or a Location Type that Head Office removed, it is always a fault, as no change at Head Office causes it. *@
 @switch (Work.Refusal?.Status)
 {
-    case 412 when Work is CapturedOrder order && Day.Snapshot!.FindLocation(order.LocationId) is not null:
+    case 412 when Work is CapturedOrder order && Day.FindLocation(order) is not null:
         @:The server works out other prices or offers for this Order than the tablet did. Edit the Order and save it, which prices it again.
         break;
     case 410 when Work is CapturedProspect prospect:

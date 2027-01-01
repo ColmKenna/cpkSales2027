@@ -9,33 +9,19 @@
 }
 else
 {
-    LocationPrices? prices = order.State == WorkState.InProgress ? Day.PricesAt(order.LocationId, order) : null;
+    SnapshotLocation? location = Day.FindLocation(order);
+    LocationPrices? prices = order.State == WorkState.InProgress ? Day.PricesAt(location, order) : null;
     Follow(order, prices);
-    <nav class="path" aria-label="Breadcrumb">
-        <a href="">Home</a>
-        <a href="locations">Find a Location</a>
-        <a href="@($"locations/{order.LocationId}")">@order.Location</a>
-        <span aria-current="page">@(order.State == WorkState.InProgress ? "Take an Order" : order.Title)</span>
-    </nav>
+    <LocationPath Work="order" Current="@(order.State == WorkState.InProgress ? "Take an Order" : order.Title)" />
     <ScreenHeading @ref="_heading" Text="@(order.State != WorkState.InProgress ? order.Title : _isChecking ? "Check your Order" : "Take an Order")" />
     <p>@order.Location, @order.Place</p>
     @if (order.CallId is { } callId && Day.Calls.Find(callId) is { } call)
     {
         <p>Taken on your <a href="@call.Page">@call.Title@(call.SavedAt is { } calledAt ? $" on {WorkText.Format(calledAt)}" : null)</a></p>
     }
-    @if (order.IsUnsent)
-    {
-        @if (Day.Snapshot!.FindLocation(order.LocationId) is not { } location)
-        {
-            <div class="notice"><span><strong>No longer assigned to you.</strong> @(order.State == WorkState.InProgress && order.Agreed is null
-                ? "The prices here are gone, so this Order can't be finished."
-                : "You can still finish this Order and send it, at the prices that it has.")</span></div>
-        }
-        else if (location.Match.IsClosed)
-        {
-            <div class="notice"><span><strong>Closed for good.</strong> Head Office closed this Location. You can still finish this Order and send it.</span></div>
-        }
-    }
+    <PlaceNotice Work="order" WhenMissing="@(order.State == WorkState.InProgress && order.Agreed is null
+        ? "The prices here are gone, so this Order can't be finished."
+        : "You can still finish this Order and send it, at the prices that it has.")" />
     @if (order.State != WorkState.InProgress)
     {
         <WorkActions Work="order">
@@ -94,7 +80,7 @@ else
                 </div>
             }
             <QuoteForm Prices="prices" Quote="_quote" Order="order" Changed="() => PriceAsync(order)"
-                       Low="LowStock.Find(Day.Snapshot!.FindLocation(order.LocationId)!, Day.Calls.All, order.CallId)" />
+                       Low="LowStock.Find(location!, Day.Calls.All, order.CallId)" />
             <section class="card" id="flag">
                 <h2>Head Office</h2>
                 <div class="choices">
@@ -120,7 +106,7 @@ else
         }
         @if (_isDeleting)
         {
-            <DeleteQuestion Work="order" Deleted="@(() => Navigation.NavigateTo($"locations/{order.LocationId}", replace: true))" Keep="() => _isDeleting = false" />
+            <DeleteQuestion Work="order" Deleted="@(() => Navigation.NavigateTo(Day.FindPlacePage(order), replace: true))" Keep="() => _isDeleting = false" />
         }
         <div class="actions">
             @if (prices is not null && !_isChecking)

@@ -15,7 +15,7 @@ public sealed record LowStock(DateTimeOffset CalledAt, bool HasFollowUps, StockE
     /// <param name="recorded">The Calls that the rep recorded on this tablet.</param>
     public static LowStock? Find(SnapshotLocation location, IEnumerable<CapturedCall> recorded, Guid? callId)
     {
-        CapturedCall[] here = [.. recorded.Where(call => call.LocationId == location.Match.Id)];
+        CapturedCall[] here = [.. recorded.Where(call => call.IsAt(location))];
         if (Array.Find(here, call => call.Id == callId) is { } taken)
             return new LowStock(taken.SavedAt ?? taken.StartedAt, false, Combine(StockOf(taken)));
 

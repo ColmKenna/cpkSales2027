@@ -303,6 +303,103 @@ public sealed class ProspectConversionTests : OrderingTestBase
         Assert.Empty(await _prospects.ReadOpenAsync(Colm));
     }
 
+    [Fact]
+    public async Task Should_MakeTheLocationOnce_When_ATabletSendsWhatWasRecordedAtAProspect()
+    {
+        int id = await SaveAsync();
+        Guid sent = await SubmissionOfAsync(id);
+
+        ProspectPlace place = (await _locations.FindPlaceAsync(Member(Colm), sent))!;
+
+        Assert.Equal((false, (int?)place.LocationId), (place.IsClosed, place.OwnLocationId));
+        Assert.Equal(place, await _locations.FindPlaceAsync(Member(Colm), sent));
+        Assert.Equal(place.LocationId, await OpenAsync(id));
+        Assert.Equal(Colm, await OwnerAsync(place.LocationId));
+        Assert.Null(await _locations.FindPlaceAsync(Member(Aoife), sent));
+        Assert.Null(await _locations.FindPlaceAsync(Member(Colm), Guid.NewGuid()));
+
+        // What the rep recorded is saved there too when a manager has given it to somebody else since.
+        await _coverage.AssignAsync(
+            new PlaceKey(CoverageLevel.Location, place.LocationId), Member(Aoife), "manager", [new ExpectedMove(Colm, 1)]);
+        Assert.Equal(place, await _locations.FindPlaceAsync(Member(Colm), sent));
+        Assert.Equal(Aoife, await OwnerAsync(place.LocationId));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_SaveACallAtTheLocation_When_HeadOfficeDecidedBeforeATabletSendsIt(bool isSentAgain)
+    {
+        int customer = (await _customers.AddAsync("Harbour Vet"))!.Id;
+        int known = (await _customers.AddLocationAsync(customer, "Harbour Vet", _arklow)).Location!.Id;
+        int id = await SaveAsync();
+        Guid sent = await SubmissionOfAsync(id);
+        CallSubmission call = NewCall(sent, await TakeSnapshotAsync());
+        SaveCallResult first = isSentAgain ? await SaveCallAsync(sent, call) : default;
+        LocationMatch match = Assert.Single((await _duplicates.FindAsync(id))!.Locations);
+        Assert.Equal(DecideDuplicateStatus.Decided, await _duplicates.DecideAsync(id, Office, new DuplicateDecision(
+            DuplicateOutcome.KeptWithRep, [match.MatchId], match.MatchId, Aoife)));
+
+        SaveCallResult result = await SaveCallAsync(sent, call);
+
+        Assert.Equal(SaveCallStatus.Saved, result.Status);
+        if (isSentAgain)
+            Assert.Equal(first, result);
+        Call saved = await _db.Calls.AsNoTracking().SingleAsync();
+        Assert.Equal((known, Colm, call.Captured!.At), (saved.LocationId, saved.RepId, saved.CapturedAtUtc));
+        ProspectPlace place = (await _locations.FindPlaceAsync(Member(Colm), sent))!;
+        Assert.Equal((new ProspectPlace(known, true), (int?)null), (place, place.OwnLocationId));
+        Assert.Equal(
+            [CaptureChange.ProspectClosed], place.AddTo(await Calls().ReadChangesAsync(result.CallId!.Value, Colm)));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Should_SaveACallWithTheProspectThatGoesOn_When_TheyWereMergedBeforeATabletSendsIt(
+        bool keptHasLocation, bool isSentAgain)
+    {
+        int kept = await SaveAsync(Aoife, "Harbour Vets");
+        int gone = await SaveAsync();
+        await new RepStore(_db).SaveAsync(Member(Aoife));
+        int? own = keptHasLocation ? await OpenAsync(kept, Aoife) : null;
+        Guid sent = await SubmissionOfAsync(gone);
+        CallSubmission call = NewCall(sent, await TakeSnapshotAsync());
+        SaveCallResult first = isSentAgain ? await SaveCallAsync(sent, call) : default;
+        ProspectMatch match = Assert.Single((await _duplicates.FindAsync(gone))!.Prospects);
+        Assert.Equal(DecideDuplicateStatus.Decided, await _duplicates.DecideAsync(gone, Office, new DuplicateDecision(
+            DuplicateOutcome.Merged, [match.MatchId], match.MatchId, null, kept)));
+
+        SaveCallResult result = await SaveCallAsync(sent, call);
+
+        Assert.Equal(SaveCallStatus.Saved, result.Status);
+        if (isSentAgain)
+            Assert.Equal(first, result);
+        int location = await _db.Calls.Select(saved => saved.LocationId).SingleAsync();
+        Assert.Equal(location, own ?? location);
+        Assert.Equal(location, (await _prospects.FindAsync(Aoife, kept))!.LocationId);
+        Assert.Equal(Aoife, await OwnerAsync(location));
+        Assert.False(await _db.IsClosedForGoodAsync(location, default));
+    }
+
+    private static CallSubmission NewCall(Guid prospect, Guid snapshot) =>
+        new(Guid.NewGuid(), CallChannel.Phone, "Asked about suncare", [], [])
+        {
+            Captured = new OfflineCapture(snapshot, new DateTimeOffset(2026, 10, 9, 9, 0, 0, TimeSpan.Zero)),
+            ProspectId = prospect
+        };
+
+    /// <summary>Saves a call as the endpoint does.</summary>
+    private async Task<SaveCallResult> SaveCallAsync(Guid prospect, CallSubmission call) => await Calls().SaveAsync(
+        (await _locations.FindPlaceAsync(Member(Colm), prospect))!.LocationId, Colm, call);
+
+    private CallStore Calls() => new(_db, _coverage, new RepProductStore(_db, _clock), _clock);
+
+    private Task<Guid> SubmissionOfAsync(int prospect) =>
+        _db.Prospects.Where(row => row.Id == prospect).Select(row => row.SubmissionId).SingleAsync();
+
     private async Task<Guid> TakeSnapshotAsync()
     {
         await new RepStore(_db).SaveAsync(Member(Colm));
@@ -313,8 +410,7 @@ public sealed class ProspectConversionTests : OrderingTestBase
     }
 
     private async Task<ProspectUpdate> UpdateAsync(int prospect, Guid snapshot, ProspectDetails seen, ProspectDetails chosen) => new(
-        await _db.Prospects.Where(row => row.Id == prospect).Select(row => row.SubmissionId).SingleAsync(),
-        seen, chosen, null, null, new OfflineCapture(snapshot, _clock.GetUtcNow()));
+        await SubmissionOfAsync(prospect), seen, chosen, null, null, new OfflineCapture(snapshot, _clock.GetUtcNow()));
 
     private static StaffMember Member(string repId) => new(repId, repId == Colm ? "Colm" : "Aoife", null);
 

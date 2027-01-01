@@ -15,7 +15,7 @@
     <div class="actions">
         <button type="button" class="btn btn-secondary" aria-disabled="@(Device.HasConnection ? null : "true")"
                 aria-describedby="@(Device.HasConnection ? null : "needs-connection")" @onclick="OpenAsync">Open on website</button>
-        @if (Work is LocationWork { LocationId: var locationId } && Day.Snapshot!.FindLocation(locationId) is { Match.IsClosed: false } location)
+        @if (Work is LocationWork placed && Day.FindLocation(placed) is { Match.IsClosed: false } location)
         {
             @Next?.Invoke(location)
         }

@@ -1,27 +1,37 @@
 @page "/locations/{Id:int}/prices"
+@page "/prospects/{ProspectId:guid}/prices"
 @inherits DayView
 
-@if (Day.PricesAt(Id) is not { } prices || Day.Snapshot!.FindLocation(Id) is not { } location)
+@if ((ProspectId is { } prospectId ? Day.FindLocationOf(prospectId) : Day.Snapshot!.FindLocation(Id)) is not { } location)
 {
     <ScreenHeading Text="Location not on this tablet" />
     <p>It may be someone else's since your last Sync. <a href="locations">Find a Location</a></p>
 }
 else
 {
+    LocationPrices prices = Day.PricesAt(location);
     Follow(prices);
+    string customer = location.Match.IsProspect ? "Prospect" : "Customer";
     PromotionTermsDto[] promotions = [.. prices.Promotions];
     <nav class="path" aria-label="Breadcrumb">
         <a href="">Home</a>
-        <a href="locations">Find a Location</a>
-        <a href="@($"locations/{Id}")">@location.Match.Name</a>
+        @if (location.Match.Id == 0)
+        {
+            <a href="leads">Leads and Prospects</a>
+        }
+        else
+        {
+            <a href="locations">Find a Location</a>
+        }
+        <a href="@location.Page">@location.Match.Name</a>
         <span aria-current="page">Prices and offers</span>
     </nav>
     <ScreenHeading Text="Prices and offers" />
     <p>@location.Match.Name, @location.Town.Name</p>
-    <p>See what products would cost this Customer, without tax, at the prices of your last Sync. This is not an Order, and it is gone when you leave this page.</p>
+    <p>See what products would cost this @customer, without tax, at the prices of your last Sync. This is not an Order, and it is gone when you leave this page.</p>
     <QuoteForm Prices="prices" Quote="_quote" Changed="() => _quote.Price(prices)" />
     <section class="card" id="promotions">
-        <h2>Offers for this Customer today</h2>
+        <h2>Offers for this @customer today</h2>
         @if (promotions.Length == 0)
         {
             <p>There are none.</p>
@@ -46,14 +56,17 @@ else
 @code {
     private Quote _quote = new();
     private LocationPrices? _prices;
-    private int _shown;
+    private (int, Guid?) _shown;
 
     [Parameter] public int Id { get; set; }
 
+    /// <summary>A Prospect that the tablet knows no Location for, instead of the id of one.</summary>
+    [Parameter] public Guid? ProspectId { get; set; }
+
     protected override void OnParametersSet()
     {
-        if (_shown != Id)
-            (_shown, _quote, _prices) = (Id, new Quote(), null);
+        if (_shown != (Id, ProspectId))
+            (_shown, _quote, _prices) = ((Id, ProspectId), new Quote(), null);
     }
 
     /// <summary>Works the quote out again when a Sync or a new day has changed the prices.</summary>

@@ -50,6 +50,9 @@ public sealed class TabletUploadTests : TabletTestBase
             await Day.BranchOrders.FinishAsync(Day.BranchOrders.Start(Snapshot, shop));
             await Day.Positions.TakeAsync(Snapshot, shop, new ReadPositionDto(52.9, -6.2, 12));
             await Day.Calls.FinishAsync(call);
+            CapturedCall visited = Day.Calls.Start(Snapshot, prospect.ToOpen().ToLocation());
+            (visited.Channel, visited.PitchNotes) = (CapturedCall.Phone, "Asked about suncare.");
+            await Day.Calls.FinishAsync(visited);
             await Day.Leads.FinishAsync(lead);
             await Day.LeadUpdates.SaveAsync(Snapshot, Snapshot.Leads[0]);
             CapturedProspectUpdate update = await Day.ProspectUpdates.OpenAsync(Snapshot, prospect.ToOpen());
@@ -57,19 +60,20 @@ public sealed class TabletUploadTests : TabletTestBase
             await Day.ProspectUpdates.FinishAsync(update);
             await Day.Moves.MoveAsync(Snapshot, Day.Today, shop, new VisitStopDto(1, null), Day.Today, Day.Today.AddDays(1));
         });
-        Assert.Equal(9, Day.Unsent.Length);
+        Assert.Equal(10, Day.Unsent.Length);
         HoldUploads();
 
         Task sync = OnScreenAsync(Day.SyncAsync);
 
         await AnswerStageAsync("visit-moves", "leads");
-        await AnswerStageAsync("calls", "lead-updates", "prospects");
-        await AnswerStageAsync("prospect-updates", "captured-orders", "captured-branch-orders", "positions");
+        await AnswerStageAsync("lead-updates", "prospects");
+        await AnswerStageAsync("calls", "calls", "prospect-updates");
+        await AnswerStageAsync("captured-orders", "captured-branch-orders", "positions");
         await sync;
         Assert.Empty(_held);
         Assert.Empty(Day.Unsent);
         Assert.Contains(
-            "1 Call, 1 Order, 1 Multi-branch order, 1 Lead, 1 Lead update, 1 Prospect, 1 Prospect update, 1 Position and 1 Visit move sent.", Day.Message!.Text);
+            "2 Calls, 1 Order, 1 Multi-branch order, 1 Lead, 1 Lead update, 1 Prospect, 1 Prospect update, 1 Position and 1 Visit move sent.", Day.Message!.Text);
 
         async Task AnswerStageAsync(params string[] kinds)
         {
