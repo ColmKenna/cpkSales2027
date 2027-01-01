@@ -72,6 +72,7 @@ else
     {
         <RecordActions Location="location" />
     }
+    <NotSuppliedOrders @key="(nameof(NotSuppliedOrders), Id)" LocationId="Id" />
     @if (planner.Locations.Where(stop => stop.Location.Id == Id && stop.CanSchedule).ToArray() is { Length: > 0 } stops)
     {
         <section class="card" id="planned">

@@ -6,17 +6,6 @@ namespace Sales.Web.Services;
 /// <param name="Number">Its place, from 1.</param>
 public sealed record SequencedVisitDto(string Location, int Number, int Count);
 
-/// <summary>An order that lost products at its cut-off.</summary>
-/// <param name="ToldAt">When the rep said that they told the customer, or null while they have not.</param>
-public sealed record NotSuppliedOrderDto(
-    RecordedOrderDto Order,
-    int LocationId,
-    string Location,
-    string Customer,
-    string Town,
-    DateTimeOffset? ToldAt,
-    NotSuppliedLineDto[] Lines);
-
 /// <param name="Upcoming">The rep's visits that are overdue or due soon, first due date first.</param>
 /// <param name="NotSupplied">
 ///     The orders that the rep has not told the customer about, and those that they told them about today.
@@ -33,12 +22,7 @@ public sealed record RepHomeDto(
     int CycleDecisions)
 {
     /// <summary>How many orders the rep still has to tell the customer about, such as "1 Order to tell the customer about".</summary>
-    public string NotSuppliedText => NotSupplied.Count(order => order.ToldAt is null) switch
-    {
-        0 => "No Orders left to tell customers about",
-        1 => "1 Order to tell the customer about",
-        var count => $"{count} Orders to tell customers about"
-    };
+    public string NotSuppliedText => NotSuppliedOrderDto.CountToTell(NotSupplied);
 }
 
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);

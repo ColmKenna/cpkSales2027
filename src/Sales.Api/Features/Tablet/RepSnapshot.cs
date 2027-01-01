@@ -76,6 +76,9 @@ internal sealed record SnapshotContent(
 
     /// <summary>Those that a prospect can have. See <see cref="ProspectStore.ReadLocationTypesAsync" />.</summary>
     public IReadOnlyList<TypeChoice> LocationTypes { get; init; } = [];
+
+    /// <summary>See <see cref="NotSuppliedStore.ReadAsync" />. Their locations need not be among the others.</summary>
+    public IReadOnlyList<NotSuppliedOrder> NotSupplied { get; init; } = [];
 }
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>

@@ -348,6 +348,7 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
             _geography,
             planner,
             conflicts,
+            new NotSuppliedStore(_db, _repProducts, _calendar, _clock),
             Options.Create(new SyncReminderOptions()),
             _calendar);
     }

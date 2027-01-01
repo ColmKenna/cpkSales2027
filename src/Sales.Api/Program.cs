@@ -207,6 +207,7 @@ rep.MapCapturedMoveEndpoints();
 rep.MapCapturedSequenceEndpoints();
 rep.MapBranchOrderHandoverEndpoints();
 rep.MapCapturedInvitationEndpoints();
+rep.MapCapturedNotSuppliedEndpoints();
 rep.MapCustomerAccess(manager: false);
 
 app.MapCatalogEndpoints();

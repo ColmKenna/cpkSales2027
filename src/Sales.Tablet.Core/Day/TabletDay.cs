@@ -4,6 +4,7 @@ using System.Globalization;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.NotSupplied;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
@@ -51,6 +52,7 @@ public sealed class TabletDay(
     SequenceBook sequences,
     BranchOrderBook branchOrders,
     InvitationBook invitations,
+    AnswerBook answers,
     RequestLists requests,
     TimeProvider timeProvider)
 {
@@ -60,7 +62,7 @@ public sealed class TabletDay(
 
     // Everything that the rep records here.
     private readonly WorkBook[] _books =
-        [moves, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates, positions, invitations];
+        [moves, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates, positions, invitations, answers];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
     // that an Order was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that
@@ -71,7 +73,7 @@ public sealed class TabletDay(
         [moves, leads],
         [leadUpdates, prospects],
         [sequences, calls, prospectUpdates],
-        [orders, branchOrders, positions, invitations]
+        [orders, branchOrders, positions, invitations, answers]
     ];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
@@ -169,6 +171,21 @@ public sealed class TabletDay(
 
     /// <summary>The invitations that the rep approved here. It is empty while the day is closed.</summary>
     public InvitationBook Invitations => invitations;
+
+    /// <summary>What the rep said about Orders that lost products. It is empty while the day is closed.</summary>
+    public AnswerBook Answers => answers;
+
+    /// <summary>
+    ///     The Orders that lost products at their cut-off, latest cut-off first: those that the rep has not told the customer
+    ///     about, and those that they told them about today. A Call that they recorded here at the Location since clears its
+    ///     Orders, as on the website.
+    /// </summary>
+    public IEnumerable<NotSuppliedOrderDto> NotSupplied => Snapshot is { } snapshot
+        ? snapshot.NotSupplied.Select(order => answers.Apply(order, snapshot))
+            .Where(order => !(order.ToldAt is { } toldAt && DateOnly.FromDateTime(toldAt.DateTime) < Today) &&
+                !calls.All.Any(call => call.IsAheadOf(snapshot) && call.SavedAt > order.RemovedAt &&
+                    FindLocationId(call) == order.LocationId))
+        : [];
 
     /// <summary>The customers' requests as the server last gave them, or null while the tablet has none.</summary>
     public RequestList? Requests { get; private set; }

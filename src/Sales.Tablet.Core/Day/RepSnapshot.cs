@@ -5,6 +5,7 @@ using Sales.Api.Features.Tablet;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.NotSupplied;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
@@ -63,6 +64,12 @@ public sealed record RepSnapshot(
 
     /// <summary>The Location Types that a Prospect can have, by name.</summary>
     public TypeChoiceDto[] LocationTypes { get; init; } = [];
+
+    /// <summary>
+    ///     The Orders that lost products at their cut-off and that the rep tells the customer about, latest cut-off first. What
+    ///     they said here since is in <see cref="TabletDay.NotSupplied" />. A day saved by an older app has none.
+    /// </summary>
+    public NotSuppliedOrderDto[] NotSupplied { get; init; } = [];
 
     /// <summary>
     ///     The Ranges that a list of products can be narrowed to. In a day saved by an older app, the products don't say
@@ -384,6 +391,8 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(BranchOrderUpload))]
 [JsonSerializable(typeof(CapturedInvitation))]
 [JsonSerializable(typeof(InvitationUpload))]
+[JsonSerializable(typeof(CapturedAnswer))]
+[JsonSerializable(typeof(AnswerUpload))]
 [JsonSerializable(typeof(RequestList))]
 [JsonSerializable(typeof(SentWork))]
 [JsonSerializable(typeof(ReminderTimes))]

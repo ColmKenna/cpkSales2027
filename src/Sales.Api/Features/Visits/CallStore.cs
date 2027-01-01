@@ -159,7 +159,12 @@ internal enum CaptureChange
     DetailsKept,
 
     /// <summary>The rep chose another susceptibility on the website after this one, and that one is current.</summary>
-    RatedLater
+    RatedLater,
+
+    /// <summary>
+    ///     The rep said on the website that they told the customer what was not supplied, after they took that back here.
+    /// </summary>
+    ToldLater
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>

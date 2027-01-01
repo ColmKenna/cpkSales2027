@@ -38,29 +38,6 @@ public sealed record DespatchEntryDto(Guid ProductId, decimal Quantity);
 /// <param name="Despatched">How much of the order was sent now, as in <see cref="DespatchProgressNames" />.</param>
 public sealed record RecordedDespatchDto(string Despatched);
 
-/// <summary>A line that was taken off an order at its cut-off.</summary>
-/// <param name="Product">Null when the signed-in rep may not see it. Head Office sees every product.</param>
-/// <param name="Reason">NoActiveRange or Retired, or OnlyRewardLeft for the free reward of an offer.</param>
-public sealed record NotSuppliedLineDto(
-    Guid ProductId, SavedProductDto? Product, decimal Quantity, string Unit, string Reason)
-{
-    /// <summary>Whether it was free of charge.</summary>
-    public bool IsFree { get; init; }
-
-    /// <summary>Whether it was the free reward of an offer.</summary>
-    public bool IsReward { get; init; }
-
-    /// <summary>Such as "3 not supplied: retired".</summary>
-    public string Text =>
-        $"{Units.Describe(Quantity, Unit)}{(IsReward ? " free with an offer" : IsFree ? " free of charge" : null)} not supplied: " +
-        Reason switch
-        {
-            "Retired" => "retired",
-            "OnlyRewardLeft" => "nothing else on the Order could be supplied",
-            _ => "no longer in an active Range"
-        };
-}
-
 /// <summary>A product on the order that Head Office currently watches.</summary>
 public sealed record WatchedOrderProductDto(Guid ProductId, string Sku, string Name, string? Note)
 {

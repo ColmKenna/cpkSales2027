@@ -22,6 +22,7 @@
     <div class="alert alert-warning" id="conflicts">The office changed @(planner.Conflicts.Length == 1 ? "a visit" : $"{planner.Conflicts.Length} visits") that you moved on your tablet. <a href="planner#conflicts">See Schedule Conflicts</a></div>
 }
 <CustomerRequests />
+<NotSuppliedOrders />
 @if (Day.IsEarlierDay && planned.Length > 0)
 {
     <section class="card" id="added">

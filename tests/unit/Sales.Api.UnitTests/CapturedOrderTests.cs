@@ -503,6 +503,7 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
             _geography,
             planner,
             conflicts,
+            new NotSuppliedStore(_db, _repProducts, _calendar, _clock),
             Options.Create(new SyncReminderOptions()),
             _calendar);
     }
