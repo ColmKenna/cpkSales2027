@@ -177,7 +177,31 @@ else if (location.IsClosed)
                             </li>
                         }
                     </ul>
+                    @if (Model.OffersProblem is { } offersProblem)
+                    {
+                        <p class="source">@offersProblem</p>
+                    }
                 </dd>
+                @if (Model.Offers is { Offers.Length: > 0 } earned)
+                {
+                    <dt>Offers on this Order</dt>
+                    <dd>
+                        <ul class="counts">
+                            @foreach (DraftOrderOfferDto offer in earned.Offers)
+                            {
+                                string? saving = offer.Discount > 0m ? $"{offer.Discount:C} off" : offer.WorthText;
+                                <li>
+                                    @offer.Name@if (offer.GetsText is { } gets)
+                                    {<text>: <strong>@gets@(saving is null ? null : $", {saving}")</strong></text>}
+                                    @if (offer.MoreText is { } more)
+                                    {
+                                        <p class="source">@more</p>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    </dd>
+                }
             }
         </dl>
         @for (int i = 0; i < Model.Order.Count; i++)
@@ -503,7 +527,10 @@ else
                         RecordCallModel.OrderLine line = Model.Order[i];
                         RepProductDto? product = Model.Products.GetValueOrDefault(line.ProductId);
                         string name = product?.Name ?? "Unavailable product";
-                        <li>
+                        bool isInStock = Model.Stock.Exists(stock => stock.ProductId == line.ProductId);
+
+                        @* The button beside the product above has the id when there is one, and the popover's box while it is open. *@
+                        <li id="@(isInStock || Model.OrderingFieldId == $"order-{line.ProductId}" ? null : $"order-{line.ProductId}")">
                             <input type="hidden" asp-for="Order[i].ProductId" />
                             <input type="hidden" asp-for="Order[i].Quantity" />
                             <input type="hidden" asp-for="Order[i].Unit" />
@@ -524,7 +551,7 @@ else
                                 }
                                 else if (product.Measure.Unit == line.Unit)
                                 {
-                                    var price = new LinePrice(product, line.Amount);
+                                    var price = new LinePrice(product, line.Amount) { Offers = Model.DescribeOffers(line) };
                                     <partial name="_LinePrice" model="price" />
                                     <partial name="_BreakPrompt" model="price" />
                                 }
@@ -550,13 +577,20 @@ else
                             </div>
                             @if (product is not null)
                             {
-                                bool isInStock = Model.Stock.Exists(stock => stock.ProductId == line.ProductId);
                                 <partial name="_Replacements" model="Model.ListReplacements(product, hasId: !isInStock, isInStock: false)" />
                             }
                         </li>
                     }
                 </ul>
+                @if (Model.OffersProblem is { } offersProblem)
+                {
+                    <p class="source">@offersProblem</p>
+                }
             </section>
+            @if (Model.ListOffers() is { } offers)
+            {
+                <partial name="_DraftOffers" model="offers" />
+            }
         }
         @if (Model.Ordering is { } ordering)
         {

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Sales.Web.Services;
 
 namespace Sales.Web.Pages.Staff.Rep;
@@ -148,6 +149,9 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
     /// <summary>Whether this form's call was saved before with other content, so that it can never be saved again.</summary>
     public bool IsSavedAlready { get; private set; }
 
+    /// <summary>The offers on the order as it is on the page. Null without an order, or when they could not be read.</summary>
+    public UnsavedOrderOffersDto? Offers { get; private set; }
+
     /// <summary>The product whose quantity popover is open, or null when it is closed.</summary>
     public RepProductDto? Ordering { get; private set; }
 
@@ -246,7 +250,7 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         Channel!,
         PitchNotes,
         [.. Recorded.Select(line => new StockEntryDto(line.ProductId, ReadCount(line), line.IsLow, line.CountUnit))],
-        [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Amount, line.Unit))],
+        OrderEntries,
         NoteEntries,
         FollowUpOf,
         [.. Order.SelectMany(line => line.Replaces.Distinct()
@@ -423,19 +427,21 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
     public async Task<IActionResult> OnPostSetOrderAsync(
         Guid productId, Guid? replaces, CancellationToken cancellationToken)
     {
-        // The page reads the product as it is sold now, which decides what quantity it can have.
-        IActionResult page = await ShowAsync(cancellationToken, productId, replaces);
-        if (Ordering is not { Measure: var measure } ordered)
-            return page;
-
-        if (ValidateOrderQuantity(measure) is { } problem)
+        // The page reads the product as it is sold now, which decides what quantity it can have. Its offers follow from that.
+        IActionResult page = await ShowAsync(cancellationToken, productId, replaces, readsOffers: false);
+        if (Ordering is { Measure: var measure } ordered)
         {
-            ModelState.AddModelError(nameof(OrderQuantity), problem);
-            return page;
+            if (ValidateOrderQuantity(measure) is { } problem)
+                ModelState.AddModelError(nameof(OrderQuantity), problem);
+            else
+            {
+                UpsertOrderLine(productId, ordered, measure.Unit, Units.Read(OrderQuantity)!.Value);
+                Ordering = null;
+            }
         }
 
-        UpsertOrderLine(productId, ordered, measure.Unit, Units.Read(OrderQuantity)!.Value);
-        Ordering = null;
+        if (page is PageResult && StartOffersTask(cancellationToken) is { } offersTask)
+            Offers = (await offersTask).Value;
         return page;
     }
 
@@ -506,6 +512,29 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         CssClass = isInStock && FindOrdered(product.Id) is null && DescribeReplacements(product.Id) is null ? "low-only" : null,
         IsInForm = true
     };
+
+    /// <summary>What to say beside the order when its offers could not be read, or null.</summary>
+    internal string? OffersProblem => Order.Count > 0 && Offers is null && Hub.CanRecord
+        ? "The offers on this Order can't be shown right now. You will see them when you open the Draft."
+        : null;
+
+    /// <summary>The offers on the order and those within reach, or null without any to show.</summary>
+    internal OfferSummary? ListOffers() => Offers is null
+        ? null
+        : new OfferSummary(
+            Offers.Offers,
+            Offers.WithinReach,
+            missing => Url.Page(
+                null, "Order", new { LocationId, productId = missing.Product!.Id }, null, null, $"order-{missing.Product.Id}"))
+        {
+            IsInForm = true
+        };
+
+    /// <summary>Says which offers use a line of the order.</summary>
+    internal LineOfferNote[] DescribeOffers(OrderLine line) =>
+        Offers is not null && Array.Find(Offers.Lines, used => used.ProductId == line.ProductId) is { } found
+            ? LineOfferNote.ListFor(found.Offers, line.Amount, line.Unit, Offers.Offers)
+            : [];
 
     /// <summary>The id of the box in the quantity popover, or null when it is closed.</summary>
     internal string? OrderingFieldId =>
@@ -602,17 +631,21 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         Task<ApiCallResult<RepProductDto[]>>? Linked,
         Task<ApiCallResult<RepCategoryDto[]>>? Categories,
         Task<ApiCallResult<RepRangeDto[]>>? NoteRanges,
-        Task<ApiCallResult<RepProductMatchesDto>>? Found);
+        Task<ApiCallResult<RepProductMatchesDto>>? Found,
+        Task<ApiCallResult<RepProductDto[]>>? New,
+        Task<ApiCallResult<UnsavedOrderOffersDto>>? Offers);
 
     /// <param name="orderingId">The product to open the quantity popover for, if any.</param>
     /// <param name="replacesId">The product that the rep orders that one instead of, if any.</param>
+    /// <param name="readsOffers">False for a caller that still changes the order, and then reads its offers itself.</param>
     private async Task<IActionResult> ShowAsync(
-        CancellationToken cancellationToken, Guid? orderingId = null, Guid? replacesId = null)
+        CancellationToken cancellationToken, Guid? orderingId = null, Guid? replacesId = null, bool readsOffers = true)
     {
         bool isGet = HttpMethods.IsGet(Request.Method);
-        Wave1Reads wave1 = StartWave1Tasks(isGet, cancellationToken);
+        Wave1Reads wave1 = StartWave1Tasks(isGet, replacesId is null ? orderingId : null, readsOffers, cancellationToken);
         await AwaitAllAsync(
-            wave1.Hub, wave1.Products, wave1.Levels, wave1.Linked, wave1.Categories, wave1.NoteRanges, wave1.Found);
+            wave1.Hub, wave1.Products, wave1.Levels, wave1.Linked, wave1.Categories, wave1.NoteRanges, wave1.Found,
+            wave1.New, wave1.Offers);
 
         (RepLocationDto? hub, IActionResult? hubFailure) = await ReadOrFailAsync(wave1.Hub);
         if (hubFailure is not null)
@@ -636,7 +669,15 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         return Page();
     }
 
-    private Wave1Reads StartWave1Tasks(bool isGet, CancellationToken cancellationToken)
+    private Task<ApiCallResult<UnsavedOrderOffersDto>>? StartOffersTask(CancellationToken cancellationToken) =>
+        Order.Count > 0 ? api.FindUnsavedOffersAsync(LocationId, OrderEntries, cancellationToken) : null;
+
+    private OrderEntryDto[] OrderEntries =>
+        [.. Order.Select(line => new OrderEntryDto(line.ProductId, line.Amount, line.Unit))];
+
+    /// <param name="orderingId">The product to order, which is new to the call when an offer suggested it.</param>
+    private Wave1Reads StartWave1Tasks(
+        bool isGet, Guid? orderingId, bool readsOffers, CancellationToken cancellationToken)
     {
         Task<ApiCallResult<RepLocationDto>> hubTask = api.GetRepLocationAsync(LocationId, cancellationToken);
         Guid[] productIds = isGet ? [] : [.. ProductIds];
@@ -657,8 +698,12 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             !IsReview && (!string.IsNullOrWhiteSpace(ProductSearch) || ProductCategoryId is not null)
                 ? api.FindRepProductsAsync(LocationId, ProductSearch, ProductCategoryId, null, ProductCursor, cancellationToken)
                 : null;
+        Task<ApiCallResult<RepProductDto[]>>? newTask = orderingId is { } id && !productIds.Contains(id)
+            ? api.GetRepProductsAsync(LocationId, [id], cancellationToken)
+            : null;
         return new Wave1Reads(
-            hubTask, productsTask, levelsTask, linkedTask, categoriesTask, StartNoteRangesTask(cancellationToken), foundTask);
+            hubTask, productsTask, levelsTask, linkedTask, categoriesTask, StartNoteRangesTask(cancellationToken), foundTask,
+            newTask, readsOffers ? StartOffersTask(cancellationToken) : null);
     }
 
     private async Task<(Task<ApiCallResult<RepProductDto[]>>? Products, Task<ApiCallResult<LowStockLevelDto[]>>? Levels)>
@@ -688,6 +733,15 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             Products = products!.ToDictionary(product => product.Id);
         }
 
+        if (wave1.New is not null)
+        {
+            (RepProductDto[]? added, IActionResult? failure) = await ReadOrFailAsync(wave1.New);
+            if (failure is not null)
+                return failure;
+            foreach (RepProductDto product in added!)
+                Products.TryAdd(product.Id, product);
+        }
+
         if (levelsTask is not null)
             LowStockLevels = CallFormHelpers.ToLowStockMap(await levelsTask);
 
@@ -697,6 +751,10 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
             return categoriesFailure;
         if (await ApplyNoteRangesAsync(wave1.NoteRanges) is { } rangesFailure)
             return rangesFailure;
+
+        // The page works without the offers, so the rep can go on with the call when they cannot be read.
+        if (wave1.Offers is not null)
+            Offers = (await wave1.Offers).Value;
 
         if (wave1.Found is not null)
         {
@@ -727,8 +785,9 @@ public sealed class RecordCallModel(RepClient api) : CompetitorNotePageModel
         RepProductDto? wanted = Products.GetValueOrDefault(id) ?? Replacing?.FindReplacement(id);
         if (wanted is { IsOrderable: true })
             Ordering = wanted;
-        else if (replacesId is not null)
-            ErrorMessage = "Nothing was added to the Draft Order, because that Replacement can no longer be ordered here.";
+        else if (replacesId is not null || !ProductIds.Contains(id))
+            ErrorMessage = "Nothing was added to the Draft Order, because that " +
+                (replacesId is null ? "product" : "Replacement") + " can no longer be ordered here.";
     }
 
     private static Task AwaitAllAsync(params Task?[] tasks)

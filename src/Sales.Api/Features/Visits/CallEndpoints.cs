@@ -148,14 +148,8 @@ internal static class CallEndpoints
             return problem;
         if (call.Captured is not null && call.Order.Count > 0)
             return (nameof(SaveCall.Captured), "Send tablet orders separately from calls.");
-        if (call.Order.Any(line => line is null))
-            return (nameof(SaveCall.Order), "Leave out empty lines.");
-        if (call.Order.DistinctBy(line => line.ProductId).Count() != call.Order.Count)
-            return (nameof(SaveCall.Order), "Enter each product once.");
-        if (call.Order.Any(line =>
-                !Enum.IsDefined(line.Unit) || !ProductMeasure.AnyIn(line.Unit).Allows(line.Quantity)))
-            return (nameof(SaveCall.Order),
-                $"Enter a quantity up to {CallLimits.MaxOrderQuantity}, in whole numbers for Each.");
+        if (OrderEntry.FindProblem(call.Order) is { } orderProblem)
+            return (nameof(SaveCall.Order), orderProblem);
         if (call.Stock.Select(line => line.ProductId).Union(call.Order.Select(line => line.ProductId)).Count() >
             CallLimits.MaxProducts)
             return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxProducts} products.");

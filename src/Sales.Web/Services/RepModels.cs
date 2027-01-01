@@ -292,9 +292,6 @@ public sealed record DraftOrderDto(
     /// <summary>The offers that the order is close to, those that save most first.</summary>
     public OfferWithinReachDto[] WithinReach { get; init; } = [];
 
-    /// <summary>What the customer saves with all the offers that apply.</summary>
-    public decimal OfferSavings => Offers.Sum(offer => offer.Saving ?? 0m);
-
     /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
     public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);
 }
@@ -310,6 +307,13 @@ internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
 
 public sealed record ReviewedLineDto(Guid ProductId, decimal Quantity, decimal UnitPrice);
 public sealed record ReviewedOfferDto(int PromotionId, decimal Quantity, decimal Discount);
+
+/// <summary>The offers on an order that is not stored yet.</summary>
+/// <param name="Lines">The products that the offers use, with the offers that use each.</param>
+public sealed record UnsavedOrderOffersDto(
+    DraftOrderOfferDto[] Offers, OfferWithinReachDto[] WithinReach, UnsavedLineOffersDto[] Lines);
+
+public sealed record UnsavedLineOffersDto(Guid ProductId, LineOfferDto[] Offers);
 
 /// <param name="LostOffers">The offers that the change took off the order, as they were before it.</param>
 public sealed record ChangedOrderDto(int Id, DraftOrderOfferDto[]? LostOffers = null);

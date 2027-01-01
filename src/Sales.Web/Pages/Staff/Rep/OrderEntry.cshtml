@@ -163,7 +163,7 @@
            aria-current="@(Model.Tab == id ? "page" : null)">@text</a>
     }
 </nav>
-<partial name="_DraftOffers" model="Model" />
+<partial name="_DraftOffers" model="Model.ListOffers()" />
 @if (Model.Found is { } found)
 {
     <section class="card">
