@@ -9,6 +9,18 @@
     {
         @:The Prospect that you saved from this Lead stays.
     }
+    else if (Work is CapturedLeadUpdate { IsArchived: true })
+    {
+        @:The Lead is then open again.
+    }
+    else if (Work is CapturedProspect)
+    {
+        string recorded = CapturedWork.Count([.. Day.ProspectUpdates.Of(Work.Id), .. Day.FindRecordedAt(Work.Id)]);
+        @if (recorded.Length > 0)
+        {
+            @:What you added to it goes too: @recorded.
+        }
+    }
     <div class="actions">
         <button type="button" class="btn btn-primary" @onclick="DeleteAsync">Delete the @Work.Kind</button>
         <button type="button" class="btn btn-secondary" @onclick="Keep">Keep it</button>

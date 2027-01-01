@@ -83,7 +83,7 @@ public sealed class OfflineProspectingTests : TabletTestBase
 
         IElement scheduled = _screen.Find("#scheduled-leads");
         Assert.Contains("Vet, Arklow", scheduled.TextContent);
-        Assert.Empty(scheduled.QuerySelectorAll("button"));
+        Assert.All(scheduled.QuerySelectorAll("button"), button => Assert.Equal("Mark as Dead", button.TextContent));
     }
 
     [Fact]
@@ -369,6 +369,92 @@ public sealed class OfflineProspectingTests : TabletTestBase
         await GoAsync("leads");
 
         Assert.Contains("Corner shop, Rathdrum", _screen.Find("#open-leads").TextContent);
+    }
+
+    [Fact]
+    public async Task Should_StopBeingStaleAtOnce_When_TheRepFollowsUpWithoutAConnection()
+    {
+        _tablet.IsOnline = false;
+        await GoAsync("leads");
+        Assert.Contains("No activity for 9 weeks — follow up or archive", _screen.Find("#open-leads li").TextContent);
+
+        await ClickAsync("Followed up today", "Followed up today: Garden centre, Ashford");
+        await ClickAsync("Followed up today", "Followed up today: Garden centre, Ashford");
+
+        Assert.Contains("Followed up today: Garden centre, Ashford.", Text("#lead-changed"));
+        Assert.DoesNotContain("No activity", _screen.Find("#open-leads").TextContent);
+        Assert.Contains("Followed up Mon 28 Dec 2026", _screen.Find("#open-leads").TextContent);
+        Assert.Single(Day.Unsent);
+        await GoAsync("sync");
+        await FollowAsync("Lead followed up");
+        Assert.Contains("Garden centre, Ashford", Text(".summary"));
+
+        _tablet.IsOnline = true;
+        await ClickAsync("Sync");
+        (string path, JsonElement sent) = Assert.Single(_tablet.OthersSent);
+        Assert.Equal("/api/v1/staff/rep/lead-updates", path);
+        Assert.Equal(JsonValueKind.Null, sent.GetProperty("closedReason").ValueKind);
+
+        // The day that was downloaded since says how long the Lead has been quiet.
+        await GoAsync("leads");
+        Assert.Contains("No activity for 9 weeks", _screen.Find("#open-leads").TextContent);
+    }
+
+    [Fact]
+    public async Task Should_TakeALeadOffTheListUntilItIsUndone_When_TheRepArchivesIt()
+    {
+        _tablet.IsOnline = false;
+        await GoAsync("leads");
+        await ClickAsync("Mark as Dead", "Mark as Dead: Vet opening in spring");
+        Assert.Contains("Enter why you are closing this Lead.", _screen.Find("#scheduled-leads").TextContent);
+        await _screen.Find("#scheduled-leads input").InputAsync(" Gone to Wexford ");
+        await ClickAsync("Mark as Dead", "Mark as Dead: Vet opening in spring");
+
+        Assert.Contains("Marked as Dead: Vet opening in spring.", Text("#lead-changed"));
+        Assert.Empty(_screen.FindAll("#scheduled-leads"));
+        await GoAsync(Assert.Single(Day.Unsent).Page);
+        Assert.Contains("Gone to Wexford", Text(".summary"));
+        await ClickAsync("Delete");
+        Assert.Contains("The Lead is then open again.", _screen.Markup);
+        await ClickAsync("Delete the Lead update");
+
+        Assert.Empty(Day.Unsent);
+        await GoAsync("leads");
+        Assert.Contains("Vet opening in spring", _screen.Find("#scheduled-leads").TextContent);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheLeadOffTheList_When_TheArchiveWasSentAndTheDayDidNotDownload()
+    {
+        _tablet.ApiStatus = HttpStatusCode.InternalServerError;
+        await GoAsync("leads");
+        await _screen.Find("#scheduled-leads input").InputAsync("Gone to Wexford");
+        await ClickAsync("Mark as Dead", "Mark as Dead: Vet opening in spring");
+        await ClickAsync("Sync");
+
+        Assert.Empty(Day.Unsent);
+        Assert.Empty(_screen.FindAll("#scheduled-leads"));
+        Assert.DoesNotContain("goes at your next Sync", _screen.Markup);
+    }
+
+    [Fact]
+    public async Task Should_WaitForTheLead_When_TheServerRefusesItBeforeItsUpdate()
+    {
+        _tablet.Refusals["leads"] = HttpStatusCode.BadRequest;
+        await AddLeadAsync("Corner shop, Rathdrum", "Mary Walsh");
+        await GoAsync("leads");
+        await ClickAsync("Followed up today", "Followed up today: Corner shop, Rathdrum");
+        await GoAsync("sync");
+        await ClickAsync("Sync");
+
+        Assert.DoesNotContain(_tablet.OthersSent, sent => sent.Path.EndsWith("/lead-updates"));
+        Assert.Contains("A Lead update waits until the Lead that it is for is sent.", _screen.Find("main").TextContent);
+
+        // Without its Lead, the update is about nothing.
+        await GoAsync(Assert.Single(Day.Leads.All).Page);
+        await ClickAsync("Delete");
+        await ClickAsync("Delete the Lead");
+        Assert.Empty(Day.Unsent);
     }
 
     private async Task AddLeadAsync(string description, string source)

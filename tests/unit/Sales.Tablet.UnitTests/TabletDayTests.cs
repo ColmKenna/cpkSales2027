@@ -229,7 +229,8 @@ public sealed class TabletDayTests : IDisposable
         string[] routes =
         [
             .. typeof(App).Assembly.GetTypes().SelectMany(type => type.GetCustomAttributes<RouteAttribute>())
-                .Select(route => route.Template.Replace("{Id:guid}", $"{Guid.NewGuid()}").Replace("{Id:int}", "1").TrimStart('/'))
+                .Select(route => route.Template.Replace("{Id:guid}", $"{Guid.NewGuid()}").Replace("{Id:int}", "1")
+                    .Replace("{ProspectId:guid}", $"{Days.BayVet}").TrimStart('/'))
         ];
         await using BunitContext app = _tablet.Start();
         IRenderedComponent<HeadOutlet> head = app.Render<HeadOutlet>();

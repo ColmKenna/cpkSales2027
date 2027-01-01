@@ -43,13 +43,13 @@ public sealed class CapturedOrder : LocationWork
     [JsonIgnore] public override string Title => Agreed is null ? "Order" : $"Order for {Agreed.Total:C}";
     [JsonIgnore] public override string Kind => "Order";
     [JsonIgnore] public override string Page => $"orders/{Id}";
-    [JsonIgnore] internal override string WebsitePage => $"rep/locations/{LocationId}/orders/{ServerId}/details";
+    [JsonIgnore] internal override string WebsitePage => WebsitePathTo($"orders/{ServerId}/details");
 
     /// <summary>How much it gives free of charge, as far as the rep has entered that.</summary>
     [JsonIgnore] internal decimal Free => Lines.Where(line => line.IsFree).Sum(line => line.Amount ?? 0m);
 
     internal override (string Path, JsonContent Content) ToRequest() =>
-        ($"locations/{LocationId}/captured-orders", JsonContent.Create(OrderUpload.Of(this), TabletJson.Default.OrderUpload));
+        (ApiPathTo("captured-orders"), JsonContent.Create(OrderUpload.Of(this), TabletJson.Default.OrderUpload));
 
     internal override void Accept(SentWork sent)
     {

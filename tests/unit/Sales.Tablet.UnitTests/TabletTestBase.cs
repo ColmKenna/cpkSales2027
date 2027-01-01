@@ -18,6 +18,9 @@ public abstract class TabletTestBase : IAsyncLifetime
     protected BunitContext _app = null!;
     private protected IRenderedComponent<App> _screen = null!;
 
+    // Moving the clock by hours draws Home again for each minute, which takes longer than bUnit's one second on a busy computer.
+    static TabletTestBase() => BunitContext.DefaultWaitTimeout = TimeSpan.FromSeconds(15);
+
     // As the app does when it starts on a real tablet.
     protected TabletTestBase() => CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-IE");
 

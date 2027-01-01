@@ -32,6 +32,7 @@
         <Compile Include="..\Shared\PriceBreakdown.cs" Link="Shared\PriceBreakdown.cs" />
         <Compile Include="..\Shared\PriceStart.cs" Link="Shared\PriceStart.cs" />
         <Compile Include="..\Shared\PromotionModels.cs" Link="Shared\PromotionModels.cs" />
+        <Compile Include="..\Shared\ProspectModels.cs" Link="Shared\ProspectModels.cs" />
         <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
         <Compile Include="..\Shared\RepProductDto.cs" Link="Shared\RepProductDto.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />

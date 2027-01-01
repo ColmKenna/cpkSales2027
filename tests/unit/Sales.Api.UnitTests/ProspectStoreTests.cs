@@ -386,6 +386,140 @@ public sealed class ProspectStoreTests : OrderingTestBase
         Assert.Equal(DeleteTownStatus.InUse, (await _geography.DeleteTownAsync(_arklow)).Status);
     }
 
+    [Fact]
+    public async Task Should_ChangeOnlyWhatTheRepChangedAndNobodyElseDid_When_ATabletSendsDetailsLater()
+    {
+        (Guid prospect, Guid snapshot) = await AddOnTabletAsync();
+        (int pharmacy, int vet) = (await AddTypeAsync("Pharmacy"), await AddTypeAsync("Vet"));
+        int id = (await _db.Prospects.AsNoTracking().SingleAsync()).Id;
+        ProspectDetails seen = new(null, null, null), chosen = new("12 Main Street", "Mary Walsh", pharmacy);
+        ProspectUpdate update = new(
+            prospect, seen, chosen with { LocationTypeId = null }, null, null, new OfflineCapture(snapshot, _clock.GetUtcNow()));
+
+        UpdateProspectResult first = await _store.UpdateOfflineAsync(Colm, update);
+        UpdateProspectResult again = await _store.UpdateOfflineAsync(Colm, update);
+
+        Assert.Equal((id, 0), (first.Saved!.Id, first.Saved.Changes.Count));
+        Assert.Equal((id, 0), (again.Saved!.Id, again.Saved.Changes.Count));
+        Assert.Equal(new ProspectDetails("12 Main Street", "Mary Walsh", null), await DetailsAsync(id));
+
+        // On the website the rep chose a type and another contact since.
+        await _store.CompleteAsync(Colm, id, 1, chosen with { MainContact = "Tom Byrne", LocationTypeId = vet });
+        UpdateProspectResult later = await _store.UpdateOfflineAsync(Colm, update with
+        {
+            Seen = new ProspectDetails("12 Main Street", "Mary Walsh", null),
+            Chosen = new ProspectDetails("14 Main Street", null, pharmacy)
+        });
+
+        Assert.Equal([CaptureChange.DetailsKept], later.Saved!.Changes);
+        Assert.Equal(new ProspectDetails("14 Main Street", "Tom Byrne", vet), await DetailsAsync(id));
+    }
+
+    [Fact]
+    public async Task Should_LookForDuplicatesOfTheAddress_When_ATabletSendsIt()
+    {
+        (Guid prospect, Guid snapshot) = await AddOnTabletAsync();
+        int other = (await _store.CreateAsync("rep-aoife", Entry() with { Name = "Byrne Vets" })).Prospect!.Id;
+        await _store.CompleteAsync("rep-aoife", other, 0, new ProspectDetails("12 Main Street", null, null));
+
+        await _store.UpdateOfflineAsync(Colm, new ProspectUpdate(
+            prospect, new ProspectDetails(null, null, null), new ProspectDetails("12 Main St.", null, null), null, null,
+            new OfflineCapture(snapshot, _clock.GetUtcNow())));
+
+        Assert.Equal(other, Assert.Single(await MatchesAsync()).EarlierProspectId);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheLastSusceptibilityCurrent_When_AnEarlierOneArrivesAfterIt()
+    {
+        (Guid prospect, Guid snapshot) = await AddOnTabletAsync();
+        int id = (await _db.Prospects.AsNoTracking().SingleAsync()).Id;
+        _clock.Advance(TimeSpan.FromDays(1));
+        DateTimeOffset onTablet = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromDays(1));
+        ProspectDetails none = new(null, null, null);
+        ProspectUpdate update = new(
+            prospect, none, none, Susceptibility.Medium, "New owner", new OfflineCapture(snapshot, onTablet));
+
+        Assert.Empty((await _store.UpdateOfflineAsync(Colm, update)).Saved!.Changes);
+        Assert.Equal(Susceptibility.Medium, Assert.Single(await _store.ListAsync(Colm)).Susceptibility);
+        await _store.RateAsync(Colm, id, Susceptibility.Low, null);
+        ProspectUpdate earlier = update with
+        {
+            Susceptibility = Susceptibility.High, SusceptibilityNotes = null,
+            Captured = new OfflineCapture(snapshot, onTablet.AddHours(1))
+        };
+
+        Assert.Equal([CaptureChange.RatedLater], (await _store.UpdateOfflineAsync(Colm, earlier)).Saved!.Changes);
+        Assert.Equal([CaptureChange.RatedLater], (await _store.UpdateOfflineAsync(Colm, earlier)).Saved!.Changes);
+
+        Assert.Equal(Susceptibility.Low, Assert.Single(await _store.ListAsync(Colm)).Susceptibility);
+        ProspectRecord record = (await _store.FindAsync(Colm, id))!;
+        Assert.Equal(
+            [Susceptibility.Low, Susceptibility.High, Susceptibility.Medium, Susceptibility.High],
+            record.Ratings.Select(rating => rating.Susceptibility));
+        Assert.Equal(new ProspectRating(Susceptibility.Medium, "New owner", new DateOnly(2026, 10, 10)), record.Ratings[2]);
+        Assert.Equal(record.Ratings, Assert.Single(await _store.ReadOpenAsync(Colm)).Ratings);
+    }
+
+    [Fact]
+    public async Task Should_TakeALocationTypeUnlessItIsGone_When_HeadOfficeChangedThemSinceTheSync()
+    {
+        (Guid prospect, Guid snapshot) = await AddOnTabletAsync();
+        int pharmacy = await AddTypeAsync("Pharmacy");
+        ProspectDetails none = new(null, null, null);
+        ProspectUpdate update = new(
+            prospect, none, none with { LocationTypeId = pharmacy }, null, null, new OfflineCapture(snapshot, _clock.GetUtcNow()));
+        Assert.Equal(
+            UpdateProspectStatus.TypeNotFound,
+            (await _store.UpdateOfflineAsync(Colm, update with { Chosen = new ProspectDetails("12 Main Street", null, 999) })).Status);
+        Assert.Equal(none, Assert.Single(await _store.ReadOpenAsync(Colm)).Details);
+
+        await _db.LocationTypes.ExecuteUpdateAsync(type => type.SetProperty(t => t.IsArchived, true));
+        Assert.Empty(await _store.ReadLocationTypesAsync(Colm));
+        Assert.Empty((await _store.UpdateOfflineAsync(Colm, update)).Saved!.Changes);
+
+        Assert.Equal(pharmacy, Assert.Single(await _store.ReadOpenAsync(Colm)).Details.LocationTypeId);
+        Assert.Equal(new TypeChoice(pharmacy, "Pharmacy", true), Assert.Single(await _store.ReadLocationTypesAsync(Colm)));
+    }
+
+    [Fact]
+    public async Task Should_ChangeNothing_When_TheProspectOrTheSnapshotOfAnUpdateIsNotTheReps()
+    {
+        (Guid prospect, Guid snapshot) = await AddOnTabletAsync();
+        ProspectUpdate update = new(
+            prospect, new ProspectDetails(null, null, null), new ProspectDetails("12 Main Street", null, null), null, null,
+            new OfflineCapture(snapshot, _clock.GetUtcNow()));
+
+        Assert.Equal(UpdateProspectStatus.NotInSnapshot, (await _store.UpdateOfflineAsync("rep-aoife", update)).Status);
+        Assert.Equal(
+            UpdateProspectStatus.NotFound,
+            (await _store.UpdateOfflineAsync(Colm, update with { ProspectSubmissionId = Guid.NewGuid() })).Status);
+        Assert.Null(Assert.Single(await _store.ReadOpenAsync(Colm)).Details.Address);
+    }
+
+    /// <summary>A prospect of Colm's, and a snapshot that a tablet of theirs took at the same moment.</summary>
+    private async Task<(Guid Prospect, Guid Snapshot)> AddOnTabletAsync()
+    {
+        ProspectEntry entry = Entry();
+        await _store.CreateAsync(Colm, entry);
+        var snapshot = new RepSnapshot { Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = [] };
+        _db.Reps.Add(new Rep { Id = Colm, Name = "Colm" });
+        _db.RepSnapshots.Add(snapshot);
+        await _db.SaveChangesAsync();
+        return (entry.SubmissionId, snapshot.Id);
+    }
+
+    private async Task<int> AddTypeAsync(string name)
+    {
+        var type = new LocationType { Name = name, NormalizedName = name.ToUpperInvariant() };
+        _db.LocationTypes.Add(type);
+        await _db.SaveChangesAsync();
+        return type.Id;
+    }
+
+    private async Task<ProspectDetails> DetailsAsync(int id) => (await _store.FindAsync(Colm, id))!.Details;
+
     private async Task<int> AddTownAsync(string name, int county) =>
         (await _geography.AddAsync(name, _region, county)).Place!.Id;
 

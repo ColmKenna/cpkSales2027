@@ -19,6 +19,7 @@ internal sealed class SnapshotStore(
     SnapshotPricingStore pricing,
     SnapshotLocationStore locationSnapshots,
     LeadStore leads,
+    ProspectStore prospects,
     GeographyStore geography,
     PlannerStore planner,
     ScheduleConflictStore conflicts,
@@ -67,7 +68,9 @@ internal sealed class SnapshotStore(
             reminders.Value.LateFrom)
         {
             AgreedRanges = batch.AgreedRanges,
-            SpecialistBrands = batch.SpecialistBrands
+            SpecialistBrands = batch.SpecialistBrands,
+            Prospects = await prospects.ReadOpenAsync(rep.Id, cancellationToken),
+            LocationTypes = await prospects.ReadLocationTypesAsync(rep.Id, cancellationToken)
         };
 
         db.RepSnapshots.Add(new RepSnapshot

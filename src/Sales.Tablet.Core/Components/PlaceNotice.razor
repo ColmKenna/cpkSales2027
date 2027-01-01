@@ -1,0 +1,26 @@
+@* What has changed about the Location or the Prospect that something was recorded at, while that was not sent. *@
+@inherits DayView
+
+@if (Work.IsUnsent)
+{
+    SnapshotLocation? location = Day.FindLocation(Work);
+    @if (location is null && Day.FindAwaited(Work) is { State: WorkState.InProgress } prospect)
+    {
+        <div class="notice"><span><strong>@Day.DescribeMissing(Work)</strong> <a href="@prospect.Page">Save the Prospect</a> before you go on with this @Work.Kind.</span></div>
+    }
+    else if (location is null)
+    {
+        <div class="notice"><span><strong>@Day.DescribeMissing(Work)</strong> @(WhenMissing ?? $"You can still finish this {Work.Kind} and send it.")</span></div>
+    }
+    else if (location.Match.IsClosed)
+    {
+        <div class="notice"><span><strong>Closed for good.</strong> Head Office closed this Location. You can still finish this @Work.Kind and send it.</span></div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public LocationWork Work { get; set; } = null!;
+
+    /// <summary>What the rep can still do when the place is not theirs any more, when that is not the usual.</summary>
+    [Parameter] public string? WhenMissing { get; set; }
+}

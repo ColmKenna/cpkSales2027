@@ -77,6 +77,12 @@ internal sealed record CallSubmission(
     ///     recorded it.
     /// </summary>
     public OfflineCapture? Captured { get; init; }
+
+    /// <summary>
+    ///     The submission id of the prospect that the rep recorded the call at with a tablet, which need not have known a
+    ///     location for it. Null for a call at a location.
+    /// </summary>
+    public Guid? ProspectId { get; init; }
 }
 
 /// <summary>When a rep recorded something on a tablet, by its own clock, and what the tablet knew.</summary>
@@ -107,7 +113,7 @@ internal enum CaptureChange
 
     /// <summary>
     ///     The prospect does not come from the lead that the rep visited, because that was closed or converted already, or
-    ///     never arrived.
+    ///     never arrived. Or the rep followed up or closed a lead that was closed or converted already.
     /// </summary>
     LeadSettled,
 
@@ -135,7 +141,25 @@ internal enum CaptureChange
     SequencedLater,
 
     /// <summary>The day that the rep put in sequence is not today any more, so there is nothing to change.</summary>
-    DayPassed
+    DayPassed,
+
+    /// <summary>The rep followed up the lead on the website after they closed it here, so it stays open.</summary>
+    LeadFollowedUp,
+
+    /// <summary>
+    ///     Head Office had closed the prospect as a duplicate, so nothing about it changed. A call or an order there was
+    ///     saved for what the prospect turned out to be.
+    /// </summary>
+    ProspectClosed,
+
+    /// <summary>The prospect had become a customer, so only details that were missing were added.</summary>
+    ProspectConverted,
+
+    /// <summary>Some of the prospect's details were changed since the rep saw them, and those stay.</summary>
+    DetailsKept,
+
+    /// <summary>The rep chose another susceptibility on the website after this one, and that one is current.</summary>
+    RatedLater
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
@@ -261,7 +285,7 @@ internal sealed class CallStore(
         {
             SnapshotEntry? snapshot = await (snapshots?.ReadAsync(db, captured.SnapshotId, repId, cancellationToken)
                 ?? SnapshotReader.LoadAsync(db, captured.SnapshotId, repId, cancellationToken, SnapshotFacts.Unpack));
-            if (snapshot is null || !snapshot.ContainsLocation(locationId))
+            if (snapshot is null || (submission.ProspectId is null && !snapshot.ContainsLocation(locationId)))
                 return (new SaveCallResult(SaveCallStatus.NotInSnapshot), now);
             if (submission.RangeChanges.Count > 0 &&
                 !CouldPropose(snapshot.Facts, locationId, submission.RangeChanges))

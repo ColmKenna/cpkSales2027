@@ -132,17 +132,20 @@ public sealed class ProspectingSqlServerTests(OrderingSqlServer sqlServer) : Ord
         bool isHandedOver = await db.OwnersNow().AnyAsync(owner => owner.Location.Id == location && owner.RepId == "colm");
         Assert.Equal(isHandedOver, (await Prospects(db).FindAsync("colm", lapsed))!.Outcome?.Location?.Id == location);
 
-        // A prospect gets one location, and becomes a customer once, however many ask.
+        // A prospect gets one location, and becomes a customer once, however many ask, on the website or with a tablet.
         int toOrder = saved[0].Prospect!.Id;
-        OpenProspectLocationResult[] opened = await Task.WhenAll(Enumerable.Range(0, 6).Select(async _ =>
+        Guid sent = await db.Prospects.Where(p => p.Id == toOrder).Select(p => p.SubmissionId).SingleAsync();
+        int?[] opened = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
         {
             await using OrderingDbContext own = CreateRetryingContext();
-            return await new ProspectLocationStore(
-                own, new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System), new RepStore(own))
-                .OpenAsync(new StaffMember("colm", "Colm", null), toOrder);
+            var locations = new ProspectLocationStore(
+                own, new CoverageStore(own, new GeographyStore(own), new RepStore(own), TimeProvider.System), new RepStore(own));
+            var colm = new StaffMember("colm", "Colm", null);
+            return i % 2 == 0
+                ? (await locations.OpenAsync(colm, toOrder)).LocationId
+                : (await locations.FindPlaceAsync(colm, sent))?.LocationId;
         }));
-        Assert.All(opened, one => Assert.Equal(OpenProspectLocationStatus.Opened, one.Status));
-        int ordered = Assert.Single(opened.Select(one => one.LocationId).Distinct())!.Value;
+        int ordered = Assert.Single(opened.Distinct())!.Value;
         db.LocationOrders.Add(new LocationOrder
         {
             LocationId = ordered, RepId = "colm", State = LocationOrderState.Accepted,

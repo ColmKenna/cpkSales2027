@@ -3,7 +3,7 @@
 
 @{
     PricedOrder order = Quote.Order;
-    SnapshotLocation? location = Order is null ? null : Day.Snapshot!.FindLocation(Order.LocationId);
+    SnapshotLocation? location = Order is null ? null : Day.FindLocation(Order);
 
     // ProductFinder renders the details and actions consecutively for each result.
     (Guid Id, RepProductDto? Product)? row = null;

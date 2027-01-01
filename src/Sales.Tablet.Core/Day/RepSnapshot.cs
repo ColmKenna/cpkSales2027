@@ -58,6 +58,12 @@ public sealed record RepSnapshot(
     /// <summary>The brands that the rep is a Specialist for, once for all Locations. See <see cref="FindSpecialistBrands" />.</summary>
     public RepBrandDto[] SpecialistBrands { get; init; } = [];
 
+    /// <summary>The Prospects that the rep can go on with, newest first. A day saved by an older app has none.</summary>
+    public OpenProspect[] Prospects { get; init; } = [];
+
+    /// <summary>The Location Types that a Prospect can have, by name.</summary>
+    public TypeChoiceDto[] LocationTypes { get; init; } = [];
+
     /// <summary>
     ///     The Ranges that a list of products can be narrowed to. In a day saved by an older app, the products don't say
     ///     which they are in, so there are none.
@@ -88,6 +94,10 @@ public sealed record RepSnapshot(
 
     public SnapshotLocation? FindLocation(int id) => LocationsById.Find(id);
 
+    /// <summary>Finds the Location that a Prospect of the rep has. See <see cref="SnapshotLocation.ProspectId" />.</summary>
+    internal SnapshotLocation? FindLocationOf(Guid prospectId) =>
+        Array.Find(Locations, location => location.ProspectId == prospectId);
+
     /// <summary>
     ///     Finds what the chain of a location agreed to stock, oldest first. The location can be a branch or the Master
     ///     Location itself. Empty for any other, and for a branch in a day saved by an older app.
@@ -100,6 +110,10 @@ public sealed record RepSnapshot(
     /// <summary>Finds the brands that the rep is a Specialist for at a location, by name. Usually there are none.</summary>
     public IEnumerable<RepBrandDto> FindSpecialistBrands(SnapshotLocation location) =>
         SpecialistBrands.Where(brand => location.SpecialistBrandIds.Contains(brand.Id));
+
+    /// <summary>Names a Location Type that a Prospect has or that the rep chose, such as "Pharmacy".</summary>
+    internal string DescribeLocationType(int? id) =>
+        id is null ? "None" : Array.Find(LocationTypes, type => type.Id == id)?.Label ?? "Removed by Head Office";
 
     /// <summary>Returns null when the rep may not see the product any more.</summary>
     public SnapshotProduct? FindProduct(Guid id) => ProductsById.Find(id);
@@ -205,6 +219,15 @@ public sealed record SnapshotLocation(
 
     /// <summary>Those of the snapshot's brands that the rep is a Specialist for there.</summary>
     public int[] SpecialistBrandIds { get; init; } = [];
+
+    /// <summary>
+    ///     The <see cref="OpenProspect.SubmissionId" /> of the rep's Prospect that it is or was. Null for any other, and in
+    ///     a day saved by an older app.
+    /// </summary>
+    public Guid? ProspectId { get; init; }
+
+    /// <summary>Its page in the app. One that stands in for a Prospect has that one's.</summary>
+    [JsonIgnore] public string Page => Match.Id == 0 ? $"prospects/{ProspectId}" : $"locations/{Match.Id}";
 
     /// <summary>Such as "Closed until 14 Oct 2026". Null when no closure is known, or once it has ended.</summary>
     public string? DescribeClosure(DateOnly today) => Closure is { } days && days.EndsOn >= today ? days.Describe(today) : null;
@@ -345,8 +368,12 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(OrderUpload))]
 [JsonSerializable(typeof(CapturedLead))]
 [JsonSerializable(typeof(LeadUpload))]
+[JsonSerializable(typeof(CapturedLeadUpdate))]
+[JsonSerializable(typeof(LeadUpdateUpload))]
 [JsonSerializable(typeof(CapturedProspect))]
 [JsonSerializable(typeof(ProspectUpload))]
+[JsonSerializable(typeof(CapturedProspectUpdate))]
+[JsonSerializable(typeof(ProspectUpdateUpload))]
 [JsonSerializable(typeof(CapturedPosition))]
 [JsonSerializable(typeof(PositionUpload))]
 [JsonSerializable(typeof(CapturedMove))]

@@ -4,9 +4,9 @@
 {
     @if (!ProductsOnly && Work is LocationWork item)
     {
-        @if (snapshot.FindLocation(item.LocationId) is not { } location)
+        @if (Day.FindLocation(item) is not { } location)
         {
-            <div class="notice snapshot-notice">No longer assigned to you.</div>
+            <div class="notice snapshot-notice">@Day.DescribeMissing(item)</div>
         }
         else if (location.Match.IsClosed)
         {

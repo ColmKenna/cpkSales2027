@@ -17,6 +17,7 @@ public sealed class OrderBook(WorkFiles<CapturedOrder> files, TimeProvider timeP
             RepId = snapshot.RepId,
             SnapshotId = snapshot.Id,
             LocationId = location.Match.Id,
+            ProspectId = LocationWork.ProspectOf(location),
             Location = location.Match.Name,
             Place = LocationWork.PlaceOf(location),
             StartedAt = Now,

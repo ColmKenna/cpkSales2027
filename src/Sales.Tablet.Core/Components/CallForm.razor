@@ -122,12 +122,13 @@
         @if (Call.Stock.Count > 0)
         {
             <h3 class="@(Call.Stock.All(line => line.IsOnlySuggested) ? "in-person-only" : null)">On this Call</h3>
+            int locationId = Day.FindLocationId(Call);
             <ul class="products" role="list">
                 @foreach (CountedProduct line in Call.Stock)
                 {
                     string id = $"count-{line.ProductId}";
                     string? problem = Problem(CapturedCall.CountField(line));
-                    LowStockLevelDto? low = Day.Snapshot!.FindLowStockLevel(Call.LocationId, line.ProductId, line.Unit);
+                    LowStockLevelDto? low = Day.Snapshot!.FindLowStockLevel(locationId, line.ProductId, line.Unit);
                     SnapshotProduct? product = Day.Snapshot.FindProduct(line.ProductId);
                     <li class="@(line.IsSuggested ? "suggested" : null)" @key="line.ProductId">
                         <div>
@@ -228,5 +229,5 @@
         return _problems.Count == 0 ? Finish.InvokeAsync(Call) : Task.CompletedTask;
     }
 
-    private void Leave() => Navigation.NavigateTo($"locations/{Call.LocationId}", replace: true);
+    private void Leave() => Navigation.NavigateTo(Day.FindPlacePage(Call), replace: true);
 }

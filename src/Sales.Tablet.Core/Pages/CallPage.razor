@@ -10,29 +10,14 @@
 else
 {
     string callName = call.FollowUpOf is null ? "Call" : "follow-up Call";
-    <nav class="path" aria-label="Breadcrumb">
-        <a href="">Home</a>
-        <a href="locations">Find a Location</a>
-        <a href="@($"locations/{call.LocationId}")">@call.Location</a>
-        <span aria-current="page">@(call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)</span>
-    </nav>
+    <LocationPath Work="call" Current="@(call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)" />
     <ScreenHeading @ref="_heading" Text="@(_isReviewing ? $"Check your {callName}" : call.State == WorkState.InProgress ? $"Record a {callName}" : call.Title)" />
     <p>@call.Location, @call.Place</p>
     @if (call.FollowUpText is { } original && call.State == WorkState.InProgress)
     {
         <p class="call-help">Adds to your @original. Record only what is new. The first Call stays as it is.</p>
     }
-    @if (call.IsUnsent)
-    {
-        @if (Day.Snapshot!.FindLocation(call.LocationId) is not { } location)
-        {
-            <div class="notice"><span><strong>No longer assigned to you.</strong> You can still finish this Call and send it.</span></div>
-        }
-        else if (location.Match.IsClosed)
-        {
-            <div class="notice"><span><strong>Closed for good.</strong> Head Office closed this Location. You can still finish this Call and send it.</span></div>
-        }
-    }
+    <PlaceNotice Work="call" />
     @if (call.State == WorkState.InProgress && !_isReviewing)
     {
         <CallForm @key="call.Id" Call="call" Finish="FinishAsync" />
@@ -55,7 +40,7 @@ else
                 <button type="button" class="btn btn-secondary" @onclick="() => FollowUp(location, call)">Record follow-up call</button>
             </Next>
         </WorkActions>
-        @if (call.SavedAt is not null && Day.Snapshot!.FindLocation(call.LocationId) is { Match.IsClosed: false } here)
+        @if (call.SavedAt is not null && Day.FindLocation(call) is { Match.IsClosed: false } here)
         {
             CapturedOrder[] orders = [.. Day.Orders.All.Where(order => order.CallId == call.Id)];
             <WorkList Title="Orders on this Call" Items="orders" />

@@ -14,6 +14,9 @@ internal static class LeadEndpoints
 
     private sealed record CloseLead(string? Reason);
 
+    /// <param name="ClosedReason">Why the rep closed it, or null when they followed it up.</param>
+    private sealed record UpdateLead(Guid LeadSubmissionId, string? ClosedReason, OfflineCapture? Captured);
+
     public static IServiceCollection AddProspectingFeature(this IServiceCollection services)
     {
         services.AddOptions<LeadOptions>()
@@ -30,6 +33,7 @@ internal static class LeadEndpoints
         rep.MapPost("/leads", CaptureAsync);
         rep.MapPost("/leads/{id:int}/follow-up", FollowUpAsync);
         rep.MapPost("/leads/{id:int}/closure", CloseAsync);
+        rep.MapPost("/lead-updates", UpdateAsync);
     }
 
     private static async Task<IResult> ListAsync(
@@ -86,6 +90,27 @@ internal static class LeadEndpoints
             ? Describe(await store.CloseAsync(user.FindFirstValue("sub")!, id, reason, cancellationToken))
             : ValidationProblems.SingleField(
                 nameof(request.Reason), $"Say why you close it in up to {LeadRules.MaxTextLength} characters.");
+
+    /// <summary>Takes what a rep did with a lead on a tablet, whatever happened to the lead since.</summary>
+    private static async Task<IResult> UpdateAsync(
+        UpdateLead request, ClaimsPrincipal user, LeadStore store, CancellationToken cancellationToken)
+    {
+        if (request.Captured is not { } captured)
+            return ValidationProblems.SingleField(
+                nameof(request.Captured), "Say when the lead was changed, and with which snapshot.");
+        string? reason = request.ClosedReason?.Trim();
+        if (reason is { Length: 0 or > LeadRules.MaxTextLength })
+            return ValidationProblems.SingleField(
+                nameof(request.ClosedReason), $"Say why you close it in up to {LeadRules.MaxTextLength} characters.");
+
+        return await store.UpdateOfflineAsync(
+            user.FindFirstValue("sub")!, new LeadUpdate(request.LeadSubmissionId, reason, captured), cancellationToken) switch
+        {
+            { Saved: { } saved } => Results.Ok(saved),
+            { Status: UpdateLeadStatus.NotFound } => Results.NotFound(),
+            _ => ValidationProblems.SingleField(nameof(request.Captured), "Name a snapshot of yours.")
+        };
+    }
 
     private static IResult Describe(LeadChange change) => change switch
     {

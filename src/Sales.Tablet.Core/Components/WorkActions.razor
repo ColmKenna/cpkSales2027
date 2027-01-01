@@ -15,7 +15,7 @@
     <div class="actions">
         <button type="button" class="btn btn-secondary" aria-disabled="@(Device.HasConnection ? null : "true")"
                 aria-describedby="@(Device.HasConnection ? null : "needs-connection")" @onclick="OpenAsync">Open on website</button>
-        @if (Work is LocationWork { LocationId: var locationId } && Day.Snapshot!.FindLocation(locationId) is { Match.IsClosed: false } location)
+        @if (Work is LocationWork placed && Day.FindLocation(placed) is { Match.IsClosed: false } location)
         {
             @Next?.Invoke(location)
         }
@@ -33,7 +33,7 @@ else
     }
     else
     {
-        <div class="notice"><span><strong>Ready to send.</strong> It is saved on this tablet, and goes @(Work.GoesByItself ? "by itself as soon as there is a connection" : "at your next Sync")@(Day.WaitsForLead(Work) ? ", after the Lead that it comes from" : null).</span></div>
+        <div class="notice"><span><strong>Ready to send.</strong> It is saved on this tablet, and goes @(Work.GoesByItself ? "by itself as soon as there is a connection" : "at your next Sync")@(Day.FindAwaited(Work) is { } awaited ? $", after {awaited.DescribeWaiting(Work)}" : null).</span></div>
     }
     @if (_isDeleting && Work.CanDelete)
     {

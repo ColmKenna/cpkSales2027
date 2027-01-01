@@ -330,6 +330,56 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
     }
 
     [Fact]
+    public async Task Should_PriceAnOrderAtAProspect_When_TheSnapshotHasNoLocationForItOrHasOneWithATier()
+    {
+        var leads = new LeadStore(_db, _clock, Options.Create(new LeadOptions()));
+        var sent = Guid.NewGuid();
+        int town = await _db.Towns.Select(row => row.Id).SingleAsync();
+        await new ProspectStore(_db, _clock, leads, _geography, _repProducts).CreateAsync(
+            Colm.Id, new ProspectEntry(sent, null, "Harbour Vet", town, Susceptibility.High, null, null));
+        var promotion = new SpendThresholdPromotion
+        {
+            Name = "For everyone", NormalizedName = "FOR EVERYONE", StartsOn = new DateOnly(2026, 7, 1), MinimumSpend = 50m,
+            OrderDiscount = 5m, CreatedAtUtc = Morning
+        };
+        _db.Promotions.Add(promotion);
+        await _db.SaveChangesAsync();
+        SnapshotContent before = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.False(Assert.Single(before.Prospects).HasLocation);
+        int location = (await new ProspectLocationStore(_db, _coverage, _reps).FindPlaceAsync(Colm, sent))!.LocationId;
+        CapturedOrder order = NewOrder(
+            Guid.NewGuid(), before.Id, before.TakenAt, null, [new CapturedLine(_paid, 6m, UnitOfMeasure.Each, 10m)]) with
+        {
+            Offers = [new ReviewedOffer(promotion.Id, 1m, 5m)], ProspectId = sent
+        };
+
+        // Without the prospect, the order is for a location that the tablet did not have.
+        Assert.Equal(CapturedOrderStatus.NotInSnapshot,
+            (await _capturedOrders.SaveAsync(location, Colm.Id, order with { ProspectId = null })).Status);
+        CapturedOrderResult saved = await _capturedOrders.SaveAsync(location, Colm.Id, order);
+        Assert.Equal(CapturedOrderStatus.Saved, saved.Status);
+        Assert.Equal(saved, await _capturedOrders.SaveAsync(location, Colm.Id, order));
+
+        // Once the prospect has a location in the snapshot, its customer's tier counts, however the order is sent.
+        var tier = new PriceTier { Name = "Trade", NormalizedName = "TRADE", PercentOff = 20m };
+        _db.PriceTiers.Add(tier);
+        await _db.SaveChangesAsync();
+        int customer = await _db.Locations.Where(row => row.Id == location).Select(row => row.CustomerId).SingleAsync();
+        _db.CustomerPriceTiers.Add(new CustomerPriceTier { CustomerId = customer, TierId = tier.Id });
+        await _db.SaveChangesAsync();
+        SnapshotContent after = await CreateSnapshotStore().TakeAsync(Colm);
+        Assert.True(Assert.Single(after.Prospects).HasLocation);
+        Assert.Equal(sent, Assert.Single(after.Locations, row => row.Match.Id == location).ProspectId);
+        Assert.Null(Assert.Single(after.Locations, row => row.Match.Id == _shop).ProspectId);
+        CapturedOrder cheaper = NewOrder(
+            Guid.NewGuid(), after.Id, after.TakenAt, null, [new CapturedLine(_paid, 2m, UnitOfMeasure.Each, 8m)]);
+        Assert.Equal(CapturedOrderStatus.Saved,
+            (await _capturedOrders.SaveAsync(location, Colm.Id, cheaper with { ProspectId = sent })).Status);
+        Assert.Equal(CapturedOrderStatus.Saved,
+            (await _capturedOrders.SaveAsync(location, Colm.Id, cheaper with { SubmissionId = Guid.NewGuid() })).Status);
+    }
+
+    [Fact]
     public async Task Should_ValidateOrdersAndRangeReviewsFromOneSnapshot()
     {
         SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
@@ -449,6 +499,7 @@ public sealed class CapturedOrderTests(ITestOutputHelper output) : IAsyncLifetim
             pricing,
             locationSnapshots,
             leads,
+            new ProspectStore(_db, _clock, leads, _geography, _repProducts),
             _geography,
             planner,
             conflicts,

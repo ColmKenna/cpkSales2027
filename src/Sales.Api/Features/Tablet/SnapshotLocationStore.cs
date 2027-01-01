@@ -36,7 +36,7 @@ internal sealed class SnapshotLocationStore(
         List<RepLocationMatch> matches =
             await locations.Describe(assigned.InListOrder(), repId).ToListAsync(cancellationToken);
         Dictionary<int, LocationDetails> details =
-            await ReadLocationDetailsAsync(assigned, calendar.Today, cancellationToken);
+            await ReadLocationDetailsAsync(assigned, repId, calendar.Today, cancellationToken);
         ILookup<int, VisitDueSummary> visitsDue =
             await ReadOpenVisitsAsync(assigned, repId, calendar.Today, cancellationToken);
 
@@ -79,7 +79,7 @@ internal sealed class SnapshotLocationStore(
     }
 
     private Task<Dictionary<int, LocationDetails>> ReadLocationDetailsAsync(
-        IQueryable<Location> assigned, DateOnly today, CancellationToken cancellationToken) =>
+        IQueryable<Location> assigned, string repId, DateOnly today, CancellationToken cancellationToken) =>
         assigned
             .Select(l => new LocationDetails
             {
@@ -95,6 +95,10 @@ internal sealed class SnapshotLocationStore(
                 Address = l.Customer.IsProspect
                     ? db.Prospects.Where(p => p.LocationId == l.Id).Select(p => p.Address).FirstOrDefault()
                     : l.Address,
+                ProspectId = db.Prospects
+                    .Where(p => p.LocationId == l.Id && p.RepId == repId && p.Outcome == null)
+                    .Select(p => (Guid?)p.SubmissionId)
+                    .FirstOrDefault(),
                 Closure = db.TemporaryClosures
                     .Where(c => c.LocationId == l.Id && c.EndsOn >= today)
                     .Select(c => new ClosedDays(c.StartsOn, c.EndsOn))
@@ -166,7 +170,8 @@ internal sealed class SnapshotLocationStore(
                 AgreedRangeIds = detail.MasterLocationId is { } master
                     ? [.. data.Agreed[master].Select(range => range.Id)]
                     : [],
-                SpecialistBrandIds = [.. data.SpecialistBrands[match.Id].Select(brand => brand.Id)]
+                SpecialistBrandIds = [.. data.SpecialistBrands[match.Id].Select(brand => brand.Id)],
+                ProspectId = detail.ProspectId
             };
         })
     ];
@@ -387,6 +392,7 @@ internal sealed class SnapshotLocationStore(
         public required double? Longitude { get; init; }
         public required RepMainContact? MainContact { get; init; }
         public required string? Address { get; init; }
+        public required Guid? ProspectId { get; init; }
         public required ClosedDays? Closure { get; init; }
     }
 

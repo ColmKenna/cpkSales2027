@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Security.Claims;
+using Sales.Api.Auth;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Tablet;
@@ -18,8 +20,11 @@ internal static class CapturedOrderEndpoints
         bool IsFlagged,
         string? FlagNote);
 
-    public static void MapCapturedOrderEndpoints(this RouteGroupBuilder rep) =>
+    public static void MapCapturedOrderEndpoints(this RouteGroupBuilder rep)
+    {
         rep.MapPost("/locations/{locationId:int}/captured-orders", SaveAsync);
+        rep.MapPost("/prospects/{prospectId:guid}/captured-orders", SaveAtProspectAsync);
+    }
 
     private static async Task<IResult> SaveAsync(
         int locationId,
@@ -32,34 +37,68 @@ internal static class CapturedOrderEndpoints
             return ValidationProblems.SingleField(problem.Field, problem.Message);
 
         string repId = user.FindFirstValue("sub")!;
+        CapturedOrderResult result = await store.SaveAsync(locationId, repId, Read(request), cancellationToken);
+        return result.OrderId is { } orderId
+            ? Results.Ok(await store.ReadOutcomeAsync(orderId, repId, cancellationToken))
+            : DescribeFailure(result.Status);
+    }
+
+    /// <summary>
+    ///     Takes an order that a rep finished at their prospect, whatever happened to the prospect since. The tablet can have
+    ///     saved the prospect itself, and need not know a location for it.
+    /// </summary>
+    /// <param name="prospectId">See <see cref="Prospect.SubmissionId" />.</param>
+    private static async Task<IResult> SaveAtProspectAsync(
+        Guid prospectId,
+        SendOrder request,
+        HttpContext context,
+        CapturedOrderStore store,
+        ProspectLocationStore prospects,
+        CancellationToken cancellationToken)
+    {
+        if (FindProblem(request) is { } problem)
+            return ValidationProblems.SingleField(problem.Field, problem.Message);
+
+        StaffMember rep = context.GetStaffMember();
+        if (await prospects.FindPlaceAsync(rep, prospectId, cancellationToken) is not { } place)
+            return Results.NotFound();
+
         CapturedOrderResult result = await store.SaveAsync(
-            locationId,
-            repId,
-            new CapturedOrder(
-                request.SubmissionId,
-                request.Captured,
-                request.CallSubmissionId,
-                [
-                    .. request.Lines!.Select(line => line with
-                    {
-                        Override = line.Override is { } lower ? lower with { Reason = lower.Reason.Trim() } : null
-                    })
-                ],
-                request.Offers ?? [],
-                request.Replaced ?? [],
-                request.IsFlagged,
-                request.IsFlagged && !string.IsNullOrWhiteSpace(request.FlagNote) ? request.FlagNote.Trim() : null),
-            cancellationToken);
-        return result.Status switch
+            place.LocationId, rep.Id, Read(request) with { ProspectId = prospectId }, cancellationToken);
+        if (result.OrderId is not { } orderId)
+            return DescribeFailure(result.Status);
+
+        CapturedOrderOutcome outcome = await store.ReadOutcomeAsync(orderId, rep.Id, cancellationToken);
+        return Results.Ok(outcome with
+        {
+            Changes = place.AddTo(outcome.Changes), LocationId = place.OwnLocationId
+        });
+    }
+
+    private static CapturedOrder Read(SendOrder request) => new(
+        request.SubmissionId,
+        request.Captured,
+        request.CallSubmissionId,
+        [
+            .. request.Lines!.Select(line => line with
+            {
+                Override = line.Override is { } lower ? lower with { Reason = lower.Reason.Trim() } : null
+            })
+        ],
+        request.Offers ?? [],
+        request.Replaced ?? [],
+        request.IsFlagged,
+        request.IsFlagged && !string.IsNullOrWhiteSpace(request.FlagNote) ? request.FlagNote.Trim() : null);
+
+    private static IResult DescribeFailure(CapturedOrderStatus status) =>
+        status switch
         {
             CapturedOrderStatus.NotInSnapshot => ValidationProblems.SingleField(
                 nameof(SendOrder.Captured), "Name a snapshot of yours that has the location."),
             CapturedOrderStatus.SavedDifferently => Results.Conflict(),
             CapturedOrderStatus.DoesNotAddUp => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-            CapturedOrderStatus.Saved => Results.Ok(await store.ReadOutcomeAsync(result.OrderId!.Value, repId, cancellationToken)),
-            _ => throw new UnreachableException($"Unexpected {nameof(CapturedOrderStatus)}: {result.Status}.")
+            _ => throw new UnreachableException($"Unexpected {nameof(CapturedOrderStatus)}: {status}.")
         };
-    }
 
     private static (string Field, string Message)? FindProblem(SendOrder order)
     {

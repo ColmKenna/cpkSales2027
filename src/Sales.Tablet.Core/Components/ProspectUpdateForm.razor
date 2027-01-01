@@ -1,0 +1,98 @@
+@* The website's forms for a Prospect's details and its Susceptibility, as one. Every change is saved at once, so nothing is lost when the app closes. *@
+@inherits DayView
+@inject NavigationManager Navigation
+
+<div class="call-form">
+    <ProblemList Kind="Prospect update" Problems="_problems" />
+    <section class="card">
+        <h2>Details</h2>
+        <p>You can save some now and the rest later.</p>
+        <div class="field">
+            <label for="address">Address</label>
+            <textarea id="address" rows="3" maxlength="@ProspectRules.MaxAddressLength" aria-describedby="address-hint address-error" aria-invalid="@Invalid(nameof(Update.Address))"
+                      @bind:event="oninput" @bind:get="Update.Address" @bind:set="value => SetAsync(() => Update.Address = value)"></textarea>
+            <small id="address-hint">Such as the street and the Eircode. The town is saved already.</small>
+            <FieldProblem Id="address-error" Text="@Problem(nameof(Update.Address))" />
+        </div>
+        <div class="field">
+            <label for="contact">Main Contact</label>
+            <input id="contact" autocomplete="off" maxlength="@CustomerDirectory.MaxNameLength" aria-describedby="contact-hint contact-error" aria-invalid="@Invalid(nameof(Update.MainContact))"
+                   @bind:event="oninput" @bind:get="Update.MainContact" @bind:set="value => SetAsync(() => Update.MainContact = value)" />
+            <small id="contact-hint">The name of the person to deal with.</small>
+            <FieldProblem Id="contact-error" Text="@Problem(nameof(Update.MainContact))" />
+        </div>
+        <div class="field">
+            <label for="type">Location Type</label>
+            <select id="type" aria-describedby="@(Types.Length == 0 ? "type-hint type-error" : "type-error")" aria-invalid="@Invalid(nameof(Update.LocationTypeId))"
+                    @bind:get="Update.LocationTypeId" @bind:set="value => SetAsync(() => Update.LocationTypeId = value)">
+                <option value="">Not chosen</option>
+                @foreach (TypeChoiceDto type in Types)
+                {
+                    <option value="@type.Id">@type.Label</option>
+                }
+            </select>
+            @if (Types.Length == 0)
+            {
+                <small id="type-hint">There are no Location Types to choose. Ask Head Office to add them.</small>
+            }
+            <FieldProblem Id="type-error" Text="@Problem(nameof(Update.LocationTypeId))" />
+        </div>
+    </section>
+    <section class="card">
+        <fieldset class="choices">
+            <legend>Susceptibility: how open are they to buying from us now?</legend>
+            @foreach (string? level in (string?[])[null, .. CapturedProspect.Levels])
+            {
+                <label><input type="radio" name="Susceptibility" id="susceptibility-@(level?.ToLowerInvariant() ?? "same")" value="@level" aria-describedby="susceptibility-error" aria-invalid="@Invalid(nameof(Update.Susceptibility))" checked="@(Update.Susceptibility == level)" @onchange="() => SetAsync(() => Update.Susceptibility = level)" /> @(level ?? "No change")</label>
+            }
+            <FieldProblem Id="susceptibility-error" Text="@Problem(nameof(Update.Susceptibility))" />
+        </fieldset>
+        <div class="field">
+            <label for="why">Why (optional)</label>
+            <textarea id="why" rows="2" maxlength="@ProspectRules.MaxSusceptibilityNotesLength" aria-describedby="why-error" aria-invalid="@Invalid(nameof(Update.SusceptibilityNotes))"
+                      @bind:event="oninput" @bind:get="Update.SusceptibilityNotes" @bind:set="value => SetAsync(() => Update.SusceptibilityNotes = value)"></textarea>
+            <FieldProblem Id="why-error" Text="@Problem(nameof(Update.SusceptibilityNotes))" />
+        </div>
+    </section>
+    <p>What you enter is kept on this tablet as you go.</p>
+    @if (_isDiscarding)
+    {
+        <DeleteQuestion Work="Update" Deleted="@(() => Navigation.NavigateTo($"prospects/{Update.ProspectId}", replace: true))" Keep="() => _isDiscarding = false" />
+    }
+    <div class="actions">
+        <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save changes</button>
+        <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
+    </div>
+</div>
+
+@code {
+    private Dictionary<string, string> _problems = [];
+    private bool _isDiscarding;
+
+    [Parameter, EditorRequired] public CapturedProspectUpdate Update { get; set; } = null!;
+
+    /// <summary>Raised when the rep saved it.</summary>
+    [Parameter, EditorRequired] public EventCallback Saved { get; set; }
+
+    private TypeChoiceDto[] Types => Day.Snapshot!.LocationTypes;
+
+    private string? Problem(string field) => _problems.GetValueOrDefault(field);
+
+    private string? Invalid(string field) => _problems.ContainsKey(field) ? "true" : null;
+
+    private Dictionary<string, string> FindProblems() => Update.FindProblems(Types);
+
+    private Task SetAsync(Action change)
+    {
+        change();
+        _problems = FormProblems.Left(_problems, FindProblems);
+        return Day.ProspectUpdates.KeepAsync(Update);
+    }
+
+    private async Task FinishAsync()
+    {
+        _problems = FindProblems();
+        if (_problems.Count == 0 && await Day.ProspectUpdates.FinishAsync(Update))
+            await Saved.InvokeAsync();
+    }
+}
