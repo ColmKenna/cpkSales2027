@@ -30,6 +30,12 @@ internal sealed record CountableProduct(
     public IReadOnlyList<PriceStep> Breaks { get; init; } = [];
 
     public bool IsOutsideRanges { get; init; }
+
+    /// <summary>The active ranges that it is in.</summary>
+    public IReadOnlyList<int> RangeIds { get; init; } = [];
+
+    /// <summary>Its brands that the rep is a specialist for, wherever that is.</summary>
+    public IReadOnlyList<int> SpecialistBrandIds { get; init; } = [];
 }
 
 /// <summary>One page of products that match a search. Next is the opaque cursor for the following page, or null on the last page.</summary>
@@ -86,6 +92,12 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     private IQueryable<int> AssignedTo(string repId) =>
         db.AssignedRanges.Where(a => a.RepId == repId && !a.Range.IsArchived).Select(a => a.RangeId);
 
+    /// <summary>The brands that the rep is a specialist for now, wherever that is. One can come several times.</summary>
+    private IQueryable<int?> SpecialistBrandsOf(string repId) =>
+        db.SpecialistScopeGroups
+            .Where(scope => scope.Assignment.RepId == repId && scope.Assignment.EndedAtUtc == null && scope.BrandId != null)
+            .Select(scope => scope.BrandId);
+
     /// <summary>
     ///     The products that are outside the rep's ranges: those that are in active ranges, but in none that is assigned
     ///     to the rep. Products in no active range are not among them, and neither are those of a brand that the rep is a
@@ -98,9 +110,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             return db.CatalogItems.Where(item => false);
 
         IQueryable<int> assigned = AssignedTo(repId);
-        IQueryable<int?> brands = db.SpecialistScopeGroups
-            .Where(scope => scope.Assignment.RepId == repId && scope.Assignment.EndedAtUtc == null && scope.BrandId != null)
-            .Select(scope => scope.BrandId);
+        IQueryable<int?> brands = SpecialistBrandsOf(repId);
         return db.CatalogItems.Where(item =>
             assigned.Any() &&
             db.ProductRanges.Any(range => !range.IsArchived && range.Products.Any(link => link.ProductId == item.Id)) &&
@@ -332,6 +342,20 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 .OrderBy(b => b.FromQuantity)
                 .ToListAsync(cancellationToken))
             .ToLookup(b => (b.ProductId, b.Unit), b => new PriceStep(b.FromQuantity, b.Price));
+        ILookup<Guid, int> ranges = (await db.ProductRanges.AsNoTracking()
+                .Where(range => !range.IsArchived)
+                .SelectMany(range => range.Products)
+                .ToListAsync(cancellationToken))
+            .ToLookup(link => link.ProductId, link => link.RangeId);
+        IQueryable<int?> specialistFor = SpecialistBrandsOf(repId);
+        ILookup<Guid, int> brands = (await db.CatalogItems.AsNoTracking()
+                .Where(item => specialistFor.Contains(item.PrimaryBrandId))
+                .Select(item => new { ProductId = item.Id, BrandId = item.PrimaryBrandId!.Value })
+                .Concat(db.AlternativeBrands.AsNoTracking()
+                    .Where(link => specialistFor.Contains(link.BrandId))
+                    .Select(link => new { link.ProductId, link.BrandId }))
+                .ToListAsync(cancellationToken))
+            .ToLookup(link => link.ProductId, link => link.BrandId);
         List<CountableProduct> products = await VisibleTo(repId)
             .OrderBy(item => item.Name)
             .ThenBy(item => item.Sku)
@@ -354,7 +378,12 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 IsOutsideRanges = outside.Any(other => other.Id == item.Id)
             })
             .ToListAsync(cancellationToken);
-        return products.ConvertAll(product => product with { Breaks = [.. breaks[(product.Id, product.Unit)]] });
+        return products.ConvertAll(product => product with
+        {
+            Breaks = [.. breaks[(product.Id, product.Unit)]],
+            RangeIds = [.. ranges[product.Id]],
+            SpecialistBrandIds = [.. brands[product.Id]]
+        });
     }
 
     /// <summary>

@@ -578,6 +578,69 @@ public sealed class OfflineOrderTests : TabletTestBase
     }
 
     [Fact]
+    public async Task Should_NarrowTheProducts_When_TheRepChoosesARangeOrASpecialistBrand()
+    {
+        SnapshotProduct rival = Like("Rival Balm") with { IsOutsideRanges = true, RangeIds = [9], SpecialistBrandIds = [4] };
+        SnapshotProduct gone = Like("Gone Balm") with { RangeIds = [9], Availability = AvailabilityNames.Unavailable };
+        await SignInAsync(day => day.With(1, location => location with { AgreedRangeIds = [8], SpecialistBrandIds = [4] }) with
+        {
+            Products =
+            [
+                .. day.Products.Select(product => product.Id == Days.Cream.Id ? product with { RangeIds = [8, 9] } : product),
+                rival, gone
+            ],
+            Ranges = [new RepRangeDto(8, "Christmas"), new RepRangeDto(9, "Summer") { IsOutside = true }],
+            AgreedRanges = [new SnapshotRange(8, "Christmas", [Days.Cream.Id])],
+            SpecialistBrands = [new RepBrandDto(4, "Aveda"), new RepBrandDto(5, "Elsewhere")]
+        });
+        await StartOrderAsync();
+        Assert.Equal(["Your Ranges", "Outside your ranges"], Groups());
+        Assert.Equal(["All products", "Aveda"], Options("#product-brand"));
+
+        // What is outside the rep's Ranges is found too, but not what is off sale. The Agreed Range still comes first.
+        await _screen.Find("#product-range").ChangeAsync("9");
+        Assert.Equal(["Hand Cream", "Rival Balm"], Listed("#products"));
+        Assert.Equal(["Hand Cream"], Listed("#agreed-8"));
+        Assert.DoesNotContain("These are the products", Text("#products"));
+        await _screen.Find("#product-brand").ChangeAsync("4");
+        Assert.Equal(["Rival Balm"], Listed("#products"));
+        await _screen.Find("#product-range").ChangeAsync("8");
+        Assert.Equal("There are no products here", Text("#products [role=status]"));
+        await _screen.Find("#product-range").ChangeAsync("");
+        Assert.Equal(["Rival Balm"], Listed("#products"));
+
+        // A brand that the rep is no longer there for after a Sync doesn't keep narrowing the list unseen.
+        Func<string, RepSnapshot> before = _tablet.Day;
+        _tablet.Day = rep => before(rep).With(1, location => location with { SpecialistBrandIds = [] });
+        await SyncAsync();
+        Assert.Empty(_screen.FindAll("#product-brand"));
+        Assert.Contains("Gauze Roll", Listed("#products"));
+
+        // The rep is a Specialist at one Location only, and trying out prices has neither filter.
+        await StartOrderAsync(3);
+        Assert.Single(_screen.FindAll("#product-range"));
+        Assert.Empty(_screen.FindAll("#product-brand"));
+        await GoAsync("locations/1/prices");
+        Assert.Empty(_screen.FindAll("#product-range, #product-brand"));
+
+        string[] Groups() => [.. _screen.FindAll("#product-range optgroup").Select(group => group.GetAttribute("label")!)];
+    }
+
+    [Fact]
+    public async Task Should_OfferNoRanges_When_TheDayIsFromAnOlderApp()
+    {
+        await SignInAsync(day => day);
+        await StartOrderAsync();
+        Assert.Empty(_screen.FindAll("#product-range"));
+
+        // Without Ranges of their own, a rep has them all, so they are one list.
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(Days.Cream, product => product with { RangeIds = [8] });
+        await SyncAsync();
+        Assert.Equal(["All products", "Christmas", "Summer"], Options("#product-range"));
+        Assert.Empty(_screen.FindAll("#product-range optgroup"));
+    }
+
+    [Fact]
     public async Task Should_ListTheAgreedRangesFirst_When_TheLocationIsABranch()
     {
         await SignInAsync(day => day.With(1, location => location with { AgreedRangeIds = [6, 5] }) with
@@ -620,6 +683,9 @@ public sealed class OfflineOrderTests : TabletTestBase
 
     private static SnapshotProduct Like(string name) =>
         Days.Gauze with { Id = Guid.NewGuid(), Sku = name.ToUpperInvariant(), Name = name };
+
+    private string[] Options(string select) =>
+        [.. _screen.FindAll($"{select} option").Select(option => option.TextContent)];
 
     private string[] Listed(string selector) =>
         [.. _screen.FindAll($"{selector} li strong:first-child").Select(name => name.TextContent)];

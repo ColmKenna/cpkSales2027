@@ -35,12 +35,12 @@
     internal const int Step = 20;
 
     private int _shown = Step;
-    private (string?, int?) _listed;
+    private ProductFilter? _listed;
 
     [Parameter, EditorRequired] public SnapshotProduct[] Items { get; set; } = [];
 
-    /// <summary>What the rep searched for. Another search starts with the first products again.</summary>
-    [Parameter, EditorRequired] public (string? Words, int? CategoryId) Search { get; set; }
+    /// <summary>What they match. Another one starts with the first products again.</summary>
+    [Parameter, EditorRequired] public ProductFilter Filter { get; set; } = null!;
 
     [Parameter, EditorRequired] public RenderFragment<SnapshotProduct> ChildContent { get; set; } = null!;
 
@@ -55,8 +55,8 @@
 
     protected override void OnParametersSet()
     {
-        if (_listed != Search)
-            (_listed, _shown) = (Search, Step);
+        if (_listed != Filter)
+            (_listed, _shown) = (Filter, Step);
     }
 
     internal static string Count(int count) => count == 1 ? "1 product" : $"{count} products";

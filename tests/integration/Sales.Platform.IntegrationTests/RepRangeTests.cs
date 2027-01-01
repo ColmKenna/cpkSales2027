@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Tablet::Sales.Tablet.Core.Day;
+using Tablet::Sales.Tablet.Core.Orders;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -72,6 +73,7 @@ public sealed class RepRangeTests(StaffSite site) : IClassFixture<StaffSite>
         RepSnapshot day = await site.DownloadAsync(rep);
         Assert.Equal(
             [products[1]], day.SearchProducts(word, null).Where(product => product.IsOutsideRanges).Select(p => p.Id));
+        Assert.Equal([products[1]], new ProductFilter(word, RangeId: winter).Find(day).Select(product => product.Id));
 
         // Ticking none gives the rep every Range again.
         using HttpResponseMessage cleared = await PostAsync(

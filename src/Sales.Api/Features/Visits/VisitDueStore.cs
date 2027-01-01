@@ -62,7 +62,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         await UpdateBatchAsync([locationId], cancellationToken) != 0;
 
     private readonly record struct DisplacedDay(
-        DateOnly Day, DateTimeOffset? SetAtUtc, int? SequenceNumber, int? Minutes);
+        DateOnly Day, DateTimeOffset? SetAtUtc, int? SequenceNumber, DateTimeOffset? SequencedAtUtc, int? Minutes);
 
     private async Task<int> UpdateBatchAsync(int[] locationIds, CancellationToken cancellationToken)
     {
@@ -155,7 +155,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
         foreach (VisitDue due in changes.Unwanted)
             if (due.ScheduledOn is { } day && day >= today && !byOthers.Contains(due.Id))
                 displaced.Add((changes.LocationId,
-                    new DisplacedDay(day, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes)));
+                    new DisplacedDay(day, due.ScheduledAtUtc, due.SequenceNumber, due.SequencedAtUtc, due.Minutes)));
 
         foreach ((VisitDue due, DateOnly endsOn) in changes.Resized)
         {
@@ -168,7 +168,7 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             {
                 if (day >= today && !byOthers.Contains(due.Id))
                     displaced.Add((changes.LocationId,
-                        new DisplacedDay(day, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes)));
+                        new DisplacedDay(day, due.ScheduledAtUtc, due.SequenceNumber, due.SequencedAtUtc, due.Minutes)));
                 (due.ScheduledOn, due.Minutes) = (null, null);
             }
         }
@@ -224,8 +224,8 @@ internal sealed class VisitDueStore(OrderingDbContext db, TimeProvider timeProvi
             if (db.VisitDues.Local.SingleOrDefault(due =>
                     due.LocationId == locationId && due.StartsOn <= planned.Day && due.PeriodEndsOn >= planned.Day &&
                     due.NeedsDay(today) && !byOthers.Contains(due.Id)) is { } due)
-                (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber, due.Minutes) =
-                    (planned.Day, planned.SetAtUtc, planned.SequenceNumber, planned.Minutes);
+                (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber, due.SequencedAtUtc, due.Minutes) =
+                    (planned.Day, planned.SetAtUtc, planned.SequenceNumber, planned.SequencedAtUtc, planned.Minutes);
     }
 
     /// <param name="Unwanted">Visits that are not overdue and don't belong to the location's periods any more.</param>

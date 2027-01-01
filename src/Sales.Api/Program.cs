@@ -204,6 +204,7 @@ rep.MapRepPerformanceEndpoints();
 rep.MapSnapshotEndpoints();
 rep.MapCapturedOrderEndpoints();
 rep.MapCapturedMoveEndpoints();
+rep.MapCapturedSequenceEndpoints();
 rep.MapBranchOrderHandoverEndpoints();
 rep.MapCapturedInvitationEndpoints();
 rep.MapCustomerAccess(manager: false);

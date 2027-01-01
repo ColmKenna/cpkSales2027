@@ -228,6 +228,80 @@ public sealed class SnapshotStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Should_SayWhatTheOrderPadCanBeNarrowedTo_When_TheRepIsASpecialist()
+    {
+        int arklow = await _geography.AddTownAsync("Arklow");
+        County wicklow = await _db.Counties.AsNoTracking().SingleAsync();
+        int bray = (await _geography.AddAsync("Bray", wicklow.RegionId, wicklow.Id)).Place!.Id;
+        var customers = new CustomerStore(_db);
+        int customer = (await customers.AddAsync("Murphy Group"))!.Id;
+        int here = (await customers.AddLocationAsync(customer, "Shop here", arklow)).Location!.Id;
+        int there = (await customers.AddLocationAsync(customer, "Shop there", bray)).Location!.Id;
+        foreach (int town in new[] { arklow, bray })
+            Assert.Equal(AssignStatus.Assigned, await _coverage.AssignAsync(
+                new PlaceKey(CoverageLevel.Town, town), Colm, "manager", [new ExpectedMove(null, 1)]));
+
+        Brand first = new() { Name = "Aveda", NormalizedName = "AVEDA" };
+        Brand second = new() { Name = "Zest", NormalizedName = "ZEST" };
+        Brand hidden = new() { Name = "Hidden", NormalizedName = "HIDDEN" };
+        Brand ended = new() { Name = "Ended", NormalizedName = "ENDED" };
+        _db.Brands.AddRange(first, second, hidden, ended);
+        var group = new RestrictionGroup { Name = "Private", NormalizedName = "PRIVATE" };
+        _db.RestrictionGroups.Add(group);
+        await _db.SaveChangesAsync();
+
+        var catalog = new CatalogStore(_db, _clock);
+        Guid balm = (await catalog.TryAddAsync("PAD-1", "Balm", 1m)).Item!.Id;
+        Guid soap = (await catalog.TryAddAsync("PAD-2", "Soap", 1m)).Item!.Id;
+        Guid secret = (await catalog.TryAddAsync("PAD-3", "Secret", 1m)).Item!.Id;
+        await _db.CatalogItems.Where(item => item.Id == balm)
+            .ExecuteUpdateAsync(item => item.SetProperty(row => row.PrimaryBrandId, first.Id));
+        await _db.CatalogItems.Where(item => item.Id == soap)
+            .ExecuteUpdateAsync(item => item.SetProperty(row => row.PrimaryBrandId, ended.Id));
+        await _db.CatalogItems.Where(item => item.Id == secret)
+            .ExecuteUpdateAsync(item => item.SetProperty(row => row.PrimaryBrandId, hidden.Id));
+        await new ProductStore(_db, _clock).SetRestrictionGroupAsync(secret, group.Id);
+        _db.AlternativeBrands.Add(new AlternativeBrand { ProductId = balm, BrandId = second.Id });
+        var ranges = new ProductRangeStore(_db);
+        int everyday = (await ranges.CreateAsync("Everyday", new HashSet<Guid> { balm, soap })).Range!.Id;
+        int old = (await ranges.CreateAsync("Old", new HashSet<Guid> { balm })).Range!.Id;
+        await _db.ProductRanges.Where(range => range.Id == old)
+            .ExecuteUpdateAsync(range => range.SetProperty(row => row.IsArchived, true));
+
+        // Two groups match the same shop for one brand, and one brand is for the other town only.
+        _db.SpecialistAssignments.AddRange(
+            new SpecialistAssignment
+            {
+                RepId = Colm.Id, AssignedAtUtc = Morning, AssignedById = "manager",
+                Groups =
+                [
+                    new SpecialistScopeGroup { BrandId = second.Id, TownId = arklow },
+                    new SpecialistScopeGroup { BrandId = second.Id, CustomerId = customer },
+                    new SpecialistScopeGroup { BrandId = first.Id, TownId = arklow },
+                    new SpecialistScopeGroup { BrandId = hidden.Id, TownId = arklow }
+                ]
+            },
+            new SpecialistAssignment
+            {
+                RepId = Colm.Id, AssignedAtUtc = Morning.AddDays(-2), AssignedById = "manager",
+                EndedAtUtc = Morning.AddDays(-1), Groups = [new SpecialistScopeGroup { BrandId = ended.Id, TownId = arklow }]
+            });
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+
+        SnapshotContent content = await CreateSnapshotStore().TakeAsync(Colm);
+
+        Dictionary<Guid, CountableProduct> products = content.Products.ToDictionary(product => product.Id);
+        Assert.Equal([everyday], products[balm].RangeIds);
+        Assert.Equal([everyday], products[soap].RangeIds);
+        Assert.Equal([first.Id, second.Id], products[balm].SpecialistBrandIds.Order());
+        Assert.Empty(products[soap].SpecialistBrandIds);
+        Assert.Equal(["Aveda", "Zest"], content.SpecialistBrands.Select(brand => brand.Name).Order());
+        Assert.Equal([first.Id, second.Id], content.Locations.Single(shop => shop.Match.Id == here).SpecialistBrandIds);
+        Assert.Equal([second.Id], content.Locations.Single(shop => shop.Match.Id == there).SpecialistBrandIds);
+    }
+
+    [Fact]
     public async Task Should_SkipReplacementRead_When_NoProductsAreLeaving()
     {
         await _db.CatalogItems.ExecuteUpdateAsync(items =>

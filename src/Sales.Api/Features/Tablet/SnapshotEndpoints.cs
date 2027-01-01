@@ -19,6 +19,7 @@ internal static class SnapshotEndpoints
         services.AddSingleton<SnapshotReader>();
         services.AddScoped<CapturedOrderStore>();
         services.AddScoped<CapturedMoveStore>();
+        services.AddScoped<CapturedSequenceStore>();
         services.AddScoped<BranchOrderHandoverStore>();
         return services;
     }

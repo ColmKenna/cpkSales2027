@@ -144,6 +144,14 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             File.WriteAllText(file, "{");
     }
 
+    /// <summary>Lets the app save nothing more of a kind, as when the tablet is full.</summary>
+    public void FillUp(string folder)
+    {
+        string path = Path.Combine(_folder, folder);
+        Directory.Delete(path, recursive: true);
+        File.WriteAllText(path, "");
+    }
+
     public string[] Files(string folder) =>
         Directory.GetFiles(Path.Combine(_folder, folder), "*", SearchOption.AllDirectories);
 
@@ -235,7 +243,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                 return answer;
             case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
                 return await SaveOrderAsync(request, cancellationToken);
-            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions" or "visit-moves"
+            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions" or "visit-moves" or "sequence"
                 or "captured-branch-orders":
                 return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
             case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):

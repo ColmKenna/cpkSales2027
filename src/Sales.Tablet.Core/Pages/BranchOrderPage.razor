@@ -153,7 +153,7 @@ else
                 {
                     <p class="field-validation-error" role="alert">An order can have up to @CallLimits.MaxOrderLines products.</p>
                 }
-                <ProductFinder Id="product" OrderFor="location">
+                <ProductFinder Id="product" OrderFor="location" IsForBranches="true">
                     <Details Context="product">
                         @Describe((prices, product.Id))
                     </Details>

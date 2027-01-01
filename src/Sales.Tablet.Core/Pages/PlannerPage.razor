@@ -13,6 +13,10 @@
 @if (_message is not null && _announcedOn == Day.Snapshot)
 {
     <div class="alert alert-success" role="status">@_message @(Day.Moves.Unsent.Any() ? "It is saved on this tablet, and goes at your next Sync." : null)</div>
+    @if (_moved is { From: { } from, To: { } to })
+    {
+        <MoveTown @key="_moved" TownId="_moved.TownId" From="from" To="to" Finished="FinishTownAsync" />
+    }
 }
 @if (planner.Conflicts.Length > 0)
 {
@@ -98,11 +102,20 @@
     /// <summary>The snapshot when the message was true. After a Sync, the office can have another version.</summary>
     private RepSnapshot? _announcedOn;
 
-    private async Task AnnounceAsync(string message)
+    /// <summary>The visit that has just moved, until the rep has said what becomes of the others in its town.</summary>
+    private VisitMoved? _moved;
+
+    private async Task AnnounceAsync(VisitMoved moved)
     {
-        (_message, _announcedOn) = (message, Day.Snapshot);
+        (_message, _moved, _announcedOn) = (moved.Text, moved, Day.Snapshot);
 
         // What had the focus is somewhere else on the page now.
+        await _heading.FocusAsync();
+    }
+
+    private async Task FinishTownAsync(string? message)
+    {
+        (_message, _moved) = (message ?? _message, null);
         await _heading.FocusAsync();
     }
 }

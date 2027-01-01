@@ -1,0 +1,35 @@
+@page "/sequences/{Id:guid}"
+@inherits DayView
+
+@if (Day.Sequences.Find(Id) is not { } sequence)
+{
+    <ScreenHeading Text="Visit sequence not on this tablet" />
+    <p>A sequence stays here for a week after it was sent. <a href="">See your visits for today</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <span aria-current="page">@sequence.Title</span>
+    </nav>
+    <ScreenHeading Text="@sequence.Title" />
+    <WorkActions @key="sequence.Id" Work="sequence" />
+    <section class="card">
+        <h2>Details</h2>
+        <ol>
+            @foreach (SequencedStop stop in sequence.Stops)
+            {
+                <li><LocationLink Id="stop.LocationId" Name="@stop.Name" />, @stop.Town</li>
+            }
+        </ol>
+        <p>Chosen @WorkText.Format(sequence.SavedAt ?? sequence.StartedAt)</p>
+        @if (sequence.CanDelete)
+        {
+            <p>To choose another sequence, move a visit up or down on <a href="">Home</a>. Delete this to go back to the sequence of your last Sync.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

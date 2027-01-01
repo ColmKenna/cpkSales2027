@@ -1,0 +1,100 @@
+@* The visits of today in the rep's sequence, with buttons that change it, as on the website's Home. *@
+@inherits DayView
+
+@{
+    PlannedLocationDto[] stops = [.. Planner.On(Day.Today)];
+}
+@if (stops.Length > 1)
+{
+    <p>Use Move up and Move down to choose your visit sequence.</p>
+}
+@if (_problem is not null)
+{
+    <div class="alert alert-error" role="alert">@_problem</div>
+}
+@if (_message is not null && _announcedOn == Day.Snapshot)
+{
+    <div class="alert alert-success" id="visit-moved" role="status">@_message It is saved on this tablet, and goes at your next Sync.</div>
+}
+@foreach (TownStop<PlannedLocationDto> town in TownStops.Of(stops, stop => stop.Location.Town))
+{
+    <h3>@town.Town.Name, @town.Town.County</h3>
+    <ol class="visits" role="list">
+        @foreach ((int i, PlannedLocationDto stop) in town.Visits.Index())
+        {
+            int number = town.FirstNumber + i;
+            RenderFragment? buttons = stops.Length > 1 && stop.CanMove(Day.Today) ? Buttons(stop, number, stops.Length) : null;
+            if (Known is not null && Array.Find(Known.Visits, visit => visit.Stop == stop.Stop) is { } visit)
+            {
+                <li @key="stop.Stop">
+                    @(number). <LocationLink Id="visit.LocationId" Name="@visit.Location" />
+                    <TodaysVisitDetails Visit="visit" Date="Known.Date" Now="Day.Today" />
+                    @buttons
+                </li>
+            }
+            else
+            {
+                <PlannedStop @key="stop.Stop" Planner="Planner" Stop="stop" On="Day.Today" Number="number">@buttons</PlannedStop>
+            }
+        }
+    </ol>
+}
+
+@code {
+    private readonly Dictionary<(VisitStopDto Stop, bool IsUp), ElementReference> _buttons = [];
+    private string? _message, _problem;
+
+    /// <summary>The snapshot when the message was true. After a Sync, the website's sequence can be another one.</summary>
+    private RepSnapshot? _announcedOn;
+
+    /// <summary>The button to put the focus on, because the browser takes it away from one that moves.</summary>
+    private (VisitStopDto Stop, bool IsUp)? _focus;
+
+    [Parameter, EditorRequired] public PlannerDto Planner { get; set; } = null!;
+
+    /// <summary>What the last Sync said about today, or null when it was before today.</summary>
+    [Parameter] public RepDayDto? Known { get; set; }
+
+    private RenderFragment Buttons(PlannedLocationDto stop, int number, int count) =>
+        @<div class="actions">
+            <button type="button" class="btn btn-secondary" aria-label="Move up @stop.Name" disabled="@(number == 1)"
+                    @ref="_buttons[(stop.Stop, true)]" @onclick="() => MoveAsync(stop.Stop, isUp: true)">Move up</button>
+            <button type="button" class="btn btn-secondary" aria-label="Move down @stop.Name" disabled="@(number == count)"
+                    @ref="_buttons[(stop.Stop, false)]" @onclick="() => MoveAsync(stop.Stop, isUp: false)">Move down</button>
+        </div>;
+
+    private async Task MoveAsync(VisitStopDto stop, bool isUp)
+    {
+        (_message, _problem) = (null, null);
+        if (Day is not { Snapshot: { } snapshot, Planner: { } planner })
+            return;
+
+        // The page can be open since yesterday, and then shows today's visits now.
+        DateOnly today = Day.Today;
+        PlannedLocationDto[] stops = [.. planner.On(today)];
+        int from = Array.FindIndex(stops, row => row.Stop == stop), to = from + (isUp ? -1 : 1);
+        if (from < 0 || to < 0 || to >= stops.Length)
+            return;
+
+        (stops[from], stops[to]) = (stops[to], stops[from]);
+        if (!await Day.Sequences.SaveAsync(snapshot, today, stops))
+        {
+            _problem = "The sequence is not saved. The tablet may be full. Free some space and move the visit again.";
+            return;
+        }
+
+        (_message, _announcedOn) = ($"{stops[to].Name} is now visit {to + 1} of {stops.Length}.", snapshot);
+
+        // At either end only the other button works.
+        _focus = (stop, isUp ? to > 0 : to == stops.Length - 1);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focus is not { } focus || !_buttons.TryGetValue(focus, out ElementReference button))
+            return;
+
+        _focus = null;
+        await button.FocusAsync();
+    }
+}

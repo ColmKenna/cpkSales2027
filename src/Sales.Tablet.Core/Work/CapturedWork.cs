@@ -116,7 +116,7 @@ public abstract class CapturedWork
 
     /// <summary>What a rep can record here, in the order in which it is counted.</summary>
     private static readonly string[] Kinds =
-        ["Call", "Order", "Multi-branch order", "Lead", "Prospect", "Position", "Visit move", "Invitation"];
+        ["Call", "Order", "Multi-branch order", "Lead", "Prospect", "Position", "Visit move", "Visit sequence", "Invitation"];
 
     /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>
     internal static string Count(IEnumerable<CapturedWork> work) =>

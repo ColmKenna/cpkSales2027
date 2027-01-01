@@ -35,8 +35,8 @@ public sealed record UploadResult(
 /// <summary>What the server answers when it has something that the rep recorded.</summary>
 /// <param name="Changes">
 ///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
-///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled or CannotInvite. It was
-///     saved all the same.
+///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled, CannotInvite,
+///     SequencedLater or DayPassed. It was saved all the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
@@ -64,6 +64,8 @@ public sealed record SentWork(int Id, string[] Changes)
         "LeadSettled" => "The Lead had been closed or converted already, or never arrived. The Prospect is saved without it.",
         "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
         "VisitMovedLater" => "You chose another day for this visit on the website after this, so that one counts.",
+        "SequencedLater" => "You chose another sequence on the website after this, so that one counts.",
+        "DayPassed" => "The day had passed when this was sent, so it changed nothing.",
         "OrderMerged" => "You had a multi-branch order for this chain on the website already, so this one was added to it. For a product that is on both, the quantities from this tablet count for the branches here. Check it on the website before you save the Draft Orders.",
         "BranchesLeft" => "Some of these branches have been closed for good or have left the chain. They get no Draft Order.",
         "RequestSettled" => "The customer's request had been answered already, so no other invitation was sent.",

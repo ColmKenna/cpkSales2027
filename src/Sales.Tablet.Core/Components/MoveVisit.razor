@@ -66,7 +66,7 @@ else
     [Parameter] public DateOnly? From { get; set; }
 
     /// <summary>Says what became of the visit, because it is then somewhere else on the page.</summary>
-    [Parameter] public EventCallback<string> Moved { get; set; }
+    [Parameter] public EventCallback<VisitMoved> Moved { get; set; }
 
     private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -89,14 +89,14 @@ else
     private async Task SaveAsync(DateOnly? day)
     {
         (_late, _problem) = (null, null);
-        string name = Stop.Name;
+        (string name, int townId) = (Stop.Name, Stop.Location.Town.Id);
         if (Day.Snapshot?.FindLocation(Stop.Location.Id) is not { } location)
             return;
 
         if (await Day.Moves.MoveAsync(Day.Snapshot, Day.Today, location, Stop.Stop, From, day))
-            await Moved.InvokeAsync(day is { } on
-                ? $"{name} is on {VisitDueDto.Name(on)} now."
-                : $"{name} has no day now.");
+            await Moved.InvokeAsync(new VisitMoved(
+                day is { } on ? $"{name} is on {VisitDueDto.Name(on)} now." : $"{name} has no day now.",
+                townId, From, day));
         else
             _problem = "The move is not saved. The tablet may be full. Free some space and move the visit again.";
     }
