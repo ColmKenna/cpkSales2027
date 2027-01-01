@@ -5,6 +5,7 @@ using Sales.Api.Features.Tablet;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.NotSupplied;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
@@ -63,6 +64,18 @@ public sealed record RepSnapshot(
 
     /// <summary>The Location Types that a Prospect can have, by name.</summary>
     public TypeChoiceDto[] LocationTypes { get; init; } = [];
+
+    /// <summary>
+    ///     The Orders that lost products at their cut-off and that the rep tells the customer about, latest cut-off first. What
+    ///     they said here since is in <see cref="TabletDay.NotSupplied" />. A day saved by an older app has none.
+    /// </summary>
+    public NotSuppliedOrderDto[] NotSupplied { get; init; } = [];
+
+    /// <summary>
+    ///     The rep's Cycle End Digest. What they decided here since is in <see cref="TabletDay.CycleEnd" />. Null in a day
+    ///     saved by an older app.
+    /// </summary>
+    public CycleEndDigestDto? CycleEnd { get; init; }
 
     /// <summary>
     ///     The Ranges that a list of products can be narrowed to. In a day saved by an older app, the products don't say
@@ -211,7 +224,10 @@ public sealed record SnapshotLocation(
     /// <summary>Null while nobody has entered it, and in a day saved by an older app.</summary>
     public string? Address { get; init; }
 
-    /// <summary>When it is closed for a while, as at the last Sync, or null. See <see cref="DescribeClosure" />.</summary>
+    /// <summary>
+    ///     When it is closed for a while, as at the last Sync, or null. What the rep entered here since is in
+    ///     <see cref="TabletDay.FindClosure" />.
+    /// </summary>
     public ClosedDaysDto? Closure { get; init; }
 
     /// <summary>Those of the snapshot's Agreed Ranges that the chain of a branch has, oldest first.</summary>
@@ -228,9 +244,6 @@ public sealed record SnapshotLocation(
 
     /// <summary>Its page in the app. One that stands in for a Prospect has that one's.</summary>
     [JsonIgnore] public string Page => Match.Id == 0 ? $"prospects/{ProspectId}" : $"locations/{Match.Id}";
-
-    /// <summary>Such as "Closed until 14 Oct 2026". Null when no closure is known, or once it has ended.</summary>
-    public string? DescribeClosure(DateOnly today) => Closure is { } days && days.EndsOn >= today ? days.Describe(today) : null;
 
     /// <summary>
     ///     Says how far a reading is from where the location should be, or returns null when it is close enough or nobody
@@ -378,12 +391,20 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(PositionUpload))]
 [JsonSerializable(typeof(CapturedMove))]
 [JsonSerializable(typeof(MoveUpload))]
+[JsonSerializable(typeof(CapturedClosure))]
+[JsonSerializable(typeof(ClosureUpload))]
+[JsonSerializable(typeof(CapturedDuration))]
+[JsonSerializable(typeof(DurationUpload))]
+[JsonSerializable(typeof(CapturedDecision))]
+[JsonSerializable(typeof(DecisionUpload))]
 [JsonSerializable(typeof(CapturedSequence))]
 [JsonSerializable(typeof(SequenceUpload))]
 [JsonSerializable(typeof(CapturedBranchOrder))]
 [JsonSerializable(typeof(BranchOrderUpload))]
 [JsonSerializable(typeof(CapturedInvitation))]
 [JsonSerializable(typeof(InvitationUpload))]
+[JsonSerializable(typeof(CapturedAnswer))]
+[JsonSerializable(typeof(AnswerUpload))]
 [JsonSerializable(typeof(RequestList))]
 [JsonSerializable(typeof(SentWork))]
 [JsonSerializable(typeof(ReminderTimes))]

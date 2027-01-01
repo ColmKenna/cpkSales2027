@@ -36,8 +36,8 @@ public sealed record UploadResult(
 /// <param name="Changes">
 ///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
 ///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled, CannotInvite,
-///     SequencedLater, DayPassed, LeadFollowedUp, ProspectClosed, ProspectConverted, DetailsKept or RatedLater. It was saved all
-///     the same.
+///     SequencedLater, DayPassed, LeadFollowedUp, ProspectClosed, ProspectConverted, DetailsKept, RatedLater, ToldLater,
+///     ClosureChanged or MinutesChanged. It was saved all the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
@@ -64,7 +64,11 @@ public sealed record SentWork(int Id, string[] Changes)
     {
         "LocationReassigned" when kind == "Multi-branch order" => "This Location was no longer yours when the Multi-branch order was sent, so you can't open it on the website. It is saved there in case you get the Location back. Ask your Sales Manager who takes the order now.",
         "LocationReassigned" => $"This Location was no longer yours when the {kind} was sent. The {kind} is saved all the same.",
+        "LocationClosed" when kind == "Temporary closure" => "Head Office had closed this Location for good when the Temporary closure was sent, so it changed nothing.",
         "LocationClosed" => $"Head Office had closed this Location for good when the {kind} was sent.",
+        "VisitSettled" when kind == "Visit duration" => "The visit had been made, missed or given to someone else already, so its minutes did not change.",
+        "VisitSettled" when kind == "Visit decision" => "Something else had happened to the visit by then, such as a Call or a later due date, so this changed nothing. See the Cycle End Digest for what counts now.",
+        "MinutesChanged" => "The visit had other minutes by then than at your last Sync, so this changed nothing. See your planner for what counts now.",
         "VisitSettled" when kind == "Visit move" => "The visit had been made or missed already, so it did not move.",
         "VisitSettled" => "The one-off or campaign visit had been made, missed or cancelled already, so this Call did not complete it.",
         "OverFreeAllowance" => "With this Order you have given more free of charge this month than you may, because something else used your allowance since your Sync. The Order is saved all the same. Tell your Sales Manager.",
@@ -76,6 +80,8 @@ public sealed record SentWork(int Id, string[] Changes)
         "ProspectConverted" => "The Prospect had become a customer, so only details that were missing were added. Ask Head Office to change the others.",
         "DetailsKept" => "Some of these details had been changed since your last Sync, so those stay as they are now. Check them in the app or on the website.",
         "RatedLater" => "You chose another Susceptibility on the website after this, so that one counts. This one is kept with its date.",
+        "ToldLater" => "You said on the website after this that you told the customer, so that counts.",
+        "ClosureChanged" => "Someone had changed or ended this Location's temporary closure since your last Sync, so this changed nothing. See the Location for what counts now.",
         "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
         "VisitMovedLater" => "You chose another day for this visit on the website after this, so that one counts.",
         "SequencedLater" => "You chose another sequence on the website after this, so that one counts.",

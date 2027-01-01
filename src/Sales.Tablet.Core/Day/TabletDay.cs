@@ -4,6 +4,7 @@ using System.Globalization;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.NotSupplied;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
@@ -47,10 +48,14 @@ public sealed class TabletDay(
     ProspectBook prospects,
     ProspectUpdateBook prospectUpdates,
     PositionBook positions,
+    ClosureBook closures,
+    DurationBook durations,
+    DecisionBook decisions,
     MoveBook moves,
     SequenceBook sequences,
     BranchOrderBook branchOrders,
     InvitationBook invitations,
+    AnswerBook answers,
     RequestLists requests,
     TimeProvider timeProvider)
 {
@@ -60,18 +65,22 @@ public sealed class TabletDay(
 
     // Everything that the rep records here.
     private readonly WorkBook[] _books =
-        [moves, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates, positions, invitations];
+    [
+        moves, closures, durations, decisions, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects,
+        prospectUpdates, positions, invitations, answers
+    ];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
     // that an Order was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that
-    // completes it, and before the sequence of that day. What the rep did with a Lead goes before the Prospect that it
-    // became: they share a queue. A Prospect goes before the Calls and Orders there.
+    // completes it, and before the sequence of that day. A Prospect goes before the Calls and Orders there. Within a stage,
+    // what shares a queue goes in the order in which the rep saved it: what they did with a Lead before the Prospect that it
+    // became, and a Location's closures among what they planned there.
     private readonly WorkBook[][] _stages =
     [
-        [moves, leads],
+        [moves, closures, durations, decisions, leads],
         [leadUpdates, prospects],
         [sequences, calls, prospectUpdates],
-        [orders, branchOrders, positions, invitations]
+        [orders, branchOrders, positions, invitations, answers]
     ];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
@@ -161,6 +170,83 @@ public sealed class TabletDay(
     /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
     public MoveBook Moves => moves;
 
+    /// <summary>How long visits take, as the rep entered it here. It is empty while the day is closed.</summary>
+    public DurationBook Durations => durations;
+
+    /// <summary>What the rep decided here about visits that nobody made in time. It is empty while the day is closed.</summary>
+    public DecisionBook Decisions => decisions;
+
+    /// <summary>
+    ///     The Cycle End Digest of the last Sync, as it is after what the rep decided and moved here since. A Call that they
+    ///     recorded here takes the visits that it makes out of it. Null while the day is closed, and in one that an older app
+    ///     saved.
+    /// </summary>
+    public CycleEndDigestDto? CycleEnd
+    {
+        get
+        {
+            if (Snapshot is not { CycleEnd: { } digest } snapshot)
+                return null;
+
+            CapturedCall[] visited = [.. calls.All.Where(call => call.IsVisit && call.IsAheadOf(snapshot))];
+            ILookup<int, PlannedVisitDto> planned =
+                Planner!.Locations.SelectMany(stop => stop.Visits).ToLookup(visit => visit.Id);
+            EndedVisitDto[] visits =
+            [
+                .. digest.Waiting.Concat(digest.Decided)
+                    .Where(visit => !Array.Exists(visited, call => call.Completes(visit)))
+                    .OrderBy(visit => visit.EndsOn)
+                    .Select(visit => decisions.Apply(visit, snapshot) is var decided && decided.IsMissed
+                        ? decided with { ScheduledOn = null }
+                        : decided with { ScheduledOn = FindDay(decided) })
+            ];
+            return new CycleEndDigestDto(
+                Today,
+                digest.Day,
+                [.. visits.Where(visit => visit.Decision is null)],
+                [.. visits.Where(visit => visit.Decision is not null)]);
+
+            // The planner has every visit but those that are on a later day than it goes to.
+            DateOnly? FindDay(EndedVisitDto visit) =>
+                planned[visit.Id].FirstOrDefault() is { } found
+                    ? found.ScheduledOn >= Today ? found.ScheduledOn : null
+                    : visit.ScheduledOn;
+        }
+    }
+
+    /// <summary>Whether the rep marked a visit as missed here, so that the lists leave it out.</summary>
+    internal bool IsMissed(int locationId, VisitDueDto due) => decisions.IsMissed(Snapshot!, locationId, due);
+
+    /// <summary>The temporary closures that the rep entered here. It is empty while the day is closed.</summary>
+    public ClosureBook Closures => closures;
+
+    /// <summary>
+    ///     Finds when a Location is closed for a while, now or later, with what the rep entered here since the last Sync. Null
+    ///     when it isn't.
+    /// </summary>
+    public ClosedDaysDto? FindClosure(SnapshotLocation location) =>
+        closures.Find(Snapshot!, Today, location.Match.Id, location.Closure);
+
+    /// <summary>Finds the chain of a Master Location, with the closures that the rep entered here. Null at any other.</summary>
+    internal SnapshotChain? FindChain(SnapshotLocation location) => location.Chain is { } chain
+        ? chain with
+        {
+            Branches =
+            [
+                .. chain.Branches.Select(branch => branch with
+                {
+                    Closure = closures.Find(Snapshot!, Today, branch.Id, branch.Closure)
+                })
+            ]
+        }
+        : null;
+
+    /// <summary>Saves when a Location is closed. See <see cref="ClosureBook.SaveAsync" />.</summary>
+    /// <param name="days">Null when it is open again, or won't close after all.</param>
+    internal Task<bool> SetClosureAsync(SnapshotLocation location, ClosedDaysDto? days) => closures.SaveAsync(
+        Snapshot!, Today, location, days,
+        moves.Unsent.Where(move => move.LocationId == location.Match.Id).Max(move => move.SavedAt));
+
     /// <summary>The sequences that the rep chose here. It is empty while the day is closed.</summary>
     public SequenceBook Sequences => sequences;
 
@@ -169,6 +255,21 @@ public sealed class TabletDay(
 
     /// <summary>The invitations that the rep approved here. It is empty while the day is closed.</summary>
     public InvitationBook Invitations => invitations;
+
+    /// <summary>What the rep said about Orders that lost products. It is empty while the day is closed.</summary>
+    public AnswerBook Answers => answers;
+
+    /// <summary>
+    ///     The Orders that lost products at their cut-off, latest cut-off first: those that the rep has not told the customer
+    ///     about, and those that they told them about today. A Call that they recorded here at the Location since clears its
+    ///     Orders, as on the website.
+    /// </summary>
+    public IEnumerable<NotSuppliedOrderDto> NotSupplied => Snapshot is { } snapshot
+        ? snapshot.NotSupplied.Select(order => answers.Apply(order, snapshot))
+            .Where(order => !(order.ToldAt is { } toldAt && DateOnly.FromDateTime(toldAt.DateTime) < Today) &&
+                !calls.All.Any(call => call.IsAheadOf(snapshot) && call.SavedAt > order.RemovedAt &&
+                    FindLocationId(call) == order.LocationId))
+        : [];
 
     /// <summary>The customers' requests as the server last gave them, or null while the tablet has none.</summary>
     public RequestList? Requests { get; private set; }
@@ -602,7 +703,11 @@ public sealed class TabletDay(
         foreach (WorkBook book in _books)
             await book.ForgetSentAsync();
 
-        CapturedWork[][] stages = [.. _stages.Select(books => books.SelectMany(book => book.WorkToSend).ToArray())];
+        CapturedWork[][] stages =
+        [
+            .. _stages.Select(books =>
+                books.SelectMany(book => book.WorkToSend).OrderBy(work => work.SavedAt).ToArray())
+        ];
         int count = stages.Sum(stage => stage.Length), before = 0;
         List<CapturedWork> sent = [], refused = [], failed = [], waiting = [];
         foreach (CapturedWork[] stage in stages.Where(stage => stage.Length > 0))

@@ -91,7 +91,7 @@
 {
     <section class="card">
         <h2>Cycle End Digest</h2>
-        <p><strong>@(Model.Home.CycleDecisions == 1 ? "1 visit was" : $"{Model.Home.CycleDecisions} visits were") not made in time.</strong> Keep them overdue or mark them as missed.</p>
+        <p><strong>@CycleEndDigestDto.DescribeWaiting(Model.Home.CycleDecisions)</strong> Keep them overdue or mark them as missed.</p>
         <a class="btn btn-primary" asp-page="./CycleEnd">Open digest</a>
     </section>
 }

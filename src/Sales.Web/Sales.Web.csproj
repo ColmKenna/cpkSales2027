@@ -28,6 +28,7 @@
         <Compile Include="..\Shared\SpecialistLimits.cs" Link="Shared\SpecialistLimits.cs" />
         <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
+        <Compile Include="..\Shared\CycleEndModels.cs" Link="Shared\CycleEndModels.cs" />
         <Compile Include="..\Shared\CycleEndRules.cs" Link="Shared\CycleEndRules.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
         <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
@@ -45,6 +46,7 @@
         <Compile Include="..\Shared\ProductCategory.cs" Link="Shared\ProductCategory.cs" />
         <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
         <Compile Include="..\Shared\MeasureDto.cs" Link="Shared\MeasureDto.cs" />
+        <Compile Include="..\Shared\NotSuppliedModels.cs" Link="Shared\NotSuppliedModels.cs" />
         <Compile Include="..\Shared\OrderLineModels.cs" Link="Shared\OrderLineModels.cs" />
         <Compile Include="..\Shared\PriceBreakdown.cs" Link="Shared\PriceBreakdown.cs" />
         <Compile Include="..\Shared\PriceStart.cs" Link="Shared\PriceStart.cs" />

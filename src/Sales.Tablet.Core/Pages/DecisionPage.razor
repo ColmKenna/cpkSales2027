@@ -1,0 +1,43 @@
+@page "/visit-decisions/{Id:guid}"
+@inherits DayView
+
+@if (Day.Decisions.Find(Id) is not { } decision)
+{
+    <ScreenHeading Text="Visit decision not on this tablet" />
+    <p>A decision stays here for a week after it was sent. <a href="cycle-end">See the Cycle End Digest</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="cycle-end">Cycle End Digest</a>
+        <span aria-current="page">@decision.About</span>
+    </nav>
+    <ScreenHeading Text="@decision.Title" />
+    <p><LocationLink Id="decision.LocationId" Name="@decision.About" />, @decision.Place</p>
+    <WorkActions @key="decision.Id" Work="decision" />
+    <section class="card">
+        <h2>Details</h2>
+        <dl class="summary">
+            <dt>Visit due by</dt>
+            <dd>@VisitDueDto.Format(decision.EndsOn)</dd>
+            <dt>Decision</dt>
+            <dd>@(decision.IsMissed ? "Missed" : "Keep overdue")</dd>
+            @if (decision.Reason is { } reason)
+            {
+                <dt>Reason</dt>
+                <dd class="typed">@reason</dd>
+            }
+            <dt>Decided</dt>
+            <dd>@WorkText.Format(decision.SavedAt ?? decision.StartedAt)</dd>
+        </dl>
+        @if (decision.CanDelete)
+        {
+            <p>To decide otherwise, use the <a href="cycle-end">Cycle End Digest</a>. Delete this to leave the visit as it was.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

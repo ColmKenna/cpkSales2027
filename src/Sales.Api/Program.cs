@@ -207,6 +207,10 @@ rep.MapCapturedMoveEndpoints();
 rep.MapCapturedSequenceEndpoints();
 rep.MapBranchOrderHandoverEndpoints();
 rep.MapCapturedInvitationEndpoints();
+rep.MapCapturedNotSuppliedEndpoints();
+rep.MapCapturedClosureEndpoints();
+rep.MapCapturedDurationEndpoints();
+rep.MapCapturedDecisionEndpoints();
 rep.MapCustomerAccess(manager: false);
 
 app.MapCatalogEndpoints();

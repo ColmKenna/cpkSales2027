@@ -352,6 +352,56 @@ public sealed class VisitHandoverTests : OrderingTestBase
     }
 
     [Fact]
+    public async Task Should_LeaveTheChosenVisit_When_TheBatchIsReversed()
+    {
+        int batch = await BatchAsync(Colm, Aoife, leaveAt: []);
+        await ScheduleAsync(_murphys, Aoife, null, 14);
+        var store = new BatchReversalStore(_db, _batches, _clock);
+        HashSet<string> reps = [Colm.Id, Aoife.Id];
+
+        BatchReturns shown = (await store.PreviewAsync(batch, reps))!;
+        Assert.All(shown.Locations, item => Assert.Equal((true, Oct(16)), (item.CanLeaveVisit, item.Visit?.EndsOn)));
+        Assert.NotNull(await store.ReverseAsync(batch, reps, KeysOf(shown), "manager", new HashSet<int> { _murphys }));
+
+        Dictionary<int, VisitDue> visits = (await VisitsAsync()).ToDictionary(due => due.LocationId);
+        Assert.Equal((Aoife.Id, Colm.Id, Oct(14)), Describe(visits[_murphys]));
+        Assert.Equal((null, Aoife.Id, null), Describe(visits[_byrnes]));
+        Assert.Equal(_murphys, Assert.Single(await _home.ReadLeftAsync(Aoife.Id)).LocationId);
+    }
+
+    [Fact]
+    public async Task Should_NotAskAboutAVisit_When_TheRepWhoGetsTheLocationBackHasIt()
+    {
+        int batch = await BatchAsync(Colm, Aoife, leaveAt: [_murphys]);
+        var store = new BatchReversalStore(_db, _batches, _clock);
+        HashSet<string> reps = [Colm.Id, Aoife.Id];
+
+        BatchReturns shown = (await store.PreviewAsync(batch, reps))!;
+        Assert.Equal(_byrnes, Assert.Single(shown.Locations, item => item.Visit is not null).Item.Location.Id);
+        Assert.NotNull(await store.ReverseAsync(batch, reps, KeysOf(shown), "manager", new HashSet<int>()));
+
+        // Colm had chosen the day, and owns the shop again.
+        VisitDue kept = (await VisitsAsync()).Single(due => due.LocationId == _murphys);
+        Assert.Equal((null, null, Oct(13)), Describe(kept));
+    }
+
+    [Fact]
+    public async Task Should_OnlyMoveVisitsBack_When_TheRepWhoHasThemIsNoLongerARep()
+    {
+        int batch = await BatchAsync(Colm, Aoife, leaveAt: []);
+        var store = new BatchReversalStore(_db, _batches, _clock);
+        HashSet<string> reps = [Colm.Id];
+
+        BatchReturns shown = (await store.PreviewAsync(batch, reps))!;
+        Assert.All(shown.Locations, item => Assert.True(item is { Visit: not null, CanLeaveVisit: false }));
+        Assert.Null(await store.ReverseAsync(batch, reps, KeysOf(shown), "manager", new HashSet<int> { _murphys }));
+        Assert.True(await _coverage.IsAssignedAsync(_murphys, Aoife.Id));
+
+        Assert.NotNull(await store.ReverseAsync(batch, reps, KeysOf(shown), "manager", new HashSet<int>()));
+        await AssertAllMovedAsync(Colm, "Aoife");
+    }
+
+    [Fact]
     public async Task Should_KeepOrTakeALeftVisit_When_TheLocationGoesToAThirdRep()
     {
         await BatchAsync(Colm, Aoife, leaveAt: [_murphys, _byrnes]);
@@ -450,6 +500,8 @@ public sealed class VisitHandoverTests : OrderingTestBase
 
     private static (string? LeftWith, string? InheritedFrom, DateOnly? Day) Describe(VisitDue due) =>
         (due.LeftWithId, due.InheritedFromId, due.ScheduledOn);
+
+    private static string[] KeysOf(BatchReturns shown) => [.. shown.Locations.Select(item => item.Key!)];
 
     private Task<VisitDue[]> VisitsAsync() => _db.VisitDues.AsNoTracking().ToArrayAsync();
 

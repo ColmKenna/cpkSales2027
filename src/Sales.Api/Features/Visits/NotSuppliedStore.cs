@@ -21,8 +21,8 @@ internal sealed record RepNotSuppliedLine(
 }
 
 /// <summary>
-///     An order that lost products at its cut-off. ToldAt is when the rep said that they told the customer, in the
-///     reps' local time, or null while they have not.
+///     An order that lost products at its cut-off, which was at RemovedAt. ToldAt is when the rep said that they told the
+///     customer, or null while they have not. Both are in the reps' local time.
 /// </summary>
 internal sealed record NotSuppliedOrder(
     RecordedOrder Order,
@@ -30,6 +30,7 @@ internal sealed record NotSuppliedOrder(
     string Location,
     string Customer,
     string Town,
+    DateTimeOffset RemovedAt,
     DateTimeOffset? ToldAt,
     IReadOnlyList<RepNotSuppliedLine> Lines);
 
@@ -104,6 +105,7 @@ internal sealed class NotSuppliedStore(
                     order.Location,
                     order.Customer,
                     order.Town,
+                    BusinessCalendar.ToLocal(order.Lines[0].RemovedAtUtc),
                     order.Lines[0].ToldAtUtc is { } toldAt ? BusinessCalendar.ToLocal(toldAt) : null,
                     [
                         // Products that the rep may not see have no name to sort by, so they come last.
@@ -145,6 +147,38 @@ internal sealed class NotSuppliedStore(
         int locationId, string repId, int orderId, CancellationToken cancellationToken = default) =>
         await LinesOf(locationId, repId, orderId).ExecuteUpdateAsync(
             line => line.SetProperty(l => l.ToldAtUtc, (DateTimeOffset?)null), cancellationToken) > 0;
+
+    /// <summary>
+    ///     Saves what a rep said on a tablet about an order, as of when they said it. The first time that they told the
+    ///     customer counts, and one that is later than this is not taken back. Returns what was not so any more when it
+    ///     arrived, or null when the order was never theirs to tell about or lost nothing.
+    /// </summary>
+    /// <param name="isTold">Whether they told the customer. Otherwise they take that back.</param>
+    /// <param name="wasTheirs">Whether the rep could work at the location when they said it.</param>
+    public async Task<CaptureChange[]?> SaveCapturedAsync(
+        int locationId, string repId, int orderId, bool isTold, DateTimeOffset capturedAt, bool wasTheirs,
+        CancellationToken cancellationToken = default)
+    {
+        IQueryable<NotSuppliedLine> lines = LinesOf(locationId, repId, orderId);
+        bool isTheirs = await lines.AnyAsync(cancellationToken);
+
+        // An order that the customer placed online goes with the location, and the rep told that customer all the same.
+        if (!isTheirs && wasTheirs)
+            lines = db.NotSuppliedLines.Where(line => line.OrderId == orderId && db.LocationOrders.Any(order =>
+                order.Id == orderId && order.LocationId == locationId && order.RepId == null));
+        var saved = await lines.OrderBy(line => line.ProductId).Select(line => new { line.ToldAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (saved is null)
+            return null;
+
+        bool isToldLater = saved.ToldAtUtc > capturedAt;
+        DateTimeOffset? toldAt = isTold ? capturedAt : null;
+        if (isTold ? saved.ToldAtUtc is null || isToldLater : !isToldLater)
+            await lines.ExecuteUpdateAsync(line => line.SetProperty(l => l.ToldAtUtc, toldAt), cancellationToken);
+        return !isTheirs ? [CaptureChange.LocationReassigned]
+            : isToldLater && !isTold ? [CaptureChange.ToldLater]
+            : [];
+    }
 
     private IQueryable<NotSuppliedLine> LinesOf(int locationId, string repId, int orderId) =>
         db.NotSuppliedLines.Where(line => line.OrderId == orderId && ToTell(repId).Any(order =>

@@ -1,0 +1,41 @@
+@page "/visit-durations/{Id:guid}"
+@inherits DayView
+
+@if (Day.Durations.Find(Id) is not { } duration)
+{
+    <ScreenHeading Text="Visit duration not on this tablet" />
+    <p>A visit duration stays here for a week after it was sent. <a href="planner">See your planner</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <a href="planner">Planner</a>
+        <span aria-current="page">@duration.About</span>
+    </nav>
+    <ScreenHeading Text="@duration.Title" />
+    <p><LocationLink Id="duration.LocationId" Name="@duration.About" />, @duration.Place</p>
+    <WorkActions @key="duration.Id" Work="duration" />
+    <SnapshotNotices Work="duration" />
+    <section class="card">
+        <h2>Details</h2>
+        <dl class="summary">
+            <dt>Before</dt>
+            <dd>@Describe(duration.Visits.Max(visit => visit.Minutes))</dd>
+            <dt>Now</dt>
+            <dd>@Describe(duration.Minutes)</dd>
+            <dt>Recorded</dt>
+            <dd>@WorkText.Format(duration.SavedAt ?? duration.StartedAt)</dd>
+        </dl>
+        @if (duration.CanDelete)
+        {
+            <p>To enter other minutes, change them in your <a href="planner">planner</a>. Delete this to leave the visit as it was.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private static string Describe(int? minutes) => minutes is { } own ? DayLoad.Format(own) : "Usual time";
+}

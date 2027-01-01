@@ -51,8 +51,8 @@ public sealed class NotSuppliedStoreTests : OrderingTestBase
         IReadOnlyList<NotSuppliedOrder> orders = await ReadAsync(Colm);
 
         Assert.Equal([cancelled, older], orders.Select(order => order.Order.Id));
-        Assert.Equal(("Murphy's Arklow", "Murphy Group", "Arklow", LocationOrderState.Cancelled, null),
-            (orders[0].Location, orders[0].Customer, orders[0].Town, orders[0].Order.State, orders[0].ToldAt));
+        Assert.Equal(("Murphy's Arklow", "Murphy Group", "Arklow", LocationOrderState.Cancelled, CutOff, null),
+            (orders[0].Location, orders[0].Customer, orders[0].Town, orders[0].Order.State, orders[0].RemovedAt, orders[0].ToldAt));
         Assert.Equal(
             [
                 new RepNotSuppliedLine(_cream, new SavedProduct("CREAM", "Cream"), 3m, UnitOfMeasure.Each, NotSuppliedReason.Retired),
@@ -143,6 +143,50 @@ public sealed class NotSuppliedStoreTests : OrderingTestBase
         Assert.Equal([new SavedProduct("GEL", "Gel"), null],
             Assert.Single(await ReadAsync(Colm)).Lines.Select(line => line.Product));
     }
+
+    [Fact]
+    public async Task Should_KeepTheFirstTimeAndTheLastWord_When_ATabletSendsWhatTheRepSaidBefore()
+    {
+        int order = await AddOrderAsync(_rathdrum, CutOff, LocationOrderState.Accepted, _cream, _gel);
+        DateTimeOffset at = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromHours(1));
+        await TellAsync(order);
+
+        // They told the customer before they said so on the website, and what they take back is from before that.
+        Assert.Equal([CaptureChange.ToldLater], await SendAsync(order, isTold: false, at));
+        Assert.NotNull(Assert.Single(await ReadAsync(Colm)).ToldAt);
+        Assert.Empty((await SendAsync(order, isTold: true, at))!);
+        Assert.Empty((await SendAsync(order, isTold: true, at.AddMinutes(5)))!);
+        Assert.All(
+            await _db.NotSuppliedLines.AsNoTracking().ToListAsync(), line => Assert.Equal(at, line.ToldAtUtc));
+
+        Assert.Empty((await SendAsync(order, isTold: false, at.AddMinutes(10)))!);
+        Assert.Empty((await SendAsync(order, isTold: false, at.AddMinutes(10)))!);
+        Assert.Null(Assert.Single(await ReadAsync(Colm)).ToldAt);
+    }
+
+    [Fact]
+    public async Task Should_SaveThatTheCustomerWasTold_When_TheLocationOfAnOnlineOrderIsSomebodyElsesByThen()
+    {
+        int customer = await _db.Customers.Select(row => row.Id).SingleAsync();
+        int buyer = (await new ContactStore(_db).AddAsync(customer, _rathdrum, "Mary")).Contact!.Id;
+        int online = await AddOrderAsync(_rathdrum, CutOff, LocationOrderState.Accepted, _cream);
+        await _db.LocationOrders.Where(order => order.Id == online).ExecuteUpdateAsync(order => order
+            .SetProperty(o => o.RepId, (string?)null).SetProperty(o => o.CustomerContactId, buyer));
+        int others = await AddOrderAsync(_rathdrum, CutOff, LocationOrderState.Accepted, Aoife, _cream);
+        DateTimeOffset at = _clock.GetUtcNow();
+
+        Assert.Null(await SendAsync(online, isTold: true, at));
+        Assert.Null(await SendAsync(others, isTold: true, at, wasTheirs: true));
+        Assert.Null(await Store().SaveCapturedAsync(_arklow, Colm, online, true, at, wasTheirs: true));
+        Assert.Equal([CaptureChange.LocationReassigned], await SendAsync(online, isTold: true, at, wasTheirs: true));
+
+        Assert.Equal([(online, at), (others, null)], await _db.NotSuppliedLines.AsNoTracking()
+            .OrderBy(line => line.OrderId).Select(line => ValueTuple.Create(line.OrderId, line.ToldAtUtc)).ToListAsync());
+    }
+
+    private Task<CaptureChange[]?> SendAsync(int order, bool isTold, DateTimeOffset at, bool wasTheirs = false) =>
+        Store().SaveCapturedAsync(_rathdrum, Colm, order, isTold, at, wasTheirs);
 
     private NotSuppliedStore Store() => new(_db, new RepProductStore(_db, _clock), new BusinessCalendar(_clock), _clock);
     private Task<IReadOnlyList<NotSuppliedOrder>> ReadAsync(string repId) => Store().ReadAsync(repId);

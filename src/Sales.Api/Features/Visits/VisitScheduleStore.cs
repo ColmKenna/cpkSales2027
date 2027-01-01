@@ -40,6 +40,10 @@ internal sealed record ScheduleVisitResult(
 /// <param name="Count">How many visits there are today.</param>
 internal sealed record SequencedVisit(string Location, int Number, int Count);
 
+/// <summary>What a tablet showed about a visit when the rep set its minutes.</summary>
+/// <param name="Minutes">Null for the location's Visit Duration.</param>
+internal sealed record SeenDuration(int Id, int? Minutes);
+
 /// <summary>
 ///     Puts a rep's visits on the days that they choose, takes them off again, sets how long they take and puts today's
 ///     in sequence. Where a method takes the id of a single one-off, it is about that visit. Without one it is about the
@@ -168,6 +172,42 @@ internal sealed class VisitScheduleStore(OrderingDbContext db, CoverageStore cov
                 due.Minutes = minutes;
             await db.SaveChangesAsync(cancellation);
             return new ScheduleVisitResult(ScheduleVisitStatus.Saved, name);
+        }, cancellationToken);
+
+    /// <summary>
+    ///     Saves how long a rep said on a tablet that a visit takes. The visits keep what they have when that is not what
+    ///     the tablet showed any more.
+    /// </summary>
+    /// <param name="minutes">Null for the location's Visit Duration.</param>
+    /// <param name="seen">What the tablet showed for each of the visits due that the visit completes.</param>
+    /// <returns>What was not so any more. Usually nothing.</returns>
+    public Task<CaptureChange[]> SaveCapturedDurationAsync(
+        int locationId,
+        string repId,
+        int? minutes,
+        IReadOnlyList<SeenDuration> seen,
+        CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync<CaptureChange[]>(async cancellation =>
+        {
+            // Two queries, because the first tracks nothing.
+            int[] seenIds = [.. seen.Select(visit => visit.Id)];
+            int[] ids = await db.VisitsOf(repId, _calendar.Today)
+                .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open && seenIds.Contains(due.Id))
+                .Select(due => due.Id)
+                .ToArrayAsync(cancellation);
+            VisitDue[] visits = await db.VisitDues.Where(due => ids.Contains(due.Id)).ToArrayAsync(cancellation);
+            if (visits.Length == 0)
+                return [CaptureChange.VisitSettled];
+
+            // It is one visit however many visits due it completes, so they all get the minutes or none does.
+            if (Array.Exists(visits, due => due.Minutes != minutes &&
+                    due.Minutes != seen.First(visit => visit.Id == due.Id).Minutes))
+                return [CaptureChange.MinutesChanged];
+
+            foreach (VisitDue due in visits)
+                due.Minutes = minutes;
+            await db.SaveChangesAsync(cancellation);
+            return [];
         }, cancellationToken);
 
     /// <summary>

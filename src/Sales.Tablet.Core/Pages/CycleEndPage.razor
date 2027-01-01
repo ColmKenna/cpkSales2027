@@ -1,0 +1,167 @@
+@page "/cycle-end"
+@inherits DayView
+
+<nav class="path" aria-label="Breadcrumb">
+    <a href="">Home</a>
+    <a href="planner">Planner</a>
+    <span aria-current="page">Cycle End Digest</span>
+</nav>
+<ScreenHeading @ref="_heading" Text="Cycle End Digest" />
+@if (Day.CycleEnd is not { } digest)
+{
+    <p>Sync to get the visits that nobody made in time.</p>
+}
+else
+{
+    EndedVisitDto[] shown = [.. digest.New, .. digest.StillOpen];
+    <p>Week to @VisitDueDto.Format(digest.Day). These are the visits that nobody made in time. A new digest comes out every Sunday.</p>
+    @if (digest.Day < CycleEndRules.DigestDay(Day.Today))
+    {
+        <div class="notice"><span><strong>There is a new digest.</strong> Sync to get it.</span></div>
+    }
+    @if (_saved is { } saved && saved.On == Day.Snapshot)
+    {
+        <div class="alert alert-success" role="status">@saved.Text</div>
+    }
+    @if (_problem is not null)
+    {
+        <div class="alert alert-error" id="problem" role="alert">@_problem</div>
+    }
+    @if (shown.Length == 0)
+    {
+        <section class="card">
+            <h2>Nothing to decide</h2>
+            <p>No visits are waiting for your decision.</p>
+        </section>
+    }
+    else
+    {
+        <form class="card missed-visits" @onsubmit="() => SaveChosenAsync(shown)">
+            <ul class="counts">
+                <li><strong>Keep overdue:</strong> you still mean to visit. It stays in your Planner.</li>
+                <li><strong>Missed:</strong> nobody will make this visit. The Location's next visit stays as planned.</li>
+            </ul>
+            @foreach ((string heading, EndedVisitDto[] visits) in new[] { ("Ended this week", digest.New.ToArray()), ("Still open", digest.StillOpen.ToArray()) }.Where(group => group.Item2.Length > 0))
+            {
+                <h2>@heading</h2>
+                <ul class="products" role="list">
+                    @foreach (EndedVisitDto visit in visits)
+                    {
+                        bool? isMissed = _missed.TryGetValue(visit.Id, out bool chosen) ? chosen : null;
+                        <li @key="visit.Id" id="visit-@visit.Id">
+                            <EndedVisit Visit="visit" />
+                            <fieldset class="choices">
+                                <legend class="sr-only">What happens to the visit at @visit.Location.FullName, due by @VisitDueDto.Format(visit.EndsOn)</legend>
+                                <label><input type="radio" name="decision-@visit.Id" value="KeepOverdue" checked="@(isMissed == false)" @onchange="() => _missed[visit.Id] = false" /> Keep overdue</label>
+                                <label><input type="radio" name="decision-@visit.Id" value="Missed" checked="@(isMissed == true)" @onchange="() => _missed[visit.Id] = true" /> Missed</label>
+                            </fieldset>
+                            @if (isMissed == true)
+                            {
+                                <div class="field missed-only">
+                                    <label for="reason-@visit.Id">Reason (optional)</label>
+                                    <input id="reason-@visit.Id" maxlength="@CycleEndRules.MaxReasonLength" autocomplete="off"
+                                           @bind:get="ReasonFor(visit.Id)" @bind:set="value => _reasons[visit.Id] = value" />
+                                </div>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+            @* Enter in a reason presses the first button, which only saves what the rep chose. *@
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Save decisions</button>
+                <button class="btn btn-secondary" type="button" @onclick="() => SaveAllAsync(shown, isMissed: false)">Keep all @shown.Length overdue</button>
+                <button class="btn btn-secondary" type="button" @onclick="() => SaveAllAsync(shown, isMissed: true)">Mark all @shown.Length as missed</button>
+            </div>
+        </form>
+    }
+    @if (digest.Decided.Length > 0)
+    {
+        <section class="card" id="decided">
+            <h2>Already decided</h2>
+            <p>You can change a missed visit until the next digest, and an overdue one until somebody visits.</p>
+            <ul class="products" role="list">
+                @foreach (EndedVisitDto visit in digest.Decided)
+                {
+                    <li @key="visit.Id">
+                        <EndedVisit Visit="visit" />
+                        <form class="decision-form" @onsubmit="() => SaveAsync([visit], _ => !visit.IsMissed)">
+                            <div class="form-row">
+                                @if (!visit.IsMissed)
+                                {
+                                    <div class="field">
+                                        <label for="reason-@visit.Id">Reason (optional)</label>
+                                        <input id="reason-@visit.Id" maxlength="@CycleEndRules.MaxReasonLength" autocomplete="off"
+                                               @bind:get="ReasonFor(visit.Id)" @bind:set="value => _reasons[visit.Id] = value" />
+                                    </div>
+                                }
+                                <button class="btn btn-secondary" type="submit">@(visit.IsMissed ? "Keep overdue instead" : "Mark as missed")<span class="sr-only"> at @visit.Location.FullName</span></button>
+                            </div>
+                        </form>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+@code {
+    private ScreenHeading _heading = null!;
+
+    /// <summary>What the rep chose and has not saved, by the visit's id: whether it was missed.</summary>
+    private readonly Dictionary<int, bool> _missed = [];
+
+    /// <summary>The reasons that the rep entered and has not saved, by the visit's id.</summary>
+    private readonly Dictionary<int, string?> _reasons = [];
+
+    private string? _problem;
+
+    /// <summary>What was saved. After a Sync, the website can have other decisions.</summary>
+    private (string Text, RepSnapshot On)? _saved;
+
+    private string? ReasonFor(int visitId) => _reasons.GetValueOrDefault(visitId);
+
+    /// <summary>Saves what the rep chose. Visits without a choice stay in the digest.</summary>
+    private Task SaveChosenAsync(EndedVisitDto[] shown) =>
+        SaveAsync([.. shown.Where(visit => _missed.ContainsKey(visit.Id))], visit => _missed[visit.Id]);
+
+    /// <summary>Gives every visit the same decision. A reason that the rep entered for one is kept.</summary>
+    private Task SaveAllAsync(EndedVisitDto[] shown, bool isMissed) => SaveAsync(shown, _ => isMissed);
+
+    /// <summary>Saves each by itself, so that one for which the tablet has no space doesn't undo the others.</summary>
+    private async Task SaveAsync(EndedVisitDto[] visits, Func<EndedVisitDto, bool> isMissed)
+    {
+        (_problem, _saved) = (null, null);
+        if (visits.Length == 0)
+        {
+            _problem = "Choose what happens to at least one visit.";
+            return;
+        }
+
+        if (Array.Exists(visits, visit => isMissed(visit) && ReasonFor(visit.Id)?.Trim().Length > CycleEndRules.MaxReasonLength))
+        {
+            _problem = $"Nothing was saved. A reason can have at most {CycleEndRules.MaxReasonLength} characters.";
+            return;
+        }
+
+        int count = 0;
+        foreach (EndedVisitDto visit in visits)
+        {
+            if (Day.Snapshot is not { } snapshot)
+                return;
+            if (!await Day.Decisions.SaveAsync(snapshot, visit, isMissed(visit), ReasonFor(visit.Id)))
+                break;
+            count++;
+            _missed.Remove(visit.Id);
+            _reasons.Remove(visit.Id);
+        }
+
+        if (count > 0)
+            _saved = ($"Saved for {CycleEndDigestDto.CountVisits(count)}.", Day.Snapshot!);
+        if (count < visits.Length)
+            _problem = $"{CycleEndDigestDto.CountVisits(visits.Length - count)} could not be saved. The tablet may be full. Free some space and decide again.";
+
+        // What had the focus is somewhere else on the page now.
+        await _heading.FocusAsync();
+    }
+}

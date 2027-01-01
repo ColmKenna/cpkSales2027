@@ -42,7 +42,7 @@ else
         </ul>
         @if (digest.Waiting.Length > Model.Shown.Count)
         {
-            <p>Showing @Model.Shown.Count of @CycleEndModel.CountVisits(digest.Waiting.Length). The rest follow when you have decided about these.</p>
+            <p>Showing @Model.Shown.Count of @CycleEndDigestDto.CountVisits(digest.Waiting.Length). The rest follow when you have decided about these.</p>
         }
         @foreach ((string heading, EndedVisitDto[] visits) in groups.Where(group => group.Visits.Length > 0))
         {

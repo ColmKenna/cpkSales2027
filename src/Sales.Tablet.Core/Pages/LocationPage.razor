@@ -28,7 +28,7 @@ else
     {
         <div class="alert alert-warning"><strong>Closed for good</strong></div>
     }
-    else if (location.DescribeClosure(Day.Today) is { } closed)
+    else if (Day.FindClosure(location)?.Describe(Day.Today) is { } closed)
     {
         <div class="alert alert-warning"><strong>@closed</strong><br />You can still record Calls and take Orders.</div>
     }
@@ -62,7 +62,7 @@ else
         {
             <p>Main contact: <strong>None yet</strong></p>
         }
-        @foreach (VisitDueDto due in location.VisitsDue)
+        @foreach (VisitDueDto due in location.VisitsDue.Where(due => !Day.IsMissed(Id, due)))
         {
             <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>
             <VisitReason Campaign="due.Campaign" OneOff="due.OneOff" />
@@ -72,6 +72,7 @@ else
     {
         <RecordActions Location="location" />
     }
+    <NotSuppliedOrders @key="(nameof(NotSuppliedOrders), Id)" LocationId="Id" />
     @if (planner.Locations.Where(stop => stop.Location.Id == Id && stop.CanSchedule).ToArray() is { Length: > 0 } stops)
     {
         <section class="card" id="planned">
@@ -97,6 +98,10 @@ else
     }
     <WorkList Title="On this tablet" Items="[.. Day.Work.OfType<LocationWork>().Where(item => item.IsAt(location))]" />
     <PositionCard @key="Id" Location="location" />
+    @if (!match.IsClosed)
+    {
+        <ClosureCard @key="(nameof(ClosureCard), Id)" Location="location" />
+    }
     <section class="card" id="recent-calls">
         <h2>Recent Calls</h2>
         @{

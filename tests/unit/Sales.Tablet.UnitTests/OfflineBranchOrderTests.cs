@@ -234,6 +234,24 @@ public sealed class OfflineBranchOrderTests : TabletTestBase
         Assert.DoesNotContain("multi-branch order", _screen.Markup);
     }
 
+    [Fact]
+    public async Task Should_ShowThatABranchIsClosed_When_TheRepRecordedItHere()
+    {
+        _screen.WaitForElement(".card button");
+        _tablet.Day = rep => WithChain(
+            Days.Of(rep, _tablet.Clock.GetUtcNow()), new ChainBranchDto(2, "Harbour Chemist", "Arklow", null, null, true, true));
+        await ClickAsync("Sign in");
+        _tablet.IsOnline = false;
+        await GoAsync("locations/2");
+        await _screen.Find("#closure-end").ChangeAsync("2027-01-08");
+        await ClickAsync("Save closure");
+
+        await StartAsync();
+
+        Assert.Contains("Temporarily closed until 8 Jan 2027", Text("#branches"));
+        Assert.Contains("Your Location", Text("#branches"));
+    }
+
     private static RepSnapshot WithChain(RepSnapshot day, params ChainBranchDto[] branches) =>
         day.With(1, location => location with
         {

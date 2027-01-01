@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
@@ -32,7 +33,17 @@ internal enum BatchReturnState
 ///     Stands for returning this location from exactly this owner to exactly that one. Null when it cannot be returned.
 /// </param>
 internal sealed record BatchReturn(
-    BatchLocation Item, BatchReturnState State, EffectiveOwner? Owner, EffectiveOwner? ReturnsTo, string? Key);
+    BatchLocation Item, BatchReturnState State, EffectiveOwner? Owner, EffectiveOwner? ReturnsTo, string? Key)
+{
+    /// <summary>
+    ///     The visit that would move to another rep with it. Null when there is none, when the rep who gets the location has
+    ///     it already, or when the location can't be returned.
+    /// </summary>
+    public OpenVisit? Visit { get; init; }
+
+    /// <summary>Whether that visit can stay with the rep who has it now, who has to be a rep still.</summary>
+    public bool CanLeaveVisit { get; init; }
+}
 
 internal sealed record BatchReturns(BatchSummary Batch, IReadOnlyList<BatchReturn> Locations);
 
@@ -60,23 +71,59 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
     /// <summary>Works out what reversing a batch would do, without changing anything. Null when it does not exist.</summary>
     /// <param name="repIds">The current reps, the only people a location can be returned to.</param>
     public async Task<BatchReturns?> PreviewAsync(
-        int batchId, IReadOnlySet<string> repIds, CancellationToken cancellationToken = default) =>
-        await batches.FindAsync(batchId, cancellationToken) is { } details
-            ? new BatchReturns(
-                details.Batch,
-                [.. (await ReadAsync(details, repIds, cancellationToken)).Select(location => location.Shown)])
-            : null;
+        int batchId, IReadOnlySet<string> repIds, CancellationToken cancellationToken = default)
+    {
+        if (await batches.FindAsync(batchId, cancellationToken) is not { } details)
+            return null;
+
+        List<Return> returns = await ReadAsync(details, repIds, cancellationToken);
+        return new BatchReturns(details.Batch, await AddVisitsAsync(returns, repIds, cancellationToken));
+    }
+
+    /// <summary>Adds the open visits that would move with the locations that can be returned.</summary>
+    private async Task<IReadOnlyList<BatchReturn>> AddVisitsAsync(
+        List<Return> returns, IReadOnlySet<string> repIds, CancellationToken cancellationToken)
+    {
+        int[] offeredIds =
+            [.. returns.Where(location => location.Shown.Key is not null).Select(location => location.Shown.Item.Location.Id)];
+        IQueryable<Location> offered = db.Locations.Where(l => offeredIds.Contains(l.Id));
+        DateOnly today = new BusinessCalendar(timeProvider).Today;
+        Dictionary<int, OpenVisit> visits = (await db.ReadOpenVisitsAsync(offered, today, cancellationToken))
+            .ToDictionary(visit => visit.LocationId);
+        ILookup<int, string?> holders = await db.ReadVisitHoldersAsync(offered, today, cancellationToken);
+        return [.. returns.Select(location => AddVisit(location.Shown))];
+
+        BatchReturn AddVisit(BatchReturn location)
+        {
+            if (!visits.TryGetValue(location.Item.Location.Id, out OpenVisit? visit))
+                return location;
+
+            string?[] holderIds = [.. holders[visit.LocationId].Select(id => id ?? location.Owner?.RepId)];
+            return Array.TrueForAll(holderIds, id => id == location.ReturnsTo?.RepId)
+                ? location
+                : location with
+                {
+                    Visit = visit, CanLeaveVisit = Array.TrueForAll(holderIds, id => id is not null && repIds.Contains(id))
+                };
+        }
+    }
 
     /// <summary>
     ///     Returns the chosen locations with their open visits from this moment, and keeps every previous assignment in the
-    ///     history. Answers how many went to whom, or null when any of the keys no longer holds. Nothing changes then.
+    ///     history. Answers how many went to whom, or null when any of the keys no longer holds, or visits would stay with
+    ///     someone who is no longer a rep. Nothing changes then.
     /// </summary>
     /// <param name="keys">The <see cref="BatchReturn.Key" /> of each location, as the manager saw it.</param>
+    /// <param name="leaveVisitsAt">
+    ///     The locations whose open visits stay with the rep who has them now. Null when nobody was asked: then only visits
+    ///     that were left with a rep before stay.
+    /// </param>
     public Task<IReadOnlyList<OwnedLocations>?> ReverseAsync(
         int batchId,
         IReadOnlySet<string> repIds,
         IReadOnlyCollection<string> keys,
         string reversedById,
+        IReadOnlySet<int>? leaveVisitsAt = null,
         CancellationToken cancellationToken = default)
     {
         HashSet<string> chosen = [.. keys];
@@ -93,6 +140,11 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
                     .Where(location => location.Shown.Key is { } key && chosen.Contains(key))
             ];
             if (returns.Count == 0 || returns.Count != chosen.Count)
+                return null;
+            if (leaveVisitsAt is { Count: > 0 } &&
+                (await AddVisitsAsync(returns, repIds, cancellation)).Any(location =>
+                    location is { Visit: not null, CanLeaveVisit: false } &&
+                    leaveVisitsAt.Contains(location.Item.Location.Id)))
                 return null;
 
             DateTimeOffset now = timeProvider.GetUtcNow();
@@ -113,7 +165,7 @@ internal sealed class BatchReversalStore(OrderingDbContext db, BatchStore batche
             await db.SaveNewOwnersAsync(
                 db.Locations.Where(l => returnedIds.Contains(l.Id)),
                 new BusinessCalendar(timeProvider).Today,
-                choice: null,
+                leaveVisitsAt is null ? null : new VisitChoice(false, [.. leaveVisitsAt]),
                 cancellation);
             return (IReadOnlyList<OwnedLocations>?)OwnedLocations.Combine(returns.Select(location =>
                 (location.Shown.ReturnsTo?.RepId, location.Shown.ReturnsTo?.RepName, 1)));

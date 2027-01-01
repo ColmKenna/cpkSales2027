@@ -68,8 +68,6 @@ public sealed record ApiCallResult<T>(bool Succeeded, T? Value, string? ErrorMes
 
 public sealed record LineDespatchDto(DateOnly On, decimal Quantity);
 
-public sealed record SavedProductDto(string Sku, string Name);
-
 /// <summary>Says that the rep lowered the price of a line on a submitted order.</summary>
 /// <param name="InsteadOf">What one cost without it.</param>
 /// <param name="Reason">Null when the signed-in rep may not see the product.</param>

@@ -92,6 +92,17 @@ internal static class VisitHandovers
         ];
     }
 
+    /// <summary>
+    ///     Reads who the open visits at some locations were left with, by location. Null among them stands for the owner.
+    /// </summary>
+    public static async Task<ILookup<int, string?>> ReadVisitHoldersAsync(
+        this OrderingDbContext db, IQueryable<Location> locations, DateOnly today, CancellationToken cancellationToken) =>
+        (await db.VisitsToHandOver(locations, today)
+            .Select(due => new { due.LocationId, due.LeftWithId })
+            .Distinct()
+            .ToListAsync(cancellationToken))
+        .ToLookup(visit => visit.LocationId, visit => visit.LeftWithId);
+
     /// <summary>Reads the open visits that <see cref="SaveNewOwnersAsync" /> would hand over, for a manager to decide about.</summary>
     /// <param name="locations">The locations that get another owner.</param>
     public static async Task<MovingVisits> ReadMovingVisitsAsync(

@@ -1,0 +1,74 @@
+@* The Orders that lost products at their cut-off, for the rep to tell the customer about, as on the website's Home. It shows nothing when there are none. *@
+@inherits DayView
+
+@{
+    NotSuppliedOrderDto[] orders = [.. Day.NotSupplied.Where(order => LocationId is null || order.LocationId == LocationId)];
+}
+@if (orders.Length > 0)
+{
+    <section class="card" id="not-supplied">
+        <h2>Not supplied</h2>
+        @if (_problem is not null)
+        {
+            <div class="alert alert-error" role="alert">@_problem</div>
+        }
+        <details class="not-supplied" open="@(LocationId is not null)">
+            <summary>@NotSuppliedOrderDto.CountToTell(orders)</summary>
+            <p>These products were Unavailable at the order cut-off, so they were taken off the Orders. Recording a Call at the Location also clears its Orders from this list.</p>
+            <ul class="products" role="list">
+                @foreach (NotSuppliedOrderDto order in orders)
+                {
+                    <li @key="order.Order.Id" id="not-supplied-@order.Order.Id" class="@(order.ToldAt is null ? null : "told")">
+                        <div>
+                            @if (LocationId is null)
+                            {
+                                <h3><LocationLink Id="order.LocationId" Name="@order.Location" /></h3>
+                                <p>@order.Customer, @order.Town</p>
+                            }
+                            <p>Order @order.Order.Id: <strong>@order.Order.StateName</strong></p>
+                            <ul class="counts">
+                                @foreach (NotSuppliedLineDto line in order.Lines)
+                                {
+                                    <li>
+                                        @if (line.Product is { } product)
+                                        {
+                                            <div><strong>@product.Name</strong> @product.Sku</div>
+                                        }
+                                        else
+                                        {
+                                            <div><strong>Unavailable product</strong></div>
+                                            <div class="source">Not available to you</div>
+                                        }
+                                        <div>@line.Text</div>
+                                    </li>
+                                }
+                            </ul>
+                        </div>
+                        <div class="actions">
+                            @if (order.ToldAt is { } toldAt)
+                            {
+                                <span>Told them at @toldAt.ToString("HH:mm", CultureInfo.InvariantCulture)</span>
+                            }
+                            @* One button that changes keeps the focus, which one that goes away would lose. *@
+                            <button type="button" class="btn @(order.ToldAt is null ? "btn-primary" : "btn-secondary")"
+                                    aria-label="@(order.ToldAt is null ? $"Told them about Order {order.Order.Id}" : $"Undo Told them for Order {order.Order.Id}")"
+                                    @onclick="() => SaveAsync(order)">@(order.ToldAt is null ? "Told them" : "Undo")</button>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </details>
+    </section>
+}
+
+@code {
+    private string? _problem;
+
+    /// <summary>The Location whose Orders to show, or null for those of all Locations.</summary>
+    [Parameter] public int? LocationId { get; set; }
+
+    private async Task SaveAsync(NotSuppliedOrderDto order) =>
+        _problem = Day.Snapshot is not { } snapshot || await Day.Answers.SaveAsync(snapshot, order, order.ToldAt is null)
+            ? null
+            : $"Your answer for Order {order.Order.Id} is not saved. The tablet may be full. Free some space and try again.";
+}

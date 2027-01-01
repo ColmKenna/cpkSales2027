@@ -5,6 +5,11 @@ namespace Sales;
 /// <summary>The first and the last day on which a location is closed.</summary>
 public sealed record ClosedDaysDto(DateOnly StartsOn, DateOnly EndsOn)
 {
+    /// <summary>Such as "10 Oct 2026 to 14 Oct 2026", or "14 Oct 2026" for one day.</summary>
+    public string Text => StartsOn == EndsOn ? Format(StartsOn) : $"{Format(StartsOn)} to {Format(EndsOn)}";
+
+    public bool Has(DateOnly day) => day >= StartsOn && day <= EndsOn;
+
     /// <summary>Such as "Closed until 14 Oct 2026", or "Will be closed on 14 Oct 2026" before it begins.</summary>
     public string Describe(DateOnly today) =>
         StartsOn <= today ? $"Closed until {Format(EndsOn)}"

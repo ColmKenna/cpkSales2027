@@ -4,6 +4,7 @@ using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.NotSupplied;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prospecting;
@@ -40,11 +41,15 @@ public static class TabletServices
         services.AddSingleton(new WorkFiles<CapturedProspect>(settings, "prospects", TabletJson.Default.CapturedProspect));
         services.AddSingleton(new WorkFiles<CapturedPosition>(settings, "positions", TabletJson.Default.CapturedPosition));
         services.AddSingleton(new WorkFiles<CapturedMove>(settings, "moves", TabletJson.Default.CapturedMove));
+        services.AddSingleton(new WorkFiles<CapturedClosure>(settings, "closures", TabletJson.Default.CapturedClosure));
+        services.AddSingleton(new WorkFiles<CapturedDuration>(settings, "durations", TabletJson.Default.CapturedDuration));
+        services.AddSingleton(new WorkFiles<CapturedDecision>(settings, "decisions", TabletJson.Default.CapturedDecision));
         services.AddSingleton(new WorkFiles<CapturedSequence>(settings, "sequences", TabletJson.Default.CapturedSequence));
         services.AddSingleton(new WorkFiles<CapturedBranchOrder>(
             settings, "branch-orders", TabletJson.Default.CapturedBranchOrder));
         services.AddSingleton(new WorkFiles<CapturedInvitation>(
             settings, "invitations", TabletJson.Default.CapturedInvitation));
+        services.AddSingleton(new WorkFiles<CapturedAnswer>(settings, "not-supplied", TabletJson.Default.CapturedAnswer));
         services.AddSingleton<CallBook>();
         services.AddSingleton<OrderBook>();
         services.AddSingleton<LeadBook>();
@@ -52,10 +57,14 @@ public static class TabletServices
         services.AddSingleton<ProspectBook>();
         services.AddSingleton<ProspectUpdateBook>();
         services.AddSingleton<PositionBook>();
+        services.AddSingleton<ClosureBook>();
+        services.AddSingleton<DurationBook>();
+        services.AddSingleton<DecisionBook>();
         services.AddSingleton<MoveBook>();
         services.AddSingleton<SequenceBook>();
         services.AddSingleton<BranchOrderBook>();
         services.AddSingleton<InvitationBook>();
+        services.AddSingleton<AnswerBook>();
         services.AddSingleton<RequestLists>();
         services.AddSingleton<WorkUploads>();
         services.AddSingleton<TabletDay>();

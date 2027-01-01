@@ -159,7 +159,20 @@ internal enum CaptureChange
     DetailsKept,
 
     /// <summary>The rep chose another susceptibility on the website after this one, and that one is current.</summary>
-    RatedLater
+    RatedLater,
+
+    /// <summary>
+    ///     The rep said on the website that they told the customer what was not supplied, after they took that back here.
+    /// </summary>
+    ToldLater,
+
+    /// <summary>
+    ///     Someone changed or ended the location's temporary closure since the rep's tablet knew of it, and that counts.
+    /// </summary>
+    ClosureChanged,
+
+    /// <summary>The visit got other minutes since the rep's tablet knew of it, and those count.</summary>
+    MinutesChanged
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
