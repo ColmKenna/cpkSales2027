@@ -248,6 +248,12 @@ public sealed record SnapshotLocation(
     /// </summary>
     public ContactAccountDto[]? Contacts { get; init; }
 
+    /// <summary>
+    ///     The one before <see cref="Position" />, which the rep can go back to, or none. Null in a day saved by an older app,
+    ///     which doesn't say whether there is one.
+    /// </summary>
+    public RepPositionDto[]? EarlierPositions { get; init; }
+
     /// <summary>Its page in the app. One that stands in for a Prospect has that one's.</summary>
     [JsonIgnore] public string Page => Match.Id == 0 ? $"prospects/{ProspectId}" : $"locations/{Match.Id}";
 
@@ -255,10 +261,10 @@ public sealed record SnapshotLocation(
     ///     Says how far a reading is from where the location should be, or returns null when it is close enough or nobody
     ///     knows where that is. The rule is the website's.
     /// </summary>
-    public FarReadingDto? FindFar(ReadPositionDto reading)
+    /// <param name="saved">Where it is now, with what the rep did here since the last Sync. Null while nobody has said.</param>
+    public FarReadingDto? FindFar(ReadPositionDto reading, RepPositionDto? saved)
     {
-        if ((TownPosition ?? (Position is { } saved ? new PositionDto(saved.Latitude, saved.Longitude) : null))
-            is not { } expected)
+        if ((TownPosition ?? (saved is null ? null : new PositionDto(saved.Latitude, saved.Longitude))) is not { } expected)
             return null;
 
         double distance = new GeoPosition(reading.Latitude, reading.Longitude)
@@ -461,6 +467,8 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(ProspectUpdateUpload))]
 [JsonSerializable(typeof(CapturedPosition))]
 [JsonSerializable(typeof(PositionUpload))]
+[JsonSerializable(typeof(CapturedPositionCorrection))]
+[JsonSerializable(typeof(PositionCorrectionUpload))]
 [JsonSerializable(typeof(CapturedMove))]
 [JsonSerializable(typeof(MoveUpload))]
 [JsonSerializable(typeof(CapturedClosure))]

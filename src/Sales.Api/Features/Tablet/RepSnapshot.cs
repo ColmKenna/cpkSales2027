@@ -140,6 +140,9 @@ internal sealed record SnapshotLocation(
 
     /// <summary>See <see cref="ContactAccounts.ReadContactAccountsByLocationAsync" />.</summary>
     public IReadOnlyList<ContactAccount> Contacts { get; init; } = [];
+
+    /// <summary>The one before Position, which the rep can go back to, or none.</summary>
+    public IReadOnlyList<RepPosition> EarlierPositions { get; init; } = [];
 }
 
 /// <summary>The branches of a Master Location, and what they agreed to stock.</summary>

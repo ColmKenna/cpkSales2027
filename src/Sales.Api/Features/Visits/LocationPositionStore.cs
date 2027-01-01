@@ -70,21 +70,24 @@ internal readonly record struct EnterPositionResult(EnterPositionStatus Status, 
 /// <summary>Keeps the positions that reps take at their locations, and those that Head Office enters.</summary>
 internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore coverage, TimeProvider timeProvider)
 {
-    /// <summary>Reads the positions of those of some locations that have one, by location.</summary>
-    public async Task<IReadOnlyDictionary<int, RepPosition>> ReadLatestAsync(
+    /// <summary>
+    ///     Reads the position of each of some locations and then the one before it, which a rep can go back to. There are
+    ///     fewer than two when it has no more.
+    /// </summary>
+    public async Task<ILookup<int, RepPosition>> ReadLatestAsync(
         IReadOnlyCollection<int> locationIds, string repId, CancellationToken cancellationToken = default)
     {
         IQueryable<LocationPosition> standing = LatestFirst(db.LocationPositions.AsNoTracking()
             .Where(p => p.RevertedAtUtc == null));
-        var positions = await db.Locations.Where(l => locationIds.Contains(l.Id))
-            .SelectMany(l => standing.Where(p => p.LocationId == l.Id).Take(1))
+        var positions = await LatestFirst(db.Locations.Where(l => locationIds.Contains(l.Id))
+                .SelectMany(l => standing.Where(p => p.LocationId == l.Id).Take(2)))
             .Select(p => new
             {
                 p.LocationId, p.Id, p.Latitude, p.Longitude, p.AccuracyMetres, p.RepId, RepName = p.Rep!.Name,
                 p.CapturedAtUtc
             })
             .ToListAsync(cancellationToken);
-        return positions.ToDictionary(p => p.LocationId, p => new RepPosition(
+        return positions.ToLookup(p => p.LocationId, p => new RepPosition(
             p.Id,
             p.Latitude,
             p.Longitude,
@@ -93,28 +96,10 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
             BusinessCalendar.ToLocal(p.CapturedAtUtc)));
     }
 
-    /// <summary>
-    ///     Reads the location's position and then the one before it, which a rep can go back to. There are fewer than
-    ///     two when it has no more.
-    /// </summary>
+    /// <summary>The same for one location.</summary>
     public async Task<IReadOnlyList<RepPosition>> ReadAsync(
-        int locationId, string repId, CancellationToken cancellationToken = default)
-    {
-        var positions = await Standing(locationId)
-            .Take(2)
-            .Select(p => new
-            {
-                p.Id, p.Latitude, p.Longitude, p.AccuracyMetres, p.RepId, RepName = p.Rep!.Name, p.CapturedAtUtc
-            })
-            .ToListAsync(cancellationToken);
-        return positions.ConvertAll(p => new RepPosition(
-            p.Id,
-            p.Latitude,
-            p.Longitude,
-            p.AccuracyMetres,
-            p.RepId == repId ? null : p.RepName,
-            BusinessCalendar.ToLocal(p.CapturedAtUtc)));
-    }
+        int locationId, string repId, CancellationToken cancellationToken = default) =>
+        [.. (await ReadLatestAsync([locationId], repId, cancellationToken))[locationId]];
 
     /// <summary>
     ///     Saves a reading as the location's position, unless it is far from where the location should be and the rep has
@@ -193,11 +178,7 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
             (locationId, reading.Position.Latitude, reading.Position.Longitude, reading.AccuracyMetres))
             return new CaptureOfflineResult(CaptureOfflineStatus.SavedDifferently);
 
-        List<CaptureChange> changes = [];
-        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
-            changes.Add(CaptureChange.LocationReassigned);
-        if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
-            changes.Add(CaptureChange.LocationClosed);
+        List<CaptureChange> changes = await FindChangesAsync(locationId, repId, cancellationToken);
         if (await Standing(locationId).Select(p => p.Id).FirstOrDefaultAsync(cancellationToken) != position.Id)
             changes.Add(CaptureChange.PositionReplaced);
         return new CaptureOfflineResult(CaptureOfflineStatus.Saved, new SavedCapture(position.Id, changes));
@@ -232,6 +213,32 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
             await db.SaveChangesAsync(cancellation);
             return RevertPositionStatus.Reverted;
         }, cancellationToken);
+
+    /// <summary>
+    ///     Takes a position back that a rep found wrong with a tablet and sends now, whatever happened to the location since
+    ///     the snapshot. It was wrong even if someone has taken another one in the meantime. Sending it again is safe.
+    ///     Returns null when the snapshot is not the rep's or did not have the location, or the location never had the
+    ///     position.
+    /// </summary>
+    public async Task<SavedCapture?> RevertOfflineAsync(
+        int locationId, string repId, int positionId, OfflineCapture captured, CancellationToken cancellationToken = default)
+    {
+        if (await db.FindCapturedAtAsync(
+                repId, captured, locationId, timeProvider.GetUtcNow(), cancellationToken) is not { } capturedAt ||
+            await db.LocationPositions.AsNoTracking().SingleOrDefaultAsync(
+                p => p.Id == positionId && p.LocationId == locationId, cancellationToken) is not { } position)
+            return null;
+
+        await db.LocationPositions.Where(p => p.Id == positionId && p.RevertedAtUtc == null)
+            .ExecuteUpdateAsync(
+                update => update.SetProperty(p => p.RevertedAtUtc, (DateTimeOffset?)capturedAt), cancellationToken);
+
+        List<CaptureChange> changes = await FindChangesAsync(locationId, repId, cancellationToken);
+        if (await Standing(locationId).FirstOrDefaultAsync(cancellationToken) is { } current &&
+            current.CapturedAtUtc > position.CapturedAtUtc && current.RepId != repId)
+            changes.Add(CaptureChange.PositionReplaced);
+        return new SavedCapture(positionId, changes);
+    }
 
     /// <summary>
     ///     Saves a position that Head Office read from a map, for a location that has none. It never replaces one, so
@@ -270,6 +277,18 @@ internal sealed class LocationPositionStore(OrderingDbContext db, CoverageStore 
             await db.SaveChangesAsync(cancellation);
             return new EnterPositionResult(EnterPositionStatus.Saved);
         }, cancellationToken);
+
+    /// <summary>Finds what happened to the location by the time that something from a tablet arrives.</summary>
+    private async Task<List<CaptureChange>> FindChangesAsync(
+        int locationId, string repId, CancellationToken cancellationToken)
+    {
+        List<CaptureChange> changes = [];
+        if (!await coverage.IsAssignedAsync(locationId, repId, cancellationToken))
+            changes.Add(CaptureChange.LocationReassigned);
+        if (await db.IsClosedForGoodAsync(locationId, cancellationToken))
+            changes.Add(CaptureChange.LocationClosed);
+        return changes;
+    }
 
     // The town is where Head Office expects the location. Without its position, the last one taken is the best guess.
     private async Task<FarReading?> FindFarAsync(

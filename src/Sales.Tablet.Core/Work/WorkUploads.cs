@@ -82,6 +82,7 @@ public sealed record SentWork(int Id, string[] Changes)
         "RatedLater" => "You chose another Susceptibility on the website after this, so that one counts. This one is kept with its date.",
         "ToldLater" => "You said on the website after this that you told the customer, so that counts.",
         "ClosureChanged" => "Someone had changed or ended this Location's temporary closure since your last Sync, so this changed nothing. See the Location for what counts now.",
+        "PositionReplaced" when kind == "Position correction" => "Someone else had set another position here by then, so that one is used. The one that you took back is not used any more.",
         "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
         "VisitMovedLater" => "You chose another day for this visit on the website after this, so that one counts.",
         "SequencedLater" => "You chose another sequence on the website after this, so that one counts.",

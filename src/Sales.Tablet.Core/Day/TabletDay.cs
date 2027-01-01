@@ -48,6 +48,7 @@ public sealed class TabletDay(
     ProspectBook prospects,
     ProspectUpdateBook prospectUpdates,
     PositionBook positions,
+    PositionCorrectionBook positionCorrections,
     ClosureBook closures,
     DurationBook durations,
     DecisionBook decisions,
@@ -68,7 +69,7 @@ public sealed class TabletDay(
     private readonly WorkBook[] _books =
     [
         moves, closures, durations, decisions, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects,
-        prospectUpdates, positions, invitations, accountRequests, answers
+        prospectUpdates, positions, positionCorrections, invitations, accountRequests, answers
     ];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
@@ -81,7 +82,7 @@ public sealed class TabletDay(
         [moves, closures, durations, decisions, leads],
         [leadUpdates, prospects],
         [sequences, calls, prospectUpdates],
-        [orders, branchOrders, positions, invitations, accountRequests, answers]
+        [orders, branchOrders, positions, positionCorrections, invitations, accountRequests, answers]
     ];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
@@ -167,6 +168,13 @@ public sealed class TabletDay(
 
     /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
     public PositionBook Positions => positions;
+
+    /// <summary>The positions that the rep took back here. It is empty while the day is closed.</summary>
+    public PositionCorrectionBook PositionCorrections => positionCorrections;
+
+    /// <summary>Where a Location is, with what the rep took and took back here since the last Sync.</summary>
+    internal StandingPosition FindPosition(SnapshotLocation location) =>
+        StandingPosition.Of(Snapshot!, location, positions, positionCorrections);
 
     /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
     public MoveBook Moves => moves;

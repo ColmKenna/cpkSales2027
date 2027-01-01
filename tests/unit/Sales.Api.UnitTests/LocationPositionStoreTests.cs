@@ -41,14 +41,16 @@ public sealed class LocationPositionStoreTests : OrderingTestBase
     }
 
     [Fact]
-    public async Task Should_ReadOnlyTheWinningRowPerLocation_When_PositionHistoryGrows()
+    public async Task Should_ReadOnlyTwoRowsPerLocation_When_PositionHistoryGrows()
     {
         int other = await AddLocationAsync("Other");
         DateTimeOffset now = _clock.GetUtcNow();
         var reads = new PositionReads();
         await using OrderingDbContext db = _database.CreateContext(reads);
         var store = new LocationPositionStore(db, _coverage, _clock);
-        _db.LocationPositions.AddRange(Position(_shop, Colm, now), Position(other, null, now));
+        LocationPosition oldest = Position(_shop, Colm, now);
+        _db.LocationPositions.AddRange(
+            oldest, Position(_shop, null, now), Position(other, null, now), Position(other, null, now.AddHours(-1)));
         await _db.SaveChangesAsync();
         var first = await store.ReadLatestAsync([_shop, other], Colm);
         Assert.Equal(2, first.Count);
@@ -56,13 +58,13 @@ public sealed class LocationPositionStoreTests : OrderingTestBase
 
         LocationPosition tied = Position(_shop, Colm, now);
         _db.LocationPositions.AddRange(tied, Position(_shop, null, now.AddHours(1)),
-            Position(_shop, Colm, now.AddHours(2), reverted: true), Position(other, null, now.AddHours(-1)));
+            Position(_shop, Colm, now.AddHours(2), reverted: true), Position(other, null, now.AddHours(-2)));
         await _db.SaveChangesAsync();
         reads.Counts.Clear();
         var latest = await store.ReadLatestAsync([_shop, other], Colm);
         Assert.Equal(initialReads, Assert.Single(reads.Counts));
-        Assert.Equal(tied.Id, latest[_shop].Id);
-        Assert.Null(latest[_shop].RepName);
+        Assert.Equal([tied.Id, oldest.Id], latest[_shop].Select(p => p.Id));
+        Assert.All(latest[_shop], p => Assert.Null(p.RepName));
         Assert.Equal(first[other], latest[other]);
 
         LocationPosition Position(int location, string? rep, DateTimeOffset captured, bool reverted = false) => new()
@@ -176,12 +178,7 @@ public sealed class LocationPositionStoreTests : OrderingTestBase
     [Fact]
     public async Task Should_UseTheReadingThatWasTakenLast_When_ATabletSendsAnEarlierOneLater()
     {
-        var snapshot = new RepSnapshot
-        {
-            Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = [_shop]
-        };
-        _db.RepSnapshots.Add(snapshot);
-        await _db.SaveChangesAsync();
+        RepSnapshot snapshot = await AddSnapshotAsync();
         var captured = new OfflineCapture(snapshot.Id, _clock.GetUtcNow().AddHours(1));
         _clock.Advance(TimeSpan.FromHours(2));
         await CaptureAsync(NextDoor);
@@ -197,21 +194,62 @@ public sealed class LocationPositionStoreTests : OrderingTestBase
         Assert.Equal(
             [NextDoor, Shop],
             (await _store.ReadAsync(_shop, Colm)).Select(p => new GeoPosition(p.Latitude, p.Longitude)));
-        Assert.Equal(NextDoor.Latitude, (await _store.ReadLatestAsync([_shop], Colm))[_shop].Latitude);
+        Assert.Equal(NextDoor.Latitude, (await _store.ReadLatestAsync([_shop], Colm))[_shop].First().Latitude);
 
         Task<CaptureOfflineResult> SendAsync(PositionReading reading) =>
             _store.CaptureOfflineAsync(_shop, Colm, submission, reading, captured);
     }
 
+    [Theory]
+    [InlineData(Colm, false)]
+    [InlineData(Aoife, true)]
+    public async Task Should_TakeBackTheWrongPosition_When_SomeoneTookAnotherBeforeTheTabletSentIt(string next, bool isReported)
+    {
+        await AssignAsync(await AddLocationAsync("Other"), Aoife);
+        await CaptureAsync(Shop);
+        await CaptureAsync(Arklow, isConfirmed: true);
+        int wrong = (await _store.ReadAsync(_shop, Colm))[0].Id;
+        RepSnapshot snapshot = await AddSnapshotAsync();
+        _clock.Advance(TimeSpan.FromHours(1));
+        _db.LocationPositions.Add(new LocationPosition
+        {
+            LocationId = _shop, Latitude = NextDoor.Latitude, Longitude = NextDoor.Longitude, AccuracyMetres = 10,
+            RepId = next, CapturedAtUtc = _clock.GetUtcNow()
+        });
+        await _db.SaveChangesAsync();
+        _clock.Advance(TimeSpan.FromHours(1));
+        var captured = new OfflineCapture(snapshot.Id, snapshot.TakenAtUtc.AddMinutes(5));
+
+        SavedCapture? sent = await _store.RevertOfflineAsync(_shop, Colm, wrong, captured);
+        SavedCapture? again = await _store.RevertOfflineAsync(_shop, Colm, wrong, captured);
+
+        Assert.Equal(isReported ? [CaptureChange.PositionReplaced] : [], sent!.Changes);
+        Assert.Equal(sent.Changes, again!.Changes);
+        Assert.Equal(
+            [NextDoor, Shop],
+            (await _store.ReadAsync(_shop, Colm)).Select(p => new GeoPosition(p.Latitude, p.Longitude)));
+        Assert.Equal(
+            captured.At, (await _db.LocationPositions.AsNoTracking().SingleAsync(p => p.Id == wrong)).RevertedAtUtc);
+    }
+
+    [Fact]
+    public async Task Should_RefuseToTakeItBack_When_TheLocationNeverHadThePosition()
+    {
+        int other = await AddLocationAsync("Other");
+        await CaptureAsync(Shop);
+        int position = (await _store.ReadAsync(_shop, Colm))[0].Id;
+        RepSnapshot snapshot = await AddSnapshotAsync(other);
+        var captured = new OfflineCapture(snapshot.Id, snapshot.TakenAtUtc);
+
+        Assert.Null(await _store.RevertOfflineAsync(other, Colm, position, captured));
+        Assert.Null(await _store.RevertOfflineAsync(_shop, Colm, position, captured with { SnapshotId = Guid.NewGuid() }));
+        Assert.Single(await _store.ReadAsync(_shop, Colm));
+    }
+
     [Fact]
     public async Task Should_PreferTheTabletsReading_When_HeadOfficeEnteredAPositionSince()
     {
-        var snapshot = new RepSnapshot
-        {
-            Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = [_shop]
-        };
-        _db.RepSnapshots.Add(snapshot);
-        await _db.SaveChangesAsync();
+        RepSnapshot snapshot = await AddSnapshotAsync();
         _clock.Advance(TimeSpan.FromHours(1));
         int customer = await _db.Locations.Where(l => l.Id == _shop).Select(l => l.CustomerId).SingleAsync();
         await _store.EnterMissingAsync(customer, _shop, NextDoor, isConfirmed: true, "office");
@@ -311,6 +349,17 @@ public sealed class LocationPositionStoreTests : OrderingTestBase
     private Task<CapturePositionResult?> CaptureAsync(
         GeoPosition position, string repId = Colm, double accuracy = 10, bool isConfirmed = false) =>
         _store.CaptureAsync(_shop, repId, new PositionReading(position, accuracy), isConfirmed);
+
+    private async Task<RepSnapshot> AddSnapshotAsync(params int[] others)
+    {
+        var snapshot = new RepSnapshot
+        {
+            Id = Guid.NewGuid(), RepId = Colm, TakenAtUtc = _clock.GetUtcNow(), LocationIds = [_shop, .. others]
+        };
+        _db.RepSnapshots.Add(snapshot);
+        await _db.SaveChangesAsync();
+        return snapshot;
+    }
 
     private async Task<int> AddLocationAsync(string name)
     {

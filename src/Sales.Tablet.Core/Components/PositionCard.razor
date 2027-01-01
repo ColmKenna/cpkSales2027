@@ -2,12 +2,14 @@
 @inherits DayView
 
 @{
-    // The rep's own one counts before the snapshot's, until a snapshot can have it.
-    CapturedPosition? taken = Day.Positions.All.FirstOrDefault(item =>
-        item.LocationId == Location.Match.Id && (item.IsUnsent || item.SentDuring == Day.Snapshot!.Id));
+    StandingPosition standing = Day.FindPosition(Location);
 }
 <section class="card" id="position">
     <h2>Position</h2>
+    @if (_message is not null)
+    {
+        <div class="alert alert-success" role="status">@_message</div>
+    }
     @if (_problem is not null)
     {
         <div class="alert alert-error" role="alert">@_problem</div>
@@ -25,13 +27,19 @@
     }
     else
     {
-        @if (taken is not null)
+        @if (standing.Correction is { } correction)
         {
-            <p><strong>Confirmed on site</strong>, @WorkText.Format(taken.SavedAt!.Value) by you<br />@taken.Reading.Text<br /><a href="@taken.Page">@taken.StateText</a></p>
+            <p>You took back the position @correction.TakenBack.PlaceText.<br /><a href="@correction.Page">@correction.StateText</a></p>
         }
-        else if (Location.Position is { } position)
+        @if (standing.Current is { } position)
         {
-            <p><strong>@position.PrecisionText</strong>, @position.TakenText<br />@position.PlaceText</p>
+            <p>
+                <strong>@position.PrecisionText</strong>, @position.TakenText<br />@position.PlaceText
+                @if (standing.Taken is { } taken)
+                {
+                    <br /><a href="@taken.Page">@taken.StateText</a>
+                }
+            </p>
         }
         else
         {
@@ -40,6 +48,30 @@
         @if (!Location.Match.IsClosed)
         {
             <PositionReader Text="Set location from GPS" Hint="Tap this while you are at the Location." Read="TakeAsync" />
+            @if (standing.Current is not null)
+            {
+                <details class="revert" @key="standing.Current">
+                    <summary>Is this position wrong?</summary>
+                    @if (standing.Taken is { IsUnsent: true, CanDelete: false })
+                    {
+                        <p>Sending was interrupted, so this position may have arrived. Sync before you take it back.</p>
+                    }
+                    else if (standing.Earlier is { } earlier)
+                    {
+                        <p>The one before it was set on @earlier.TakenText: @earlier.PlaceText.</p>
+                        <button type="button" class="btn btn-secondary" @onclick="() => TakeBackAsync(standing)">Go back to the earlier position</button>
+                    }
+                    else if (standing.MayHaveEarlier)
+                    {
+                        <p>Sync first, so that this tablet knows whether there is an earlier position to go back to.</p>
+                    }
+                    else
+                    {
+                        <p>There is no earlier position to go back to.</p>
+                        <button type="button" class="btn btn-secondary" @onclick="() => TakeBackAsync(standing)">Remove this position</button>
+                    }
+                </details>
+            }
         }
     }
 </section>
@@ -48,23 +80,38 @@
     /// <summary>What the tablet read far from where the Location should be, while the rep has not said that they are there.</summary>
     private (ReadPositionDto Reading, FarReadingDto Far)? _toConfirm;
 
+    private string? _message;
     private string? _problem;
 
     [Parameter, EditorRequired] public SnapshotLocation Location { get; set; } = null!;
 
     private Task TakeAsync(ReadPositionDto reading)
     {
-        if (Location.FindFar(reading) is not { } far)
+        if (Location.FindFar(reading, Day.FindPosition(Location).Current) is not { } far)
             return SaveAsync(reading);
 
-        _toConfirm = (reading, far);
+        (_toConfirm, _message) = ((reading, far), null);
         return Task.CompletedTask;
     }
 
     private async Task SaveAsync(ReadPositionDto reading)
     {
-        (_toConfirm, _problem) = (null, null);
+        (_toConfirm, _message, _problem) = (null, null, null);
         if (!await Day.Positions.TakeAsync(Day.Snapshot!, Location, reading))
             _problem = "The position is not saved. The tablet may be full. Free some space and take it again.";
+    }
+
+    private async Task TakeBackAsync(StandingPosition standing)
+    {
+        (_message, _problem) = (null, null);
+        if (standing.Taken is { CanDelete: true } unsent)
+        {
+            await Day.Positions.DiscardAsync(unsent);
+            _message = "Your last position is deleted. It was not sent.";
+        }
+        else if (!await Day.PositionCorrections.SaveAsync(Day.Snapshot!, Location, standing.Current!, standing.Earlier))
+        {
+            _problem = "The position is not taken back. The tablet may be full. Free some space and try again.";
+        }
     }
 }

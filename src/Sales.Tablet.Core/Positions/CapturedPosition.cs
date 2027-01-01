@@ -25,6 +25,10 @@ public sealed class CapturedPosition : LocationWork
             new PositionUpload(
                 Id, Reading.Latitude, Reading.Longitude, Reading.AccuracyMetres, new Capture(SnapshotId, SavedAt!.Value)),
             TabletJson.Default.PositionUpload));
+
+    /// <summary>The same as the server gives it. Its id is zero until the server has it.</summary>
+    internal RepPositionDto ToPosition() => new(
+        ServerId ?? 0, Reading.Latitude, Reading.Longitude, Reading.AccuracyMetres, null, SavedAt ?? StartedAt);
 }
 
 /// <summary>A position as the server takes it.</summary>

@@ -40,6 +40,8 @@ public static class TabletServices
             settings, "prospect-updates", TabletJson.Default.CapturedProspectUpdate));
         services.AddSingleton(new WorkFiles<CapturedProspect>(settings, "prospects", TabletJson.Default.CapturedProspect));
         services.AddSingleton(new WorkFiles<CapturedPosition>(settings, "positions", TabletJson.Default.CapturedPosition));
+        services.AddSingleton(new WorkFiles<CapturedPositionCorrection>(
+            settings, "position-corrections", TabletJson.Default.CapturedPositionCorrection));
         services.AddSingleton(new WorkFiles<CapturedMove>(settings, "moves", TabletJson.Default.CapturedMove));
         services.AddSingleton(new WorkFiles<CapturedClosure>(settings, "closures", TabletJson.Default.CapturedClosure));
         services.AddSingleton(new WorkFiles<CapturedDuration>(settings, "durations", TabletJson.Default.CapturedDuration));
@@ -59,6 +61,7 @@ public static class TabletServices
         services.AddSingleton<ProspectBook>();
         services.AddSingleton<ProspectUpdateBook>();
         services.AddSingleton<PositionBook>();
+        services.AddSingleton<PositionCorrectionBook>();
         services.AddSingleton<ClosureBook>();
         services.AddSingleton<DurationBook>();
         services.AddSingleton<DecisionBook>();

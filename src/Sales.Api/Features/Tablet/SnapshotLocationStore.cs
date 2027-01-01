@@ -53,7 +53,7 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, SnapshotCall> recent = await ReadRecentCallsAsync(ids, repId, cancellationToken);
         ILookup<int, SnapshotOrder> recentOrders = await ReadRecentOrdersAsync(ids, repId, visible, cancellationToken);
         ILookup<int, UsualQuantity> usual = await orders.ReadUsualQuantitiesAsync(ids, cancellationToken);
-        IReadOnlyDictionary<int, RepPosition> taken = await positions.ReadLatestAsync(ids, repId, cancellationToken);
+        ILookup<int, RepPosition> taken = await positions.ReadLatestAsync(ids, repId, cancellationToken);
         (IReadOnlyDictionary<int, int> levelsOf, IReadOnlyList<IReadOnlyList<LowStockLevel>> levels) =
             await ReadLowStockLevelsAsync(ids, productIds, cancellationToken);
         Dictionary<int, int> branchesOf = await CountBranchesAsync(ids, cancellationToken);
@@ -165,7 +165,7 @@ internal sealed class SnapshotLocationStore(
                 [.. data.TiersOf[detail.CustomerId]],
                 [.. data.RecentOrders[match.Id]],
                 [.. data.Usual[match.Id]],
-                data.Positions.GetValueOrDefault(match.Id),
+                data.Positions[match.Id].FirstOrDefault(),
                 townPosition,
                 data.Chains.GetValueOrDefault(match.Id))
             {
@@ -176,7 +176,8 @@ internal sealed class SnapshotLocationStore(
                     : [],
                 SpecialistBrandIds = [.. data.SpecialistBrands[match.Id].Select(brand => brand.Id)],
                 ProspectId = detail.ProspectId,
-                Contacts = [.. data.Contacts[match.Id]]
+                Contacts = [.. data.Contacts[match.Id]],
+                EarlierPositions = [.. data.Positions[match.Id].Skip(1)]
             };
         })
     ];
@@ -490,7 +491,7 @@ internal sealed class SnapshotLocationStore(
         ILookup<int, int> TiersOf,
         ILookup<int, SnapshotOrder> RecentOrders,
         ILookup<int, UsualQuantity> Usual,
-        IReadOnlyDictionary<int, RepPosition> Positions,
+        ILookup<int, RepPosition> Positions,
         IReadOnlyDictionary<int, SnapshotChain> Chains,
         ILookup<int, SnapshotRange> Agreed,
         ILookup<int, RepBrand> SpecialistBrands,
