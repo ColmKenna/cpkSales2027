@@ -22,6 +22,8 @@
         <Compile Include="..\Shared\CallModels.cs" Link="Shared\CallModels.cs" />
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
+        <Compile Include="..\Shared\CycleEndModels.cs" Link="Shared\CycleEndModels.cs" />
+        <Compile Include="..\Shared\CycleEndRules.cs" Link="Shared\CycleEndRules.cs" />
         <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
         <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />

@@ -80,6 +80,14 @@ public sealed class CapturedCall : LocationWork
             ? Array.Find(campaign.Outcomes, outcome => outcome.Id == id)
             : null;
 
+    /// <summary>Whether it makes a visit that was waiting, as the server decides once it is sent.</summary>
+    internal bool Completes(EndedVisitDto visit) =>
+        IsVisit && LocationId == visit.Location.Id &&
+        (visit.OneOff is { } oneOff ? OneOff?.OneOff.Id == oneOff.Id
+            : visit.Campaign is { } campaign ? Array.Exists(
+                Campaigns, item => item.Campaign.Id == campaign.Id && FindOutcome(item)?.CompletesVisit == true)
+            : OneOff is null);
+
     internal override (string Path, JsonContent Content) ToRequest() =>
         (ApiPathTo("calls"), JsonContent.Create(CallUpload.Of(this), TabletJson.Default.CallUpload));
 

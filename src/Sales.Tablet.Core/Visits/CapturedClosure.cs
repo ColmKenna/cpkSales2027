@@ -43,8 +43,8 @@ public sealed class CapturedClosure : LocationWork
     };
 
     /// <summary>
-    ///     The queue of the closures and the moved visits of a Location. A visit can move to a day because the rep opened it
-    ///     again, and a closure takes the visits off its days.
+    ///     The queue of everything that the rep plans at a Location. A visit can move to a day because the rep opened it
+    ///     again, a closure takes the visits off its days, and one that was missed can't change any more.
     /// </summary>
     internal static object PlanQueueOf(int locationId) => ("Plan", locationId);
 

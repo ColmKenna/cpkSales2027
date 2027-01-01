@@ -67,6 +67,7 @@ public sealed record SentWork(int Id, string[] Changes)
         "LocationClosed" when kind == "Temporary closure" => "Head Office had closed this Location for good when the Temporary closure was sent, so it changed nothing.",
         "LocationClosed" => $"Head Office had closed this Location for good when the {kind} was sent.",
         "VisitSettled" when kind == "Visit duration" => "The visit had been made, missed or given to someone else already, so its minutes did not change.",
+        "VisitSettled" when kind == "Visit decision" => "Something else had happened to the visit by then, such as a Call or a later due date, so this changed nothing. See the Cycle End Digest for what counts now.",
         "MinutesChanged" => "The visit had other minutes by then than at your last Sync, so this changed nothing. See your planner for what counts now.",
         "VisitSettled" when kind == "Visit move" => "The visit had been made or missed already, so it did not move.",
         "VisitSettled" => "The one-off or campaign visit had been made, missed or cancelled already, so this Call did not complete it.",

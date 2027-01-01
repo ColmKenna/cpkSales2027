@@ -24,6 +24,7 @@ internal sealed class SnapshotStore(
     PlannerStore planner,
     ScheduleConflictStore conflicts,
     NotSuppliedStore notSupplied,
+    CycleEndStore cycleEnd,
     IOptions<SyncReminderOptions> reminders,
     BusinessCalendar calendar)
 {
@@ -72,7 +73,8 @@ internal sealed class SnapshotStore(
             SpecialistBrands = batch.SpecialistBrands,
             Prospects = await prospects.ReadOpenAsync(rep.Id, cancellationToken),
             LocationTypes = await prospects.ReadLocationTypesAsync(rep.Id, cancellationToken),
-            NotSupplied = await notSupplied.ReadAsync(rep.Id, cancellationToken)
+            NotSupplied = await notSupplied.ReadAsync(rep.Id, cancellationToken),
+            CycleEnd = await cycleEnd.ReadAsync(rep.Id, cancellationToken)
         };
 
         db.RepSnapshots.Add(new RepSnapshot

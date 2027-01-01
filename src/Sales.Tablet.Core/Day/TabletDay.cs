@@ -50,6 +50,7 @@ public sealed class TabletDay(
     PositionBook positions,
     ClosureBook closures,
     DurationBook durations,
+    DecisionBook decisions,
     MoveBook moves,
     SequenceBook sequences,
     BranchOrderBook branchOrders,
@@ -65,18 +66,18 @@ public sealed class TabletDay(
     // Everything that the rep records here.
     private readonly WorkBook[] _books =
     [
-        moves, closures, durations, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates,
-        positions, invitations, answers
+        moves, closures, durations, decisions, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects,
+        prospectUpdates, positions, invitations, answers
     ];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
     // that an Order was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that
     // completes it, and before the sequence of that day. A Prospect goes before the Calls and Orders there. Within a stage,
     // what shares a queue goes in the order in which the rep saved it: what they did with a Lead before the Prospect that it
-    // became, and a Location's closures among the visits that they moved there.
+    // became, and a Location's closures among what they planned there.
     private readonly WorkBook[][] _stages =
     [
-        [moves, closures, durations, leads],
+        [moves, closures, durations, decisions, leads],
         [leadUpdates, prospects],
         [sequences, calls, prospectUpdates],
         [orders, branchOrders, positions, invitations, answers]
@@ -171,6 +172,50 @@ public sealed class TabletDay(
 
     /// <summary>How long visits take, as the rep entered it here. It is empty while the day is closed.</summary>
     public DurationBook Durations => durations;
+
+    /// <summary>What the rep decided here about visits that nobody made in time. It is empty while the day is closed.</summary>
+    public DecisionBook Decisions => decisions;
+
+    /// <summary>
+    ///     The Cycle End Digest of the last Sync, as it is after what the rep decided and moved here since. A Call that they
+    ///     recorded here takes the visits that it makes out of it. Null while the day is closed, and in one that an older app
+    ///     saved.
+    /// </summary>
+    public CycleEndDigestDto? CycleEnd
+    {
+        get
+        {
+            if (Snapshot is not { CycleEnd: { } digest } snapshot)
+                return null;
+
+            CapturedCall[] visited = [.. calls.All.Where(call => call.IsVisit && call.IsAheadOf(snapshot))];
+            ILookup<int, PlannedVisitDto> planned =
+                Planner!.Locations.SelectMany(stop => stop.Visits).ToLookup(visit => visit.Id);
+            EndedVisitDto[] visits =
+            [
+                .. digest.Waiting.Concat(digest.Decided)
+                    .Where(visit => !Array.Exists(visited, call => call.Completes(visit)))
+                    .OrderBy(visit => visit.EndsOn)
+                    .Select(visit => decisions.Apply(visit, snapshot) is var decided && decided.IsMissed
+                        ? decided with { ScheduledOn = null }
+                        : decided with { ScheduledOn = FindDay(decided) })
+            ];
+            return new CycleEndDigestDto(
+                Today,
+                digest.Day,
+                [.. visits.Where(visit => visit.Decision is null)],
+                [.. visits.Where(visit => visit.Decision is not null)]);
+
+            // The planner has every visit but those that are on a later day than it goes to.
+            DateOnly? FindDay(EndedVisitDto visit) =>
+                planned[visit.Id].FirstOrDefault() is { } found
+                    ? found.ScheduledOn >= Today ? found.ScheduledOn : null
+                    : visit.ScheduledOn;
+        }
+    }
+
+    /// <summary>Whether the rep marked a visit as missed here, so that the lists leave it out.</summary>
+    internal bool IsMissed(int locationId, VisitDueDto due) => decisions.IsMissed(Snapshot!, locationId, due);
 
     /// <summary>The temporary closures that the rep entered here. It is empty while the day is closed.</summary>
     public ClosureBook Closures => closures;

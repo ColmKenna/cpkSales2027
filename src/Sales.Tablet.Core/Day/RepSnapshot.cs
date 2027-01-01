@@ -72,6 +72,12 @@ public sealed record RepSnapshot(
     public NotSuppliedOrderDto[] NotSupplied { get; init; } = [];
 
     /// <summary>
+    ///     The rep's Cycle End Digest. What they decided here since is in <see cref="TabletDay.CycleEnd" />. Null in a day
+    ///     saved by an older app.
+    /// </summary>
+    public CycleEndDigestDto? CycleEnd { get; init; }
+
+    /// <summary>
     ///     The Ranges that a list of products can be narrowed to. In a day saved by an older app, the products don't say
     ///     which they are in, so there are none.
     /// </summary>
@@ -389,6 +395,8 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(ClosureUpload))]
 [JsonSerializable(typeof(CapturedDuration))]
 [JsonSerializable(typeof(DurationUpload))]
+[JsonSerializable(typeof(CapturedDecision))]
+[JsonSerializable(typeof(DecisionUpload))]
 [JsonSerializable(typeof(CapturedSequence))]
 [JsonSerializable(typeof(SequenceUpload))]
 [JsonSerializable(typeof(CapturedBranchOrder))]

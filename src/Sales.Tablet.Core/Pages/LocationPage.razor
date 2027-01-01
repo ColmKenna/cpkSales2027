@@ -62,7 +62,7 @@ else
         {
             <p>Main contact: <strong>None yet</strong></p>
         }
-        @foreach (VisitDueDto due in location.VisitsDue)
+        @foreach (VisitDueDto due in location.VisitsDue.Where(due => !Day.IsMissed(Id, due)))
         {
             <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>
             <VisitReason Campaign="due.Campaign" OneOff="due.OneOff" />

@@ -33,6 +33,8 @@ public sealed class CapturedDuration : LocationWork
     [JsonIgnore] public override string Page => $"visit-durations/{Id}";
     [JsonIgnore] internal override string WebsitePage => $"rep/planner?selected={LocationId}";
 
+    [JsonIgnore] internal override object Queue => CapturedClosure.PlanQueueOf(LocationId);
+
     /// <summary>The rep enters other minutes instead.</summary>
     [JsonIgnore] public override bool CanEdit => false;
 

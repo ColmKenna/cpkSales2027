@@ -130,7 +130,8 @@ public abstract class CapturedWork
     private static readonly string[] Kinds =
     [
         "Call", "Order", "Multi-branch order", "Lead", "Lead update", "Prospect", "Prospect update", "Position",
-        "Visit move", "Visit duration", "Temporary closure", "Visit sequence", "Invitation", "Not supplied update"
+        "Visit move", "Visit duration", "Visit decision", "Temporary closure", "Visit sequence", "Invitation",
+        "Not supplied update"
     ];
 
     /// <summary>Counts what a list has, such as "1 Call and 2 Orders".</summary>

@@ -79,6 +79,9 @@ internal sealed record SnapshotContent(
 
     /// <summary>See <see cref="NotSuppliedStore.ReadAsync" />. Their locations need not be among the others.</summary>
     public IReadOnlyList<NotSuppliedOrder> NotSupplied { get; init; } = [];
+
+    /// <summary>See <see cref="CycleEndStore.ReadAsync" />. Its visits need not be at the other locations either.</summary>
+    public CycleEndDigest? CycleEnd { get; init; }
 }
 
 /// <param name="VisitsDue">The visits that it is waiting for now, first deadline first.</param>

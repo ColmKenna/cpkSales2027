@@ -5,7 +5,11 @@ namespace Sales.Tablet.Core.Visits;
 
 /// <summary>The visits that the signed-in rep moved with this tablet.</summary>
 public sealed class MoveBook(
-    WorkFiles<CapturedMove> files, ClosureBook closures, DurationBook durations, TimeProvider timeProvider)
+    WorkFiles<CapturedMove> files,
+    ClosureBook closures,
+    DurationBook durations,
+    DecisionBook decisions,
+    TimeProvider timeProvider)
     : WorkBook<CapturedMove>("Visit move", files, timeProvider)
 {
     /// <summary>
@@ -70,8 +74,8 @@ public sealed class MoveBook(
     }
 
     /// <summary>
-    ///     The snapshot's planner as it is today, with what the rep moved here since, when they closed Locations and how long
-    ///     they said that visits take.
+    ///     The snapshot's planner as it is today, with what the rep moved here since, when they closed Locations, how long
+    ///     they said that visits take and which they marked as missed.
     /// </summary>
     /// <param name="except">Moves to leave out, or null.</param>
     /// <param name="sequence">The sequence that the rep chose here for a day, or null.</param>
@@ -104,6 +108,12 @@ public sealed class MoveBook(
         {
             if (visit.State != "Open")
                 return visit;
+            if (decisions.IsMissed(snapshot, visit.Id))
+                return visit with
+                {
+                    State = "Missed", NeedsDay = false, ScheduledOn = visit.ScheduledOn < today ? visit.ScheduledOn : null
+                };
+
             DateTimeOffset? movedAt = null;
             if (moved.TryGetValue(visit.Id, out (DateOnly? Day, DateTimeOffset At) move))
             {
