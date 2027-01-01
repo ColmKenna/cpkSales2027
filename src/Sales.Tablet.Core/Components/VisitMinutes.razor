@@ -1,0 +1,73 @@
+@* How long the rep expects the visit on a day to take, as on the website's planner. *@
+@inherits DayView
+
+@if (_problem is not null)
+{
+    <div id="@ProblemId" class="alert alert-error" role="alert">@_problem</div>
+}
+@if (_saved is { } saved && saved.On == Day.Snapshot)
+{
+    <div class="alert alert-success" role="status">@saved.Text</div>
+}
+<div class="visit-day">
+    <form @onsubmit="SaveAsync">
+        <label>
+            Minutes for this visit@(Stop.Minutes is { } usual ? $" (usually {usual})" : null)
+            <input type="number" name="minutes" min="@LocationProfileRules.MinVisitMinutes" max="@LocationProfileRules.MaxVisitMinutes" placeholder="@Stop.Minutes"
+                   aria-describedby="@(_problem is null ? null : ProblemId)" aria-invalid="@(_problem is null ? null : "true")"
+                   @bind:get="Entered" @bind:set="value => _entered = value" />
+        </label>
+        <button type="submit" class="btn btn-secondary" aria-label="Save the minutes for @Stop.Name">Save</button>
+    </form>
+</div>
+
+@code {
+    /// <summary>What the rep entered and has not saved, or null while they have not changed the minutes.</summary>
+    private string? _entered;
+
+    private string? _problem;
+
+    /// <summary>What was saved. After a Sync, the website can have other minutes.</summary>
+    private (string Text, RepSnapshot On)? _saved;
+
+    [Parameter, EditorRequired] public PlannedLocationDto Stop { get; set; } = null!;
+
+    /// <summary>The day that the visit is on.</summary>
+    [Parameter, EditorRequired] public DateOnly On { get; set; }
+
+    /// <summary>A page can have several stops, and the same stop on several days.</summary>
+    private string ProblemId => $"minutes-error-{Stop.Location.Id}-{Stop.OneOff?.Id}-{On:yyyyMMdd}";
+
+    private string Entered => _entered ?? Stop.OwnMinutesOn(On)?.ToString(CultureInfo.InvariantCulture) ?? "";
+
+    private async Task SaveAsync()
+    {
+        (_problem, _saved) = (null, null);
+        if (Day.Snapshot is not { } snapshot || snapshot.FindLocation(Stop.Location.Id) is not { } location)
+            return;
+
+        int? minutes = null;
+        if (Entered.Trim() is { Length: > 0 } entered)
+        {
+            if (!int.TryParse(entered, NumberStyles.None, CultureInfo.InvariantCulture, out int own) ||
+                !LocationProfileRules.IsVisitMinutes(own))
+            {
+                _problem = $"Nothing was saved. Enter a whole number of minutes from {LocationProfileRules.MinVisitMinutes} to " +
+                    $"{LocationProfileRules.MaxVisitMinutes}, or leave this empty.";
+                return;
+            }
+
+            minutes = own;
+        }
+
+        if (!await Day.Durations.SaveAsync(snapshot, location, Stop, On, minutes))
+        {
+            _problem = "The minutes are not saved. The tablet may be full. Free some space and save them again.";
+            return;
+        }
+
+        (_entered, _saved) = (null, (
+            $"{Stop.Name} takes {(minutes is { } taken ? DayLoad.Format(taken) : "its usual time")} on {VisitDueDto.Name(On)}.",
+            snapshot));
+    }
+}

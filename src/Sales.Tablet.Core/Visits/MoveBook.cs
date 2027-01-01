@@ -4,7 +4,8 @@ using Sales.Tablet.Core.Work;
 namespace Sales.Tablet.Core.Visits;
 
 /// <summary>The visits that the signed-in rep moved with this tablet.</summary>
-public sealed class MoveBook(WorkFiles<CapturedMove> files, ClosureBook closures, TimeProvider timeProvider)
+public sealed class MoveBook(
+    WorkFiles<CapturedMove> files, ClosureBook closures, DurationBook durations, TimeProvider timeProvider)
     : WorkBook<CapturedMove>("Visit move", files, timeProvider)
 {
     /// <summary>
@@ -69,7 +70,8 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, ClosureBook closures
     }
 
     /// <summary>
-    ///     The snapshot's planner as it is today, with what the rep moved here since, and when they closed Locations.
+    ///     The snapshot's planner as it is today, with what the rep moved here since, when they closed Locations and how long
+    ///     they said that visits take.
     /// </summary>
     /// <param name="except">Moves to leave out, or null.</param>
     /// <param name="sequence">The sequence that the rep chose here for a day, or null.</param>
@@ -114,7 +116,9 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, ClosureBook closures
                 visit = visit with { ScheduledOn = null, SequenceNumber = null };
             return visit with
             {
-                IsOverdue = visit.EndsOn < today, NeedsDay = visit.ScheduledOn is not { } day || day < today
+                IsOverdue = visit.EndsOn < today,
+                NeedsDay = visit.ScheduledOn is not { } day || day < today,
+                Minutes = durations.Find(snapshot, visit)
             };
         }
 

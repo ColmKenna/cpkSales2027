@@ -36,11 +36,19 @@
     {
         <div><a href="@Move.Page">@Move.MovedText</a> · @Move.StateText</div>
     }
+    @if (Duration is not null)
+    {
+        <div><a href="@Duration.Page">@(Duration.Minutes is { } own ? $"Takes {DayLoad.Format(own)}" : "Takes its usual time")</a> · @Duration.StateText</div>
+    }
     @if (CanMove)
     {
         <details>
-            <summary>@(On is null ? "Choose a day" : "Move")<span class="sr-only">: @Stop.Name</span></summary>
+            <summary>@(On is null ? "Choose a day" : "Move or change minutes")<span class="sr-only">: @Stop.Name</span></summary>
             <MoveVisit Planner="Planner" Stop="Stop" From="On" Moved="Moved" />
+            @if (On is { } scheduled)
+            {
+                <VisitMinutes Stop="Stop" On="scheduled" />
+            }
         </details>
     }
     @ChildContent
@@ -68,6 +76,11 @@
     private CapturedMove? Move => Day.Moves.Unsent.FirstOrDefault(move => move.Stop == Stop.Stop &&
         Stop.Visits.Any(visit => (On is null ? visit.NeedsDay : visit.ScheduledOn == On) &&
             move.Visits.Any(moved => moved.Id == visit.Id)));
+
+    /// <summary>The minutes that the rep entered here for it and did not send yet.</summary>
+    private CapturedDuration? Duration => Day.Durations.Unsent.FirstOrDefault(duration =>
+        Stop.Visits.Any(visit => (On is null ? visit.NeedsDay : visit.ScheduledOn == On) &&
+            duration.Visits.Any(timed => timed.Id == visit.Id)));
 
     /// <summary>One at a Location that is not on the tablet could not be sent.</summary>
     private bool CanMove => (On is { } day ? Stop.CanMove(day) : Stop.Unscheduled.Any()) &&

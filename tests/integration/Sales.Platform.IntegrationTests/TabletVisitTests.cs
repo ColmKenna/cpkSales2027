@@ -143,6 +143,37 @@ public sealed class TabletVisitTests(StaffSite site) : IClassFixture<StaffSite>,
             }));
     }
 
+    [Fact]
+    public async Task Should_TakeTheMinutesOver_When_TheRepSetThemOnTheTablet()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        int visit = await AddVisitAsync(shop);
+        RepSnapshot day = await site.DownloadAsync(rep);
+        CapturedDuration duration = new()
+        {
+            Id = Guid.NewGuid(), RepId = day.RepId, SnapshotId = day.Id, LocationId = shop, Location = "Shop", Place = "Town",
+            StartedAt = day.TakenAt, SavedAt = DateTimeOffset.UtcNow, OneOffId = null, Day = RepTablet.Today, Minutes = 75,
+            Visits = [new TimedVisit(visit, null)]
+        };
+
+        Assert.Empty((await site.SendAcceptedAsync(duration, rep)).Changes);
+        Assert.Empty((await site.SendAcceptedAsync(duration, rep)).Changes);
+
+        Assert.Equal(75, (await site.DownloadAsync(rep)).Planner.Locations.Single().OwnMinutesOn(RepTablet.Today));
+        using HttpClient browser = site.Browser(rep), api = site.Api(rep);
+        Assert.Contains(@"name=""minutes"" value=""75""", await ReadAsync(browser, $"/rep/planner?selected={shop}"));
+
+        (StaffSite.Account other, _) = await site.AddRepAsync();
+        Assert.Equal(400, (await site.SendAsync(duration, other)).RefusedWith);
+        foreach ((int minutes, int[] visits) in new[] { (4, new[] { visit }), (60, []), (60, [visit, visit]) })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
+                $"/api/v1/staff/rep/locations/{shop}/captured-durations", new
+                {
+                    captured = new { snapshotId = day.Id, at = DateTimeOffset.UtcNow }, minutes,
+                    visits = visits.Select(id => new { id, minutes = (int?)null })
+                }));
+    }
+
     private async Task<CapturedMove> MoveAsync(RepSnapshot day, int location, DateOnly to)
     {
         TabletSettings settings = RepTablet.Settings(_folder);
@@ -150,6 +181,8 @@ public sealed class TabletVisitTests(StaffSite site) : IClassFixture<StaffSite>,
             new WorkFiles<CapturedMove>(settings, "moves", TabletJson.Default.CapturedMove),
             new ClosureBook(
                 new WorkFiles<CapturedClosure>(settings, "closures", TabletJson.Default.CapturedClosure), TimeProvider.System),
+            new DurationBook(
+                new WorkFiles<CapturedDuration>(settings, "durations", TabletJson.Default.CapturedDuration), TimeProvider.System),
             TimeProvider.System);
         Assert.True(await book.MoveAsync(
             day, RepTablet.Today, day.FindLocation(location)!, new(location), RepTablet.Today, to));

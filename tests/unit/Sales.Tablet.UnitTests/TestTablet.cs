@@ -249,7 +249,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
                 return await SaveOrderAsync(request, cancellationToken);
             case { } address when Path.GetFileName(address) is "leads" or "lead-updates" or "prospects" or "prospect-updates" or "positions" or "visit-moves" or "sequence"
-                or "captured-told" or "captured-closures"
+                or "captured-told" or "captured-closures" or "captured-durations"
                 or "captured-branch-orders":
                 return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
             case { } address when address.EndsWith("/calls", StringComparison.Ordinal):

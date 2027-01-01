@@ -25,6 +25,7 @@
         <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
         <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
+        <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />
         <Compile Include="..\Shared\MeasureDto.cs" Link="Shared\MeasureDto.cs" />
         <Compile Include="..\Shared\NotSuppliedModels.cs" Link="Shared\NotSuppliedModels.cs" />
         <Compile Include="..\Shared\OrderLineModels.cs" Link="Shared\OrderLineModels.cs" />

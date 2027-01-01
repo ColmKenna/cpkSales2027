@@ -36,8 +36,8 @@ public sealed record UploadResult(
 /// <param name="Changes">
 ///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
 ///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled, CannotInvite,
-///     SequencedLater, DayPassed, LeadFollowedUp, ProspectClosed, ProspectConverted, DetailsKept, RatedLater, ToldLater or
-///     ClosureChanged. It was saved all the same.
+///     SequencedLater, DayPassed, LeadFollowedUp, ProspectClosed, ProspectConverted, DetailsKept, RatedLater, ToldLater,
+///     ClosureChanged or MinutesChanged. It was saved all the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
@@ -66,6 +66,8 @@ public sealed record SentWork(int Id, string[] Changes)
         "LocationReassigned" => $"This Location was no longer yours when the {kind} was sent. The {kind} is saved all the same.",
         "LocationClosed" when kind == "Temporary closure" => "Head Office had closed this Location for good when the Temporary closure was sent, so it changed nothing.",
         "LocationClosed" => $"Head Office had closed this Location for good when the {kind} was sent.",
+        "VisitSettled" when kind == "Visit duration" => "The visit had been made, missed or given to someone else already, so its minutes did not change.",
+        "MinutesChanged" => "The visit had other minutes by then than at your last Sync, so this changed nothing. See your planner for what counts now.",
         "VisitSettled" when kind == "Visit move" => "The visit had been made or missed already, so it did not move.",
         "VisitSettled" => "The one-off or campaign visit had been made, missed or cancelled already, so this Call did not complete it.",
         "OverFreeAllowance" => "With this Order you have given more free of charge this month than you may, because something else used your allowance since your Sync. The Order is saved all the same. Tell your Sales Manager.",

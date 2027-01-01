@@ -169,7 +169,10 @@ internal enum CaptureChange
     /// <summary>
     ///     Someone changed or ended the location's temporary closure since the rep's tablet knew of it, and that counts.
     /// </summary>
-    ClosureChanged
+    ClosureChanged,
+
+    /// <summary>The visit got other minutes since the rep's tablet knew of it, and those count.</summary>
+    MinutesChanged
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>

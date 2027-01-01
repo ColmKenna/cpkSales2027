@@ -209,6 +209,7 @@ rep.MapBranchOrderHandoverEndpoints();
 rep.MapCapturedInvitationEndpoints();
 rep.MapCapturedNotSuppliedEndpoints();
 rep.MapCapturedClosureEndpoints();
+rep.MapCapturedDurationEndpoints();
 rep.MapCustomerAccess(manager: false);
 
 app.MapCatalogEndpoints();

@@ -49,6 +49,7 @@ public sealed class TabletDay(
     ProspectUpdateBook prospectUpdates,
     PositionBook positions,
     ClosureBook closures,
+    DurationBook durations,
     MoveBook moves,
     SequenceBook sequences,
     BranchOrderBook branchOrders,
@@ -64,8 +65,8 @@ public sealed class TabletDay(
     // Everything that the rep records here.
     private readonly WorkBook[] _books =
     [
-        moves, closures, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates, positions,
-        invitations, answers
+        moves, closures, durations, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects, prospectUpdates,
+        positions, invitations, answers
     ];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
@@ -75,7 +76,7 @@ public sealed class TabletDay(
     // became, and a Location's closures among the visits that they moved there.
     private readonly WorkBook[][] _stages =
     [
-        [moves, closures, leads],
+        [moves, closures, durations, leads],
         [leadUpdates, prospects],
         [sequences, calls, prospectUpdates],
         [orders, branchOrders, positions, invitations, answers]
@@ -167,6 +168,9 @@ public sealed class TabletDay(
 
     /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
     public MoveBook Moves => moves;
+
+    /// <summary>How long visits take, as the rep entered it here. It is empty while the day is closed.</summary>
+    public DurationBook Durations => durations;
 
     /// <summary>The temporary closures that the rep entered here. It is empty while the day is closed.</summary>
     public ClosureBook Closures => closures;

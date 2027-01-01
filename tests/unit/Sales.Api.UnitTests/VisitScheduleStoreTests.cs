@@ -171,6 +171,58 @@ public sealed class VisitScheduleStoreTests : OrderingTestBase
         Assert.Equal([null, null], await MinutesAsync());
     }
 
+    [Fact]
+    public async Task Should_SetTheMinutesFromATablet_When_TheVisitIsStillToBeMade()
+    {
+        // The first day has passed by the time that they arrive, and the visit needs another.
+        await AddVisitsAsync((5, 18, 13), (19, 25, 13), (26, 31, null));
+        int[] ids = await IdsAsync();
+
+        Assert.Empty(await SaveCapturedAsync(60, new(ids[0], null), new(ids[1], null)));
+        Assert.Empty(await SaveCapturedAsync(60, new(ids[0], null), new(ids[1], null)));
+        Assert.Equal([60, 60, null], await MinutesAsync());
+
+        Assert.Empty(await SaveCapturedAsync(null, new(ids[0], 60), new(ids[1], 60)));
+        Assert.Equal([null, null, null], await MinutesAsync());
+    }
+
+    [Fact]
+    public async Task Should_KeepTheMinutesOfTheWebsite_When_TheTabletDidNotKnowOfThem()
+    {
+        await AddVisitsAsync((5, 18, 20), (19, 25, 20));
+        int[] ids = await IdsAsync();
+        await SetDurationAsync(20, 90);
+
+        Assert.Equal(
+            [CaptureChange.MinutesChanged], await SaveCapturedAsync(60, new(ids[0], null), new(ids[1], null)));
+        Assert.Empty(await SaveCapturedAsync(90, new(ids[0], null), new(ids[1], null)));
+
+        Assert.Equal([90, 90], await MinutesAsync());
+    }
+
+    [Fact]
+    public async Task Should_LeaveTheMinutes_When_TheVisitIsMadeOrSomeoneElses()
+    {
+        await AddVisitsAsync((5, 18, 20));
+        int[] ids = await IdsAsync();
+
+        Assert.Equal([CaptureChange.VisitSettled],
+            await _store.SaveCapturedDurationAsync(_shop, "rep-aoife", 60, [new(ids[0], null)]));
+        Assert.Equal([CaptureChange.VisitSettled],
+            await _store.SaveCapturedDurationAsync(_shop + 1, Colm, 60, [new(ids[0], null)]));
+        await _db.VisitDues.ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.State, VisitDueState.Done), TestContext.Current.CancellationToken);
+        Assert.Equal([CaptureChange.VisitSettled], await SaveCapturedAsync(60, new SeenDuration(ids[0], null)));
+
+        Assert.Equal([null], await MinutesAsync());
+    }
+
+    private Task<CaptureChange[]> SaveCapturedAsync(int? minutes, params SeenDuration[] seen) =>
+        _store.SaveCapturedDurationAsync(_shop, Colm, minutes, seen);
+
+    private Task<int[]> IdsAsync() =>
+        _db.VisitDues.AsNoTracking().OrderBy(due => due.EndsOn).Select(due => due.Id).ToArrayAsync();
+
     private static DateOnly Oct(int day) => new DateOnly(2026, 10, 1).AddDays(day - 1);
 
     private static DateOnly? Oct(int? day) => day is { } known ? Oct(known) : null;
