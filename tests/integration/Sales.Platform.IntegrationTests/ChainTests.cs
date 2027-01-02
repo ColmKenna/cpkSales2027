@@ -246,7 +246,7 @@ public sealed partial class ChainTests(StaffSite site) : IClassFixture<StaffSite
             Assert.Matches($@"name=""BranchIds"" value=""{branch}"" checked", start);
         Assert.DoesNotContain("Dalkey shop", start);
         Assert.Contains("1 branch that is closed for good is not listed.", start);
-        Assert.Contains("Choose at least one branch.", await PostPageAsync(browser, $"{page}?handler=Branches", start));
+        AssertAsksForABranch(await PostPageAsync(browser, $"{page}?handler=Branches", start), branches[0]);
 
         string list = await FollowAsync(await PostAsync(browser, $"{page}?handler=Branches", start,
             [.. branches[..3].Select(id => ("BranchIds", $"{id}"))]));

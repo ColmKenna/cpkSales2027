@@ -4,6 +4,7 @@
     LocationDto location = Model.Order.Location;
     MultiBranchOrderDto order = Model.Order;
     ViewData["Title"] = $"Multi-branch order for {location.Name}";
+    bool noneTicked = ViewData.ModelState[nameof(Model.BranchIds)]?.Errors.Count > 0;
     (string Id, string Text)[] steps =
     [
         (MultiBranchOrderModel.BranchesStep, $"Branches ({order.ChosenIds.Length})"),
@@ -130,12 +131,12 @@
                 <p>@(order.Lines.Length == 0
                         ? "Every open branch is ticked at first. You can change this later."
                         : "A branch that you add gets the quantity for all branches of each product. One that you take off loses the quantities that you adjusted for it.")</p>
-                <fieldset class="choices branch-choices">
+                <fieldset class="choices branch-choices" aria-describedby="branches-error">
                     <legend class="sr-only">Branches</legend>
                     @foreach (ChainBranchDto branch in order.Branches)
                     {
                         <label>
-                            <input type="checkbox" name="BranchIds" value="@branch.Id" checked="@Model.BranchIds.Contains(branch.Id)" />
+                            <input type="checkbox" name="BranchIds" asp-error-key="BranchIds" value="@branch.Id" checked="@Model.BranchIds.Contains(branch.Id)" />
                             <span>
                                 <strong>@branch.Name, @branch.Town</strong>
                                 <small>@branch.RepText</small>
@@ -146,6 +147,7 @@
                             </span>
                         </label>
                     }
+                    <span id="branches-error" asp-validation-for="BranchIds" tabindex="@(noneTicked ? "-1" : null)" autofocus="@noneTicked"></span>
                 </fieldset>
                 @if (ChainBranchDto.DescribeClosed(order.ClosedBranches) is { } left)
                 {

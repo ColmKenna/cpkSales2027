@@ -85,8 +85,11 @@ public sealed partial class BuyerRepeatOrderTests(StaffSite site) : IClassFixtur
         int id = await AddAsync(Order(location, null, mary, (products[0], 2), (products[1], 3), (products[2], 4)));
         string page = await ReadAsync(buyer, Repeat(id));
 
-        await AddLinesAsync(buyer, page, id);
-        Assert.Contains("Nothing was added. Tick the products", await ReadAsync(buyer, Repeat(id)));
+        Assert.DoesNotContain("aria-invalid", page);
+        string unticked = await PostPageAsync(buyer, $"{Repeat(id)}?handler=Add", page, ShownFields(page));
+        Assert.Matches("(?s)role=\"group\"[^>]*aria-describedby=\"lines-error\".*name=\"lines\\[2\\]\\.IsTicked\"[^>]*aria-invalid=\"true\"", unticked);
+        Assert.Matches("id=\"lines-error\"[^>]*autofocus[^>]*><span[^>]*>Nothing was added. Tick the products", unticked);
+        Assert.Empty(await DraftAsync(location));
         await SetAsync(buyer, page, id, location, products[0], "9");
 
         // The page is from before that, and what is on the order stays as it is.
@@ -206,9 +209,12 @@ public sealed partial class BuyerRepeatOrderTests(StaffSite site) : IClassFixtur
 
     /// <summary>Sends the form as the page shows it, with what the buyer ticks or chooses.</summary>
     private static Task AddLinesAsync(HttpClient browser, string html, int orderId, params (string, string)[] chosen) =>
-        AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, $"{Repeat(orderId)}?handler=Add", html,
-            [.. ShownField().Matches(html).Select(field => (field.Groups[1].Value, field.Groups[2].Value))
-                .DistinctBy(field => field.Item1), .. chosen]));
+        AssertStatusAsync(HttpStatusCode.Redirect,
+            PostAsync(browser, $"{Repeat(orderId)}?handler=Add", html, [.. ShownFields(html), .. chosen]));
+
+    private static (string, string)[] ShownFields(string html) =>
+        [.. ShownField().Matches(html).Select(field => (field.Groups[1].Value, field.Groups[2].Value))
+            .DistinctBy(field => field.Item1)];
 
     private static Task SetAsync(
         HttpClient browser, string html, int orderId, int location, Guid product, string quantity, string unit = "Each") =>

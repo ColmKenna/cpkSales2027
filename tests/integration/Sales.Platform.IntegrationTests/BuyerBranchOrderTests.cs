@@ -267,6 +267,7 @@ public sealed partial class BuyerBranchOrderTests(StaffSite site, ITestOutputHel
         using HttpClient buyer = site.Browser();
         await buyer.InviteBuyerAsync(db, master);
         string page = await ReadAsync(buyer, Page(master));
+        AssertAsksForABranch(await PostPageAsync(buyer, $"{Page(master)}&handler=Branches", page), branches[0]);
         await ChooseAsync(buyer, page, master, branches);
         await SaveRowAsync(buyer, page, master, Quantities(products[0], "5", (branches[1], "2")));
         await SaveRowAsync(buyer, page, master, Quantities(products[1], "", (branches[1], "3")));
