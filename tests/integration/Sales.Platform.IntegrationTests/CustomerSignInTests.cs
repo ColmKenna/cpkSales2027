@@ -1,4 +1,7 @@
 using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
@@ -10,6 +13,49 @@ namespace Sales.Platform.IntegrationTests;
 public sealed class CustomerSignInTests(StaffSite site) : IClassFixture<StaffSite>
 {
     private const string Password = "My long passphrase";
+
+    /// <summary>What a buyer can ask for before they are signed in. Every other endpoint has to check the session itself.</summary>
+    private static readonly string[] Open =
+        ["/api/v1/customer/invitation/{action}", "/api/v1/customer/sign-in", "/api/v1/customer/sign-out"];
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("0000000000000000000000000000000000000000000000000000000000000000")]
+    public async Task Should_RefuseEveryOtherEndpoint_When_TheSessionIsMissingOrUnknown(string? session)
+    {
+        RouteEndpoint[] endpoints =
+        [
+            .. site.ApiServices.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+                .Where(endpoint => PathOf(endpoint).StartsWith("/api/v1/customer/", StringComparison.Ordinal))
+        ];
+        Assert.Equal(Open.Order(), endpoints.Select(PathOf).Intersect(Open).Order());
+        using HttpClient api = site.Api();
+        if (session is not null)
+            api.DefaultRequestHeaders.Add("X-Customer-Session", session);
+
+        List<string> answered = [];
+        foreach (RouteEndpoint endpoint in endpoints.ExceptBy(Open, PathOf))
+        {
+            string method = Assert.Single(endpoint.Metadata.GetRequiredMetadata<IHttpMethodMetadata>().HttpMethods);
+            string path = PathOf(endpoint)
+                .Replace(":int}", "}", StringComparison.Ordinal)
+                .Replace(":guid}", "}", StringComparison.Ordinal);
+            path = endpoint.RoutePattern.Parameters.Aggregate(path, (filled, parameter) => filled.Replace(
+                $"{{{parameter.Name}}}",
+                parameter.ParameterPolicies.Any(policy => policy.Content == "guid") ? $"{Guid.NewGuid()}" : "1",
+                StringComparison.Ordinal));
+            using var request = new HttpRequestMessage(new HttpMethod(method), path);
+            if (method != HttpMethods.Get)
+                request.Content = JsonContent.Create(new { });
+            using HttpResponseMessage response = await api.SendAsync(request);
+            if (response.StatusCode != HttpStatusCode.Unauthorized)
+                answered.Add($"{method} {path}: {(int)response.StatusCode}");
+        }
+
+        Assert.Empty(answered);
+
+        static string PathOf(RouteEndpoint endpoint) => $"/{endpoint.RoutePattern.RawText?.Trim('/')}";
+    }
 
     [Theory]
     [InlineData(false, true)]
