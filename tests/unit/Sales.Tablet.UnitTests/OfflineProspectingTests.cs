@@ -450,6 +450,8 @@ public sealed class OfflineProspectingTests : TabletTestBase
         _tablet.IsOnline = false;
         await GoAsync("leads");
 
+        Assert.Equal("1 Lead: Converted Leads", Text("#converted-leads summary"));
+        Assert.Equal("1 Lead: Dead Leads", Text("#dead-leads summary"));
         Assert.Contains("Converted Wed 16 Dec 2026: Bay Vet in Arklow, Wicklow", Text("#converted-leads"));
         Assert.DoesNotContain("Kiosk", Text("#converted-leads"));
         Assert.Contains("Closed Mon 14 Dec 2026: Unit never opened", Text("#dead-leads"));
