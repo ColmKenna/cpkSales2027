@@ -1,12 +1,11 @@
 using System.Net;
-using System.Text;
-using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sales.Web.Pages.Staff.Manager;
 using Sales.Web.Services;
+using static Sales.Api.UnitTests.PageModelSetup;
 
 namespace Sales.Api.UnitTests;
 
@@ -272,32 +271,12 @@ public sealed class AbsenceVisitsModelTests
 
     private static AbsenceVisitsModel CreateModel(Func<HttpRequestMessage, HttpResponseMessage> send)
     {
-        var http = new HttpClient(new StubHandler(send)) { BaseAddress = new Uri("https://sales.test") };
+        HttpClient http = CreateApi(send);
         var client = new ManagerClient(http, NullLogger<ManagerClient>.Instance);
         return new AbsenceVisitsModel(client)
         {
             Id = AbsenceId,
-            PageContext = new PageContext
-            {
-                HttpContext = new DefaultHttpContext(),
-                ActionDescriptor = new CompiledPageActionDescriptor
-                {
-                    ViewEnginePath = "/Pages/Staff/Manager/AbsenceVisits"
-                }
-            }
+            PageContext = CreatePageContext("/Pages/Staff/Manager/AbsenceVisits")
         };
-    }
-
-    private static HttpResponseMessage JsonResponse<T>(T value) =>
-        new(HttpStatusCode.OK)
-        {
-            Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json")
-        };
-
-    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> send) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(send(request));
     }
 }
