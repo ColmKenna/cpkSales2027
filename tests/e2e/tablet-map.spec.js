@@ -35,6 +35,23 @@ test('zooming keeps the chosen pin in the middle', async ({ page }) => {
   }
 });
 
+test('the focused pin is in front of the chosen one', async ({ page }) => {
+  await page.locator('#east').evaluate(pin => {
+    pin.setAttribute('aria-current', 'true');
+    pin.style.left = '21%';
+    pin.style.top = '31%';
+  });
+  const front = () => page.locator('#west').evaluate(pin => {
+    const box = pin.getBoundingClientRect();
+    return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2).id;
+  });
+  expect(await front()).toBe('east');
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#west')).toBeFocused();
+  expect(await front()).toBe('west');
+});
+
 test('zooming keeps what is in the middle when no pin is chosen', async ({ page }) => {
   await zoom(page, 400);
   expect(await page.locator('.map-frame').evaluate(frame =>
