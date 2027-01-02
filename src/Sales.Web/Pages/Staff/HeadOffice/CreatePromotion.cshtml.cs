@@ -181,20 +181,15 @@ public sealed class CreatePromotionModel(
         if (BuyRangeId is not null && BuyRange is null)
             return NotFound();
 
-        if (BuyProductId is { } buyId)
+        Guid[] chosen = [.. new[] { BuyProductId, GetProductId }.OfType<Guid>().Distinct()];
+        if (chosen.Length > 0)
         {
-            ApiCallResult<ProductDetailsDto> product = await catalog.GetProductAsync(buyId, cancellationToken);
-            if (product.Value is null)
-                return StaffAccessFilter.Failure(product.StatusCode);
-            BuyProduct = product.Value.Item;
-        }
-
-        if (GetProductId is { } getId)
-        {
-            ApiCallResult<ProductDetailsDto> product = await catalog.GetProductAsync(getId, cancellationToken);
-            if (product.Value is null)
-                return StaffAccessFilter.Failure(product.StatusCode);
-            GetProduct = product.Value.Item;
+            (CatalogItemDto[]? products, IActionResult? failure) =
+                await ReadOrFailAsync(catalog.GetProductsAsync(chosen, cancellationToken));
+            if (products is null)
+                return failure!;
+            BuyProduct = Array.Find(products, product => product.Id == BuyProductId);
+            GetProduct = Array.Find(products, product => product.Id == GetProductId);
         }
 
         // The page has one search at a time: first for what to buy, and then for the reward.

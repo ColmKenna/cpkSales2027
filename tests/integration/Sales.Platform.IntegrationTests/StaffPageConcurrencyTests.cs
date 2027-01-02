@@ -386,6 +386,39 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
     }
 
     [Fact]
+    public async Task Should_ReadOnlySummaries_When_APageOnlyNamesItsProducts()
+    {
+        string key = $"{Guid.NewGuid():N}"[..8];
+        Guid[] products = await site.AddProductsAsync($"Buy {key}", $"Get {key}");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        int range = await site.WithDbAsync(async db =>
+            (await new ProductRangeStore(db).CreateAsync($"Summer {key}", products.ToHashSet())).Range!.Id);
+        string rangePage = $"/head-office/ranges/{range}", form = await ReadAsync(browser, rangePage);
+        ConcurrentQueue<string> reads = new();
+        using (Intercept((request, _, next) =>
+        {
+            if (request.Method == HttpMethod.Get)
+                reads.Enqueue(request.RequestUri!.AbsolutePath);
+            return next();
+        }))
+        {
+            const string summaries = "/api/v1/staff/head-office/products/summaries";
+            string promotion = $"/head-office/promotions/new?BuyProductId={products[0]}&GetProductId={products[1]}";
+            string offer = await ReadAsync(browser, promotion);
+            Assert.Contains($"Buy {key}", offer);
+            Assert.Contains($"Get {key}", offer);
+            Assert.Equal([summaries], reads.Where(path => path.Contains("/products", StringComparison.Ordinal)));
+
+            reads.Clear();
+            Assert.Equal(rangePage, await RedirectAsync(PostAsync(
+                browser, $"{rangePage}/products/{products[0]}/remove", form, ("confirmed", "true"))));
+            Assert.Equal([summaries], reads);
+        }
+
+        Assert.Contains($"Removed from Summer {key}. Buy {key} is now Unavailable.", await ReadAsync(browser, rangePage));
+    }
+
+    [Fact]
     public async Task Should_LoadOrderEntryPadTabInOneParallelWave()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
