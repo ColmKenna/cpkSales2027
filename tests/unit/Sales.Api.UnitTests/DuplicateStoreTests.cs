@@ -179,10 +179,19 @@ public sealed class DuplicateStoreTests : OrderingTestBase
         ProspectVisit merged = Assert.Single(kept.Merged);
         Assert.Equal((first, "Aoife", false, "Ask for Mary"), (merged.ProspectId, merged.RepName, merged.IsOwn, merged.Notes));
         Assert.True(Assert.Single(await _prospects.ListAsync(Colm)).HasMerged);
-        Assert.Equal("Merged into the Prospect of Colm, who has your notes too",
-            TextOf(Assert.Single(await _prospects.ListAsync(Aoife)).Outcome!));
 
-        // Their tablets say the same. Aoife's doesn't get the name of a prospect that is not theirs.
+        // Aoife reads whose it is now, but not the name or the town of a prospect that is not theirs.
+        foreach (ProspectOutcome outcome in new[]
+                 {
+                     Assert.Single(await _prospects.ListAsync(Aoife)).Outcome!,
+                     (await _prospects.FindAsync(Aoife, first))!.Outcome!
+                 })
+        {
+            Assert.Equal("Merged into the Prospect of Colm, who has your notes too", TextOf(outcome));
+            Assert.Null(outcome.MergedInto);
+        }
+
+        // Their tablets say the same.
         ProspectVisit onTablet = Assert.Single(Assert.Single(await _prospects.ReadOpenAsync(Colm)).Merged);
         Assert.Equal((first, "Aoife", false, "Ask for Mary"), (onTablet.ProspectId, onTablet.RepName, onTablet.IsOwn, onTablet.Notes));
         SettledProspect gone = await ReadSettledAsync(Aoife);

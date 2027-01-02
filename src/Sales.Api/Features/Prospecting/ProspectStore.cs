@@ -75,7 +75,9 @@ internal sealed record RepProspect(
 /// <param name="IsOwn">Whether that is the rep who saved this prospect.</param>
 /// <param name="Customer">Null for another rep's location, which this rep must not find out about.</param>
 /// <param name="LastOrderedOn">When a location that was handed over last ordered before that.</param>
-/// <param name="MergedInto">The prospect that goes on.</param>
+/// <param name="MergedInto">
+///     The prospect that goes on. Null for another rep's, which this rep must not find out about.
+/// </param>
 internal sealed record ProspectOutcome(
     DuplicateOutcome Outcome,
     DateOnly DecidedOn,
@@ -408,7 +410,7 @@ internal sealed class ProspectStore(
                 row.Outcome == DuplicateOutcome.HandedOver && row.LastOrderedAtUtc is { } orderedAt
                     ? BusinessCalendar.DayOf(orderedAt)
                     : null,
-                row.MergedInto);
+                row.KeptRepId == row.RepId ? row.MergedInto : null);
         });
     }
 
@@ -605,11 +607,7 @@ internal sealed class ProspectStore(
                 return new SettledProspect(shown, BusinessCalendar.DayOf(prospect.ConvertedAtUtc!.Value), null, null);
 
             Prospect? own = prospect.MergedInto is { } kept && kept.RepId == repId ? kept : null;
-            return new SettledProspect(
-                shown,
-                outcome.DecidedOn,
-                own is null ? outcome with { MergedInto = null } : outcome,
-                own?.SubmissionId);
+            return new SettledProspect(shown, outcome.DecidedOn, outcome, own?.SubmissionId);
         }
     }
 
