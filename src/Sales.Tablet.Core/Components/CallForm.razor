@@ -270,14 +270,17 @@
     {
         <DeleteQuestion Work="Call" Deleted="Leave" Keep="() => _isDiscarding = false" />
     }
-    <div class="actions">
-        <button type="button" class="btn btn-primary" @onclick="() => FinishAsync(Finish)">Save Call</button>
-        @if (Call.Channel == CapturedCall.Phone && ThenText is not null)
-        {
-            <button type="button" class="btn btn-secondary" @onclick="() => FinishAsync(FinishThen)">@ThenText</button>
-        }
-        <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
-    </div>
+    else
+    {
+        <div class="actions">
+            <button type="button" class="btn btn-primary" @onclick="() => FinishAsync(Finish)">Save Call</button>
+            @if (Call.Channel == CapturedCall.Phone && ThenText is not null)
+            {
+                <button type="button" class="btn btn-secondary" @onclick="() => FinishAsync(FinishThen)">@ThenText</button>
+            }
+            <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
+        </div>
+    }
 </div>
 
 @code {

@@ -119,21 +119,24 @@ else
         {
             <DeleteQuestion Work="order" Deleted="@(() => Navigation.NavigateTo(Day.FindPlacePage(order), replace: true))" Keep="() => _isDeleting = false" />
         }
-        <div class="actions">
-            @if (prices is not null && !_isChecking)
-            {
-                <button type="button" class="btn btn-primary" @onclick="() => CheckAsync(order)">Check Order</button>
-            }
-            else if (order.Agreed is not null)
-            {
-                <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(order)">Save Order</button>
-                @if (prices is not null)
+        else
+        {
+            <div class="actions">
+                @if (prices is not null && !_isChecking)
                 {
-                    <button type="button" class="btn btn-secondary" @onclick="() => ShowAsync(false)">Change</button>
+                    <button type="button" class="btn btn-primary" @onclick="() => CheckAsync(order)">Check Order</button>
                 }
-            }
-            <button type="button" class="btn btn-secondary" @onclick="() => _isDeleting = true">Delete</button>
-        </div>
+                else if (order.Agreed is not null)
+                {
+                    <button type="button" class="btn btn-primary" @onclick="() => SaveAsync(order)">Save Order</button>
+                    @if (prices is not null)
+                    {
+                        <button type="button" class="btn btn-secondary" @onclick="() => ShowAsync(false)">Change</button>
+                    }
+                }
+                <button type="button" class="btn btn-secondary" @onclick="() => _isDeleting = true">Delete</button>
+            </div>
+        }
     }
 }
 

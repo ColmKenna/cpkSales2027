@@ -60,6 +60,15 @@ public abstract class TabletTestBase : IAsyncLifetime
     protected IElement Button(string text, string? label = null) => _screen.FindAll("button").Single(button =>
         button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label));
 
+    /// <summary>Checks that the app moved the focus last to this element.</summary>
+    protected void AssertFocused(string selector)
+    {
+        object? focused = _app.JSInterop.Invocations
+            .Last(call => call.Identifier.EndsWith("focus", StringComparison.Ordinal)).Arguments[0];
+        Assert.Equal(
+            _screen.Find(selector).GetAttribute("blazor:elementReference"), Assert.IsType<ElementReference>(focused).Id);
+    }
+
     protected Task ClickAsync(string text, string? label = null)
     {
         _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
