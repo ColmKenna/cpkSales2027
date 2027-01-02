@@ -180,6 +180,7 @@ public sealed class OfflineProgressTests : TabletTestBase
         Assert.Contains("Rejected by Head Office. Nothing on this Order will be supplied.", Words("#recent-orders"));
         Assert.Contains("Reason: Their account is closed", Words("#recent-orders"));
         Assert.Equal(own, _screen.Find("#recent-orders a").GetAttribute("href"));
+        Assert.Equal("Open the Order on this tablet: Order 900", Words("#recent-orders a"));
         await GoAsync(own);
         Assert.Equal("Rejected", _screen.Find("#progress h2").TextContent);
         Assert.Contains("Order 900, as at your last Sync.", Words("#progress"));

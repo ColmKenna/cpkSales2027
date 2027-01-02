@@ -67,7 +67,11 @@ public sealed class OfflineRecentCallTests : TabletTestBase
         await ClickAsync("Save Call");
         await ClickAsync("Sync");
 
-        await GoAsync(Assert.Single(Day.Calls.All).Page);
+        string page = Assert.Single(Day.Calls.All).Page;
+        await GoAsync("locations/1");
+        Assert.Equal(
+            "Open the Call on this tablet: In-person Call on 28 Dec 2026, 08:00", Text($"#recent-calls a[href='{page}']"));
+        await GoAsync(page);
         await ClickAsync("Record follow-up call");
 
         Assert.Contains("Adds to the In-person Call on 28 Dec 2026, 08:00.", Text(".call-help"));

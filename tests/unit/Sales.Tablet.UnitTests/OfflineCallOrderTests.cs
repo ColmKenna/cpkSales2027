@@ -150,7 +150,9 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         await GoAsync(page);
         Assert.NotNull(Button("On order (2)", "On order (2): Hand Cream"));
         await ClickAsync("Save Call");
-        Assert.Equal("Check your Call", Text("h1"));
+        Assert.Equal(
+            ["H1 Check your Call", "H2 Draft Order", "H3 Offers"],
+            _screen.FindAll("main h1, main h2, main h3").Select(heading => $"{heading.TagName} {heading.TextContent}"));
         Assert.Contains("Draft Order It is not sent with the Call.", Text("main").Replace("OrderIt", "Order It"));
         Assert.Contains("2 at €10.00 each", Text("main"));
         Assert.Contains("€5.00 off", Text("main"));
@@ -163,6 +165,9 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         await StartCallAsync(day => day);
         await MarkLowAsync(Days.Cream);
         await OrderAsync(Days.Cream, "2");
+
+        // A screen reader says what comes into a box that was there already.
+        Assert.Contains("", Statuses());
         _tablet.IsOnline = true;
         _tablet.Day = rep =>
         {
@@ -171,7 +176,7 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         };
         await ClickAsync("Sync");
 
-        Assert.Contains("No longer assigned to you.", Text("main"));
+        Assert.Contains(Statuses(), status => status.StartsWith("No longer assigned to you.", StringComparison.Ordinal));
         Assert.Contains("Hand Cream CRE-1", Text("#draft-order"));
         Assert.Contains("Quantity: 2", Text("#draft-order"));
         Assert.Empty(_screen.FindAll("#draft-order button"));
@@ -179,6 +184,29 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         await ClickAsync("Save Call");
         Assert.Equal(WorkState.Ready, Assert.Single(Calls.All).State);
     }
+
+    [Fact]
+    public async Task Should_LinkTheProblemToTheButtonsOfItsProduct_When_ASyncTakesOneAway()
+    {
+        await StartCallAsync(day => day);
+        foreach (SnapshotProduct product in new[] { Days.Cream, Days.Plasters })
+        {
+            await MarkLowAsync(product);
+            await OrderAsync(product, "2");
+        }
+
+        _tablet.IsOnline = true;
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) is var day
+            ? day with { Products = [.. day.Products.Where(product => product.Id != Days.Plasters.Id)] }
+            : day;
+        await ClickAsync("Sync");
+
+        string problem = Button("Remove from order", "Remove from order: Plasters").GetAttribute("aria-describedby")!;
+        Assert.Equal("No longer available to you. Remove it.", Text($"[id='{problem}']"));
+        Assert.Null(Button("Remove from order", "Remove from order: Hand Cream").GetAttribute("aria-describedby"));
+    }
+
+    private string[] Statuses() => [.. _screen.FindAll("main > [role=status]").Select(status => status.TextContent.Trim())];
 
     private async Task StartCallAsync(Func<RepSnapshot, RepSnapshot> change, string channel = "phone")
     {

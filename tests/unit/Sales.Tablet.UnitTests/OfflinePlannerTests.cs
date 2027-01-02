@@ -1,5 +1,6 @@
 using AngleSharp.Dom;
 using Bunit;
+using Microsoft.AspNetCore.Components.Web;
 using Sales.Tablet.Core.Day;
 
 namespace Sales.Tablet.UnitTests;
@@ -151,6 +152,27 @@ public sealed class OfflinePlannerTests : TabletTestBase
         static RepPositionDto At(double latitude, double longitude) => new(5, latitude, longitude, 12, null, DateTimeOffset.UnixEpoch);
 
         IElement Button(string text) => _screen.FindAll("button").Single(button => button.TextContent == text);
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task Should_MoveTheFocusToTheVisits_When_APinIsChosenWithoutTouchingIt(int clicks, bool isMoved)
+    {
+        await OpenAsync((planner, _) => planner, day => day.With(1, row => row with { Position = new RepPositionDto(5, 52.9, -6.2, 12, null, DateTimeOffset.UnixEpoch) }));
+        int before = FocusCalls();
+        string details = ReferenceTo("#pin-details");
+
+        await _screen.Find(".pin").ClickAsync(new MouseEventArgs { Detail = clicks });
+
+        Assert.Contains("Murphy's Pharmacy", Text("#pin-details h3"));
+        Assert.Equal(isMoved ? before + 1 : before, FocusCalls());
+        if (isMoved)
+            AssertFocused(details);
+
+        // Choosing it again hides the visits, so the focus stays on the pin.
+        await _screen.Find(".pin").ClickAsync(new MouseEventArgs { Detail = clicks });
+        Assert.Equal(isMoved ? before + 1 : before, FocusCalls());
     }
 
     [Fact]

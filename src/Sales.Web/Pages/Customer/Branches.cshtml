@@ -3,6 +3,7 @@
 @{
     BuyerBranchOrder order = Model.Order;
     ViewData["Title"] = "Order for multiple branches";
+    bool noneTicked = ViewData.ModelState[nameof(Model.BranchIds)]?.Errors.Count > 0;
     (string Id, string Text)[] steps =
     [
         (BranchesModel.BranchesStep, $"Branches ({order.ChosenIds.Length})"),
@@ -134,12 +135,12 @@ else if (Model.Step == BranchesModel.BranchesStep)
             <p>@(order.Lines.Length == 0
                     ? "Every open branch is ticked at first. You can change this later."
                     : "A branch that you add gets the quantity for all branches of each product.")</p>
-            <fieldset class="choices branch-choices">
+            <fieldset class="choices branch-choices" aria-describedby="branches-error">
                 <legend class="sr-only">Branches</legend>
                 @foreach (ChainBranchDto each in order.Branches)
                 {
                     <label>
-                        <input type="checkbox" name="BranchIds" value="@each.Id" checked="@Model.BranchIds.Contains(each.Id)" />
+                        <input type="checkbox" name="BranchIds" asp-error-key="BranchIds" value="@each.Id" checked="@Model.BranchIds.Contains(each.Id)" />
                         <span>
                             <strong>@each.Name, @each.Town</strong>
                             @if (each.DescribeClosure(order.Today) is { } closed)
@@ -149,6 +150,7 @@ else if (Model.Step == BranchesModel.BranchesStep)
                         </span>
                     </label>
                 }
+                <span id="branches-error" asp-validation-for="BranchIds" tabindex="@(noneTicked ? "-1" : null)" autofocus="@noneTicked"></span>
             </fieldset>
             <p>To order for @order.Name itself, <a asp-page="./Index" asp-route-locationId="@Model.ChainId">start an order for that location</a>.</p>
             <button class="btn btn-primary" type="submit">@(order.IsStarted ? "Save branches" : "Choose products")</button>

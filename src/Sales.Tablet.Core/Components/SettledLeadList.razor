@@ -4,7 +4,7 @@
     <section class="card" id="@Id">
         <h2>@Title</h2>
         <details>
-            <summary>@(Leads.Length == 1 ? "1 Lead" : $"{Leads.Length} Leads")</summary>
+            <summary>@(Leads.Length == 1 ? "1 Lead" : $"{Leads.Length} Leads")<span class="sr-only">: @Title</span></summary>
             <ul class="visits" role="list">
                 @foreach (SettledLead settled in Leads)
                 {

@@ -185,7 +185,7 @@ else
                 }
                 @if (Array.Find(recorded, own => own.ServerId == call.Id) is { } recordedHere)
                 {
-                    <p><a href="@recordedHere.Page">Open the Call on this tablet</a></p>
+                    <p><a href="@recordedHere.Page">Open the Call on this tablet<span class="sr-only">: @RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @WorkText.Format(call.At)</span></a></p>
                 }
                 @if (call.FollowUp is { Original: var original })
                 {
@@ -230,7 +230,7 @@ else
                 <OrderProgress Order="order" LocationId="Id" />
                 @if (Array.Find(taken, own => own.ServerId == order.Id) is { } takenHere)
                 {
-                    <p><a href="@takenHere.Page">Open the Order on this tablet</a></p>
+                    <p><a href="@takenHere.Page">Open the Order on this tablet<span class="sr-only">: Order @order.Id</span></a></p>
                 }
                 @if (order is { State: "Pending", TakenBy: null })
                 {

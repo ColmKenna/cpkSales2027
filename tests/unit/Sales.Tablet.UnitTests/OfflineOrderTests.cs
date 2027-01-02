@@ -58,6 +58,7 @@ public sealed class OfflineOrderTests : TabletTestBase
 
         await ClickAsync("Check Order");
         Assert.Equal("Check your Order", Text("h1"));
+        Assert.Equal("Products", Text("#agreed h2"));
         Assert.Contains("11 at €9.50 each: €104.50", Text("#agreed"));
         Assert.Empty(Orders.Ready);
         await ClickAsync("Save Order");

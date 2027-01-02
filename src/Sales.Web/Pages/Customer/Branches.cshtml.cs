@@ -127,7 +127,7 @@ public sealed class BranchesModel(BuyerClient api) : BuyerPageModel(api)
         Step = BranchesStep;
         if (BranchIds.Length == 0)
         {
-            Problem = "Choose at least one branch.";
+            ModelState.AddModelError(nameof(BranchIds), "Choose at least one branch.");
             return await ShowAsync();
         }
 

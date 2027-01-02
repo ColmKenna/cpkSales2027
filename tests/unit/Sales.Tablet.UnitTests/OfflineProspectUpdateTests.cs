@@ -216,7 +216,7 @@ public sealed class OfflineProspectUpdateTests : TabletTestBase
         await GoAsync("leads");
         Assert.Empty(_screen.FindAll("#earlier-prospects"));
         Assert.Contains("Has the notes of another Prospect too", Text("#to-finish"));
-        Assert.Contains("3 Prospects", Text("#decided"));
+        Assert.Equal("3 Prospects: Decided by Head Office", Text("#decided summary"));
         Assert.Contains("Already covered by Aoife Byrne", Text("#decided"));
         Assert.DoesNotContain("To complete", Text("#decided"));
         Assert.Contains("Already a customer — now assigned to you, last ordered 14 Mar 2026", Text("#decided"));
@@ -253,7 +253,7 @@ public sealed class OfflineProspectUpdateTests : TabletTestBase
         await ClickAsync("Sync");
         _tablet.IsOnline = false;
         await GoAsync("leads");
-        Assert.Contains("1 Prospect, 1 to complete", Text("#customers"));
+        Assert.Equal("1 Prospect, 1 to complete: Now customers", Text("#customers summary"));
         Assert.Contains("A customer since Fri 18 Dec 2026", Text("#customers"));
         Assert.Contains("To complete: contact details, location type", Text("#customers"));
 
