@@ -121,6 +121,59 @@ public sealed class CustomerLoginLimitTests(StaffSite site) : IClassFixture<Staf
             PostAsync(browser, "/customer/sign-in", form, ("contactId", "1"), ("password", "Wrong password 123")));
     }
 
+    [Theory]
+    [InlineData("10.0.0.1", HttpStatusCode.OK)]
+    [InlineData("203.0.113.50", HttpStatusCode.TemporaryRedirect)]
+    public async Task Should_BelieveThatTheVisitorUsedHttps_When_AListedProxySaysSo(string sender, HttpStatusCode expected)
+    {
+        await using var proxied = new ProxiedSite(webTrustedProxy: "10.0.0.1", apiTrustedProxy: null);
+        using HttpClient browser = proxied.PlainHttp(socketIp: sender);
+        browser.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
+
+        await AssertStatusAsync(expected, browser.GetAsync("/customer/sign-in"));
+    }
+
+    [Fact]
+    public async Task Should_KeepTheHostsOwnProxySwitch_When_NoProxyIsListed()
+    {
+        await using var proxied = new ProxiedSite(webTrustedProxy: null, apiTrustedProxy: null, trustsEveryProxy: true);
+        // The host reads the headers before the site's own steps, so a made-up socket address would undo them.
+        using HttpClient browser = proxied.PlainHttp(socketIp: null);
+        browser.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
+
+        await AssertStatusAsync(HttpStatusCode.OK, browser.GetAsync("/customer/sign-in"));
+
+        // The proxy adds the visitor's address last. What the visitor wrote before it does not count.
+        for (int attempt = 1; attempt <= 24; attempt++)
+            await AssertStatusAsync(HttpStatusCode.BadRequest, SignInFromAsync($"192.0.2.{attempt}, 198.51.100.1"));
+        await AssertStatusAsync(HttpStatusCode.TooManyRequests, SignInFromAsync("192.0.2.250, 198.51.100.1"));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, SignInFromAsync("198.51.100.2"));
+
+        // Without the form's token the page refuses it, which shows that the limit let it through.
+        async Task<HttpResponseMessage> SignInFromAsync(string forwardedFor)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/customer/sign-in");
+            request.Headers.Add("X-Forwarded-For", forwardedFor);
+            return await browser.SendAsync(request);
+        }
+    }
+
+    [Theory]
+    [InlineData("KnownProxies", "proxy.example.com")]
+    [InlineData("KnownNetworks", "10.0.0.0/99")]
+    public void Should_NotStart_When_AListedProxyIsNotAnAddress(string setting, string value)
+    {
+        using WebApplicationFactory<SalesWebEntryPoint> web = new WebApplicationFactory<SalesWebEntryPoint>()
+            .WithWebHostBuilder(builder => builder.UseEnvironment("Development")
+                .UseSetting("Auth:ClientSecret", "test-secret")
+                .UseSetting($"ForwardedHeaders:{setting}:0", value));
+
+        var refusal = Assert.Throws<InvalidOperationException>(() => web.CreateClient());
+
+        Assert.Contains($"ForwardedHeaders:{setting}", refusal.Message);
+        Assert.Contains(value, refusal.Message);
+    }
+
     [Fact]
     public async Task FailedInvitationAcceptIssuesOnlyOneApiRequest()
     {
@@ -194,7 +247,7 @@ public sealed class CustomerLoginLimitTests(StaffSite site) : IClassFixture<Staf
         private readonly WebApplicationFactory<SalesWebEntryPoint> _web;
         private readonly ConcurrentQueue<string> _apiCalls = new();
 
-        public ProxiedSite(string? webTrustedProxy, string? apiTrustedProxy)
+        public ProxiedSite(string? webTrustedProxy, string? apiTrustedProxy, bool trustsEveryProxy = false)
         {
             _api = new WebApplicationFactory<SalesApiEntryPoint>().WithWebHostBuilder(builder =>
             {
@@ -211,6 +264,10 @@ public sealed class CustomerLoginLimitTests(StaffSite site) : IClassFixture<Staf
                 builder.UseSetting("Auth:ClientSecret", "test-secret");
                 if (webTrustedProxy is not null)
                     builder.UseSetting("ForwardedHeaders:KnownProxies:0", webTrustedProxy);
+                // What ASPNETCORE_FORWARDEDHEADERS_ENABLED=true sets.
+                if (trustsEveryProxy)
+                    builder.UseSetting("ForwardedHeaders_Enabled", "true");
+                builder.UseSetting("https_port", "443");
                 builder.ConfigureServices(services =>
                     services.AddSingleton<IStartupFilter>(new SocketIpStartupFilter(SocketIpHeader)));
                 builder.ConfigureServices(services =>
@@ -230,6 +287,15 @@ public sealed class CustomerLoginLimitTests(StaffSite site) : IClassFixture<Staf
             client.DefaultRequestHeaders.Add(SocketIpHeader, socketIp);
             if (forwardedFor is not null)
                 client.DefaultRequestHeaders.TryAddWithoutValidation("X-Forwarded-For", forwardedFor);
+            return client;
+        }
+
+        /// <summary>A sender that reaches the website without HTTPS, as a proxy does that ends it.</summary>
+        public HttpClient PlainHttp(string? socketIp)
+        {
+            HttpClient client = _web.CreateDefaultClient(new Uri("http://localhost"));
+            if (socketIp is not null)
+                client.DefaultRequestHeaders.Add(SocketIpHeader, socketIp);
             return client;
         }
 

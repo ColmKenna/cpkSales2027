@@ -705,6 +705,13 @@ Start the server the usual way for your platform, sign in at `/Admin`, then:
 
 If HTTPS ends at a proxy, set `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` and have the proxy send `X-Forwarded-Proto` and `X-Forwarded-For`. Otherwise the server publishes `http://` addresses, and applications can't sign in. This setting trusts those headers from any sender, so make sure the server can be reached only through the proxy.
 
+The sales website and its API limit how often one visitor's address can try to sign in as a customer, so each must know which sender to believe about that address. List them in environment variables:
+
+- **Website:** your proxy, as in `ForwardedHeaders__KnownProxies__0=10.0.0.5`, or its range, as in `ForwardedHeaders__KnownNetworks__0=10.0.0.0/24`. The website then believes that proxy about the address and about HTTPS, and ignores those headers from anyone else. The setting above works for the website too, but trusts any sender.
+- **API:** the address that the website calls from, in the same way. The website must call the API directly, not through another proxy. Without this setting, all customers together share the API's limit of 120 attempts a minute.
+
+A program doesn't start when an entry isn't an address.
+
 ### Health checks
 
 `/health` and `/alive` exist only in Development. Elsewhere, check that `/.well-known/openid-configuration` returns 200. Send your public host name in the `Host` header, because other names are refused.

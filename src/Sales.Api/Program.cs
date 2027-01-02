@@ -1,9 +1,7 @@
-using System.Net;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.HttpOverrides;
 using Sales;
 using Sales.Api.Auth;
 using Sales.Api.Data;
@@ -25,27 +23,6 @@ builder.AddServiceDefaults();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddProblemDetails();
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    options.KnownProxies.Clear();
-    options.KnownIPNetworks.Clear();
-    foreach (string proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [])
-        if (IPAddress.TryParse(proxy, out IPAddress? address))
-            options.KnownProxies.Add(address);
-    foreach (string network in builder.Configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [])
-        if (System.Net.IPNetwork.TryParse(network, out System.Net.IPNetwork parsed))
-            options.KnownIPNetworks.Add(parsed);
-
-    if (options.KnownProxies.Count > 0 || options.KnownIPNetworks.Count > 0)
-    {
-        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
-        options.ForwardLimit = 1;
-    }
-    else
-    {
-        options.ForwardedHeaders = ForwardedHeaders.None;
-    }
-});
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -123,7 +100,7 @@ builder.Services.AddTabletFeature();
 
 WebApplication app = builder.Build();
 
-app.UseForwardedHeaders();
+app.UseTrustedProxies();
 app.UseExceptionHandler();
 
 app.UseDefaultSecurityHeaders(includeFrameOptions: false);
