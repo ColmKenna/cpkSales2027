@@ -185,6 +185,27 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         Assert.Equal(WorkState.Ready, Assert.Single(Calls.All).State);
     }
 
+    [Fact]
+    public async Task Should_LinkTheProblemToTheButtonsOfItsProduct_When_ASyncTakesOneAway()
+    {
+        await StartCallAsync(day => day);
+        foreach (SnapshotProduct product in new[] { Days.Cream, Days.Plasters })
+        {
+            await MarkLowAsync(product);
+            await OrderAsync(product, "2");
+        }
+
+        _tablet.IsOnline = true;
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) is var day
+            ? day with { Products = [.. day.Products.Where(product => product.Id != Days.Plasters.Id)] }
+            : day;
+        await ClickAsync("Sync");
+
+        string problem = Button("Remove from order", "Remove from order: Plasters").GetAttribute("aria-describedby")!;
+        Assert.Equal("No longer available to you. Remove it.", Text($"[id='{problem}']"));
+        Assert.Null(Button("Remove from order", "Remove from order: Hand Cream").GetAttribute("aria-describedby"));
+    }
+
     private string[] Statuses() => [.. _screen.FindAll("main > [role=status]").Select(status => status.TextContent.Trim())];
 
     private async Task StartCallAsync(Func<RepSnapshot, RepSnapshot> change, string channel = "phone")

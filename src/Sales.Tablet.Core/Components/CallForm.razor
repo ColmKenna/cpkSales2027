@@ -216,6 +216,8 @@
                 {
                     RepProductDto? product = _draft.Prices?.Find(line.ProductId);
                     string? problem = _draft.Quote.Problems.GetValueOrDefault(line);
+                    string problemId = $"order-error-{line.ProductId}{(line.IsFree ? "-free" : null)}";
+                    string? describedBy = problem is null ? null : problemId;
                     var row = new Row(line.ProductId, IsOnOrder: true);
                     <li @key="line">
                         <div>
@@ -242,14 +244,14 @@
                             <div class="actions">
                                 @if (product is { IsOrderable: true } && !line.IsFree && _entry?.Row != row)
                                 {
-                                    <button type="button" class="btn btn-secondary" aria-label="Change quantity: @line.Name" @onclick="() => Ask(row, line.ProductId)">Change quantity</button>
+                                    <button type="button" class="btn btn-secondary" aria-label="Change quantity: @line.Name" aria-describedby="@describedBy" @onclick="() => Ask(row, line.ProductId)">Change quantity</button>
                                 }
-                                <button type="button" class="btn btn-secondary" aria-label="@($"Remove from order{(line.IsFree ? ", free of charge" : null)}: {line.Name}")" @onclick="() => OrderAsync(() => _draft.RemoveAsync(line))">Remove from order</button>
+                                <button type="button" class="btn btn-secondary" aria-label="@($"Remove from order{(line.IsFree ? ", free of charge" : null)}: {line.Name}")" aria-describedby="@describedBy" @onclick="() => OrderAsync(() => _draft.RemoveAsync(line))">Remove from order</button>
                             </div>
                         }
                         @if (problem is not null)
                         {
-                            <span class="field-validation-error">@problem</span>
+                            <FieldProblem Id="@problemId" Text="@problem" />
                         }
                         @if (!line.IsFree)
                         {
