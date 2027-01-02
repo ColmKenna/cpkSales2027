@@ -165,6 +165,9 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         await StartCallAsync(day => day);
         await MarkLowAsync(Days.Cream);
         await OrderAsync(Days.Cream, "2");
+
+        // A screen reader says what comes into a box that was there already.
+        Assert.Contains("", Statuses());
         _tablet.IsOnline = true;
         _tablet.Day = rep =>
         {
@@ -173,7 +176,7 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         };
         await ClickAsync("Sync");
 
-        Assert.Contains("No longer assigned to you.", Text("main"));
+        Assert.Contains(Statuses(), status => status.StartsWith("No longer assigned to you.", StringComparison.Ordinal));
         Assert.Contains("Hand Cream CRE-1", Text("#draft-order"));
         Assert.Contains("Quantity: 2", Text("#draft-order"));
         Assert.Empty(_screen.FindAll("#draft-order button"));
@@ -181,6 +184,8 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         await ClickAsync("Save Call");
         Assert.Equal(WorkState.Ready, Assert.Single(Calls.All).State);
     }
+
+    private string[] Statuses() => [.. _screen.FindAll("main > [role=status]").Select(status => status.TextContent.Trim())];
 
     private async Task StartCallAsync(Func<RepSnapshot, RepSnapshot> change, string channel = "phone")
     {
