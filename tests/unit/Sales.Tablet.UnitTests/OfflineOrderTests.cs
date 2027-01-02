@@ -1,7 +1,5 @@
-using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,7 +7,6 @@ using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -17,30 +14,11 @@ namespace Sales.Tablet.UnitTests;
 ///     Taking Orders without a connection and sending them. That the server agrees with the prices is for TabletOrderTests in
 ///     the integration tests.
 /// </summary>
-public sealed class OfflineOrderTests : IAsyncLifetime
+public sealed class OfflineOrderTests : TabletTestBase
 {
     private static readonly MixAndMatchTermsDto TwoForFifteen = new("Two for 15", 2, 15m, null, ["Hand Cream"]);
 
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
     private OrderBook Orders => _app.Services.GetRequiredService<OrderBook>();
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
-
-    public OfflineOrderTests() => CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-IE");
-
-    public ValueTask InitializeAsync()
-    {
-        Start();
-        return ValueTask.CompletedTask;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
-    }
 
     [Fact]
     public async Task Should_SendTheOrderAfterItsCall_When_TheRepTookBothWithoutAConnection()
@@ -80,6 +58,7 @@ public sealed class OfflineOrderTests : IAsyncLifetime
 
         await ClickAsync("Check Order");
         Assert.Equal("Check your Order", Text("h1"));
+        Assert.Equal("Products", Text("#agreed h2"));
         Assert.Contains("11 at €9.50 each: €104.50", Text("#agreed"));
         Assert.Empty(Orders.Ready);
         await ClickAsync("Save Order");
@@ -540,9 +519,9 @@ public sealed class OfflineOrderTests : IAsyncLifetime
             ]
         }));
         await GoAsync("locations/1");
-        Assert.Contains("Accepted Order for €24.00 on 21 Dec 2026, 08:00 by Aoife Byrne", Text("#recent-orders"));
+        Assert.Contains("Order 31 for €24.00 on 21 Dec 2026, 08:00 by Aoife Byrne: Accepted", Text("#recent-orders"));
         Assert.Contains("Hand Cream: 3 at €8.00 each", Text("#recent-orders"));
-        Assert.Contains("products that are not available to you", Text("#recent-orders"));
+        Assert.Contains("Unavailable product: 1 free of charge", Text("#recent-orders"));
 
         await StartOrderAsync();
         Assert.Contains("on the Call on 26 Dec 2026, 08:00 or its follow-ups", Text("#low"));
@@ -564,18 +543,153 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         Assert.Single(_tablet.Files("orders"));
     }
 
-    private void Start()
+    [Fact]
+    public async Task Should_OpenWithTheRepsProducts_When_AnOrderStarts()
     {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
+        SnapshotProduct rival = Like("Rival Balm") with { IsOutsideRanges = true };
+        SnapshotProduct gone = Like("Gone Balm") with { Availability = AvailabilityNames.Unavailable };
+        await SignInAsync(day => day with
+        {
+            Products = [.. day.Products, .. Enumerable.Range(10, 20).Select(i => Like($"Soap {i}")), rival, gone]
+        });
+        await StartOrderAsync();
+
+        Assert.StartsWith(
+            "These are the products in your Ranges and those in no Range.", Text("#products .form-row ~ p"));
+        Assert.Equal("Showing 20 of 23 products", Text("#products [role=status]"));
+        await ClickAsync("Show more products");
+        Assert.Equal("23 products", Text("#products [role=status]"));
+        Assert.Equal(23, _screen.FindAll("#products li").Count);
+        await ClickAsync("Add", "Add: Soap 29");
+        Assert.Equal(23, _screen.FindAll("#products li").Count);
+
+        // A category finds what is outside the rep's Ranges too, and only words find what is off sale.
+        await _screen.Find("#product-category").ChangeAsync("2");
+        Assert.Equal("Showing 20 of 23 products", Text("#products [role=status]"));
+        Assert.DoesNotContain("These are the products", Text("#products"));
+        await _screen.Find("#product-search").InputAsync("balm");
+        Assert.Equal(["Rival Balm", "Gone Balm"], Listed("#products"));
+        Assert.Contains("Outside your ranges", Text("#products"));
+        await _screen.Find("#product-search").InputAsync("nothing");
+        Assert.Equal("No products match 'nothing'", Text("#products [role=status]"));
+
+        // Trying out prices still starts with a search.
+        await GoAsync("locations/1/prices");
+        Assert.Empty(_screen.FindAll("#products li"));
     }
 
-    private async Task RestartAsync()
+    [Fact]
+    public async Task Should_NarrowTheProducts_When_TheRepChoosesARangeOrASpecialistBrand()
     {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement("header button");
+        SnapshotProduct rival = Like("Rival Balm") with { IsOutsideRanges = true, RangeIds = [9], SpecialistBrandIds = [4] };
+        SnapshotProduct gone = Like("Gone Balm") with { RangeIds = [9], Availability = AvailabilityNames.Unavailable };
+        await SignInAsync(day => day.With(1, location => location with { AgreedRangeIds = [8], SpecialistBrandIds = [4] }) with
+        {
+            Products =
+            [
+                .. day.Products.Select(product => product.Id == Days.Cream.Id ? product with { RangeIds = [8, 9] } : product),
+                rival, gone
+            ],
+            Ranges = [new RepRangeDto(8, "Christmas"), new RepRangeDto(9, "Summer") { IsOutside = true }],
+            AgreedRanges = [new SnapshotRange(8, "Christmas", [Days.Cream.Id])],
+            SpecialistBrands = [new RepBrandDto(4, "Aveda"), new RepBrandDto(5, "Elsewhere")]
+        });
+        await StartOrderAsync();
+        Assert.Equal(["Your Ranges", "Outside your ranges"], Groups());
+        Assert.Equal(["All products", "Aveda"], Options("#product-brand"));
+
+        // What is outside the rep's Ranges is found too, but not what is off sale. The Agreed Range still comes first.
+        await _screen.Find("#product-range").ChangeAsync("9");
+        Assert.Equal(["Hand Cream", "Rival Balm"], Listed("#products"));
+        Assert.Equal(["Hand Cream"], Listed("#agreed-8"));
+        Assert.DoesNotContain("These are the products", Text("#products"));
+        await _screen.Find("#product-brand").ChangeAsync("4");
+        Assert.Equal(["Rival Balm"], Listed("#products"));
+        await _screen.Find("#product-range").ChangeAsync("8");
+        Assert.Equal("There are no products here", Text("#products [role=status]"));
+        await _screen.Find("#product-range").ChangeAsync("");
+        Assert.Equal(["Rival Balm"], Listed("#products"));
+
+        // A brand that the rep is no longer there for after a Sync doesn't keep narrowing the list unseen.
+        Func<string, RepSnapshot> before = _tablet.Day;
+        _tablet.Day = rep => before(rep).With(1, location => location with { SpecialistBrandIds = [] });
+        await SyncAsync();
+        Assert.Empty(_screen.FindAll("#product-brand"));
+        Assert.Contains("Gauze Roll", Listed("#products"));
+
+        // The rep is a Specialist at one Location only, and trying out prices has neither filter.
+        await StartOrderAsync(3);
+        Assert.Single(_screen.FindAll("#product-range"));
+        Assert.Empty(_screen.FindAll("#product-brand"));
+        await GoAsync("locations/1/prices");
+        Assert.Empty(_screen.FindAll("#product-range, #product-brand"));
+
+        string[] Groups() => [.. _screen.FindAll("#product-range optgroup").Select(group => group.GetAttribute("label")!)];
     }
+
+    [Fact]
+    public async Task Should_OfferNoRanges_When_TheDayIsFromAnOlderApp()
+    {
+        await SignInAsync(day => day);
+        await StartOrderAsync();
+        Assert.Empty(_screen.FindAll("#product-range"));
+
+        // Without Ranges of their own, a rep has them all, so they are one list.
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(Days.Cream, product => product with { RangeIds = [8] });
+        await SyncAsync();
+        Assert.Equal(["All products", "Christmas", "Summer"], Options("#product-range"));
+        Assert.Empty(_screen.FindAll("#product-range optgroup"));
+    }
+
+    [Fact]
+    public async Task Should_ListTheAgreedRangesFirst_When_TheLocationIsABranch()
+    {
+        await SignInAsync(day => day.With(1, location => location with { AgreedRangeIds = [6, 5] }) with
+        {
+            Products = [.. day.Products, Like("Soap"), Like("Rival Balm") with { IsOutsideRanges = true }],
+            AgreedRanges =
+            [
+                new SnapshotRange(5, "Christmas", [Days.Cream.Id, Days.Plasters.Id]),
+                new SnapshotRange(6, "Everyday", [Days.Cream.Id, Days.Gauze.Id]),
+                new SnapshotRange(7, "Another chain's", [Days.Gauze.Id])
+            ]
+        });
+        await StartOrderAsync();
+
+        // The one agreed first is at the top, and has what both have.
+        Assert.Equal(["agreed-6", "agreed-5"], _screen.FindAll("#products .agreed-products").Select(range => range.Id));
+        Assert.All(_screen.FindAll("#products .agreed-products"), range => Assert.True(range.HasAttribute("open")));
+        Assert.Equal("Everyday Agreed Range · 2 products", Text("#agreed-6 summary"));
+        Assert.Equal(["Gauze Roll", "Hand Cream"], Listed("#agreed-6"));
+        Assert.Equal(["Plasters"], Listed("#agreed-5"));
+        Assert.Equal(["Gauze Roll", "Hand Cream", "Plasters", "Soap"], Listed("#products"));
+        Assert.Equal("1 product", Text("#products [role=status]"));
+
+        // One that the rep closes stays closed while they add products, but never hides what they search for.
+        await _screen.Find("#agreed-6 summary").ClickAsync();
+        await ClickAsync("Add", "Add: Plasters");
+        Assert.False(_screen.Find("#agreed-6").HasAttribute("open"));
+        await _screen.Find("#product-search").InputAsync("cream");
+        Assert.Equal("agreed-6", Assert.Single(_screen.FindAll("#products .agreed-products[open]")).Id);
+        Assert.Equal(["Hand Cream"], Listed("#products"));
+        Assert.Equal("No other products match", Text("#products [role=status]"));
+        await _screen.Find("#product-search").InputAsync("");
+        Assert.Equal("agreed-5", Assert.Single(_screen.FindAll("#products .agreed-products[open]")).Id);
+
+        // A Location without a chain has none.
+        await StartOrderAsync(3);
+        Assert.Empty(_screen.FindAll("#products .agreed-products"));
+        Assert.DoesNotContain("Other products", Text("#products"));
+    }
+
+    private static SnapshotProduct Like(string name) =>
+        Days.Gauze with { Id = Guid.NewGuid(), Sku = name.ToUpperInvariant(), Name = name };
+
+    private string[] Options(string select) =>
+        [.. _screen.FindAll($"{select} option").Select(option => option.TextContent)];
+
+    private string[] Listed(string selector) =>
+        [.. _screen.FindAll($"{selector} li strong:first-child").Select(name => name.TextContent)];
 
     private Task SignInAsync(Func<RepSnapshot, RepSnapshot> change)
     {
@@ -584,9 +698,9 @@ public sealed class OfflineOrderTests : IAsyncLifetime
         return ClickAsync("Sign in");
     }
 
-    private async Task<CapturedOrder> StartOrderAsync()
+    private async Task<CapturedOrder> StartOrderAsync(int location = 1)
     {
-        await GoAsync("locations/1");
+        await GoAsync($"locations/{location}");
         await _screen.FindAll("button").First(button => button.TextContent is "Take an Order" or "Take another Order").ClickAsync();
         string id = _app.Services.GetRequiredService<NavigationManager>().Uri.Split('/')[^1];
         return Orders.Find(Guid.Parse(id))!;
@@ -627,15 +741,4 @@ public sealed class OfflineOrderTests : IAsyncLifetime
     private static string Line(SnapshotProduct product) => $"#line-quantity-{product.Id}";
 
     private Task SyncAsync() => ClickAsync("Sync");
-
-    private Task GoAsync(string address) => _screen.InvokeAsync(() =>
-        _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
-
-    private string Text(string selector) =>
-        string.Join(' ', _screen.Find(selector).TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-    private IElement Button(string text, string? label = null) => _screen.FindAll("button").Single(button =>
-        button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label));
-
-    private Task ClickAsync(string text, string? label = null) => Button(text, label).ClickAsync();
 }

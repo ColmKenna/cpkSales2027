@@ -21,6 +21,15 @@ public sealed record RepWorkingDayDto(string Id, string Name, string? Email, int
 public sealed record GroupPermissionDto(int Id, string Name, bool IsArchived, bool? IsActive, int DraftLines);
 public sealed record RepPermissionDetailsDto(string Id, string Name, GroupPermissionDto[] Groups);
 
+/// <param name="ActiveRanges">The names of the active Ranges that the rep has. Without any, the rep has every Range.</param>
+public sealed record RepRangesDto(string Id, string Name, string? Email, string[] ActiveRanges);
+
+/// <summary>A Range that a rep has or could have.</summary>
+public sealed record RangeChoiceDto(int Id, string Name, bool IsArchived, bool IsAssigned);
+
+/// <param name="Ranges">Every active Range, and the archived ones that the rep still has.</param>
+public sealed record RepRangeDetailsDto(string Id, string Name, RangeChoiceDto[] Ranges);
+
 public sealed record RepDto(string Id, string Name, string? Email)
 {
     /// <summary>The name with the email address, because two reps can have the same name.</summary>
@@ -43,7 +52,11 @@ public sealed record CoveredPlaceDto(int Id, string Level, string Name, string? 
 
 public sealed record TerritoryPageDto(CoveredPlaceDto[] Path, CoveredPlaceDto[] Items, string? Next);
 public sealed record OwnedLocationsDto(string? RepId, string? RepName, int Count);
-public sealed record AssignmentImpactDto(OwnedLocationsDto[] Moving, int Unchanged, OwnedLocationsDto[] Excepted);
+public sealed record AssignmentImpactDto(OwnedLocationsDto[] Moving, int Unchanged, OwnedLocationsDto[] Excepted)
+{
+    /// <summary>The open visits at the locations that go from one rep to another.</summary>
+    public MovingVisitsDto Visits { get; init; } = new(0, []);
+}
 public sealed record AssignmentFormDto(CoveredPlaceDto[] Path, RepDto[] Reps, RepDto? Rep, AssignmentImpactDto? Impact);
 public sealed record AssignedPlaceDto(CoveredPlaceDto[] Path, RepDto Rep);
 public sealed record ExpectedMoveDto(string? RepId, int Count);
@@ -114,7 +127,11 @@ public sealed record PlaceKeyDto(string Level, int Id)
 public sealed record HeldAreaDto(
     PlaceKeyDto Place, string Name, string? Within, string? Customer, string? HeldBy, int Locations, HeldAreaDto[] Parts);
 public sealed record FollowingRegionDto(int Id, string Name);
-public sealed record TransferImpactDto(int Locations, int Kept, HeldAreaDto[] Areas, FollowingRegionDto[] Regions);
+public sealed record TransferImpactDto(int Locations, int Kept, HeldAreaDto[] Areas, FollowingRegionDto[] Regions)
+{
+    /// <summary>The open visits at the locations that go.</summary>
+    public MovingVisitsDto Visits { get; init; } = new(0, []);
+}
 public sealed record TransferFormDto(
     RepDto[] Holders, RepDto[] Reps, RepDto? From, RepDto? To, HeldAreaDto[] Areas, TransferImpactDto? Impact);
 public sealed record AgreedTransferDto(int Locations, int[] RegionIds);

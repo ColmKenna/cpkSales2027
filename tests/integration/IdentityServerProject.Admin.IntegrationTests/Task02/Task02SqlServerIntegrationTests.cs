@@ -19,6 +19,7 @@ using Secret = Duende.IdentityServer.Models.Secret;
 namespace IdentityServerProject.Admin.IntegrationTests.Task02;
 
 [Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class Task02SqlServerIntegrationTests
 {
     private readonly Task02SqlServerFactory _factory;

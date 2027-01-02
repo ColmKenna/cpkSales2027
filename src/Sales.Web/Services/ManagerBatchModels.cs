@@ -33,6 +33,16 @@ public sealed record OpenVisitDto(
         (HeldBy is null ? "" : $" · {HeldBy} makes it");
 }
 
+/// <summary>An open visit at a location that is about to go to another rep.</summary>
+public sealed record MovingVisitDto(BatchLocationDto At, OpenVisitDto Visit);
+
+/// <param name="Items">First due date first. Empty when there are too many to choose from one by one.</param>
+public sealed record MovingVisitsDto(int Count, MovingVisitDto[] Items);
+
+/// <summary>What the manager decided about open visits.</summary>
+/// <param name="LeaveAt">The locations whose visits stay with the first rep when not all do.</param>
+public sealed record VisitChoiceDto(bool LeaveAll, int[] LeaveAt);
+
 /// <param name="Found">Null until a rep who holds something is chosen.</param>
 public sealed record BatchFormDto(RepDto[] Holders, RepDto[] Reps, RepDto? From, ReassignableLocationsDto? Found);
 public sealed record SavedBatchDto(int Id, RepDto To);
@@ -55,6 +65,12 @@ public sealed record BatchDetailsDto(
 public sealed record BatchReturnDto(
     BatchLocationDto Item, string State, EffectiveOwnerDto? Owner, EffectiveOwnerDto? ReturnsTo, string? Key)
 {
+    /// <summary>The visit that would move to another rep with it, or null.</summary>
+    public OpenVisitDto? Visit { get; init; }
+
+    /// <summary>Whether that visit can stay with the rep who has it now, who has to be a rep still.</summary>
+    public bool CanLeaveVisit { get; init; }
+
     public bool IsUnchanged => State == "Unchanged";
     public string OwnerText => Describe(Owner);
     public string ReturnsToText => Describe(ReturnsTo);

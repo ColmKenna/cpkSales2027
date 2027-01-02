@@ -3,7 +3,9 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
+using Sales.Api.Features.Directory;
 using Sales.Api.Features.Visits;
+using Tablet::Sales.Tablet.Core.Calls;
 using Tablet::Sales.Tablet.Core.Day;
 using Tablet::Sales.Tablet.Core.Visits;
 using Tablet::Sales.Tablet.Core.Work;
@@ -97,10 +99,94 @@ public sealed class TabletVisitTests(StaffSite site) : IClassFixture<StaffSite>,
         Assert.Equal(UploadStatus.NotAllowed, (await site.SendAsync(move, site.CreateAccount([StaffRoles.Manager]))).Status);
     }
 
+    [Fact]
+    public async Task Should_ListTodayInTheTabletsSequence_When_TheTabletSendsIt()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        int other = await site.WithDbAsync(async db =>
+        {
+            var first = await db.Locations.Where(l => l.Id == shop).Select(l => new { l.CustomerId, l.TownId }).SingleAsync();
+            return (await new CustomerStore(db).AddLocationAsync(first.CustomerId, "Daly's", first.TownId)).Location!.Id;
+        });
+        await site.AssignAsync(other, rep.Subject);
+        await AddVisitAsync(shop);
+        await AddVisitAsync(other);
+        RepSnapshot day = await site.DownloadAsync(rep);
+        Tablet::Sales.PlannedLocationDto[] stops = [.. day.Planner.On(RepTablet.Today)];
+        Assert.Equal(2, stops.Length);
+        int[] chosen = [stops[1].Location.Id, stops[0].Location.Id];
+        SequenceBook book = new(
+            new WorkFiles<CapturedSequence>(RepTablet.Settings(_folder), "sequences", TabletJson.Default.CapturedSequence),
+            TimeProvider.System);
+        Assert.True(await book.SaveAsync(day, RepTablet.Today, [stops[1], stops[0]]));
+        CapturedSequence sequence = Assert.Single(book.All);
+
+        Assert.Empty((await site.SendAcceptedAsync(sequence, rep)).Changes);
+        Assert.Empty((await site.SendAcceptedAsync(sequence, rep)).Changes);
+
+        // The website and the next Sync list them like that.
+        using HttpClient browser = site.Browser(rep);
+        string home = await ReadAsync(browser, "/rep/home");
+        int[] places = [.. chosen.Select(id => home.IndexOf($"data-visit=\"{id}\"", StringComparison.Ordinal))];
+        Assert.True(places[0] > 0 && places[0] < places[1]);
+        RepSnapshot after = await site.DownloadAsync(rep);
+        Assert.Equal(chosen, after.Today.Visits.Select(visit => visit.LocationId));
+        Assert.Equal(chosen, after.Planner.On(RepTablet.Today).Select(stop => stop.Location.Id));
+
+        // It has to be from the rep's own tablet, and name each stop once.
+        (StaffSite.Account another, _) = await site.AddRepAsync();
+        Assert.Equal(400, (await site.SendAsync(sequence, another)).RefusedWith);
+        using HttpClient api = site.Api(rep);
+        foreach (object stopsSent in new object[] { Array.Empty<object>(), new[] { new { locationId = shop }, new { locationId = shop } } })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync("/api/v1/staff/rep/home/sequence", new
+            {
+                captured = new { snapshotId = day.Id, at = DateTimeOffset.UtcNow }, day = RepTablet.Today, stops = stopsSent
+            }));
+    }
+
+    [Fact]
+    public async Task Should_TakeTheMinutesOver_When_TheRepSetThemOnTheTablet()
+    {
+        (StaffSite.Account rep, int shop) = await site.AddRepAsync();
+        int visit = await AddVisitAsync(shop);
+        RepSnapshot day = await site.DownloadAsync(rep);
+        CapturedDuration duration = new()
+        {
+            Id = Guid.NewGuid(), RepId = day.RepId, SnapshotId = day.Id, LocationId = shop, Location = "Shop", Place = "Town",
+            StartedAt = day.TakenAt, SavedAt = DateTimeOffset.UtcNow, OneOffId = null, Day = RepTablet.Today, Minutes = 75,
+            Visits = [new TimedVisit(visit, null)]
+        };
+
+        Assert.Empty((await site.SendAcceptedAsync(duration, rep)).Changes);
+        Assert.Empty((await site.SendAcceptedAsync(duration, rep)).Changes);
+
+        Assert.Equal(75, (await site.DownloadAsync(rep)).Planner.Locations.Single().OwnMinutesOn(RepTablet.Today));
+        using HttpClient browser = site.Browser(rep), api = site.Api(rep);
+        Assert.Contains(@"name=""minutes"" value=""75""", await ReadAsync(browser, $"/rep/planner?selected={shop}"));
+
+        (StaffSite.Account other, _) = await site.AddRepAsync();
+        Assert.Equal(400, (await site.SendAsync(duration, other)).RefusedWith);
+        foreach ((int minutes, int[] visits) in new[] { (4, new[] { visit }), (60, []), (60, [visit, visit]) })
+            await AssertStatusAsync(HttpStatusCode.BadRequest, api.PostAsJsonAsync(
+                $"/api/v1/staff/rep/locations/{shop}/captured-durations", new
+                {
+                    captured = new { snapshotId = day.Id, at = DateTimeOffset.UtcNow }, minutes,
+                    visits = visits.Select(id => new { id, minutes = (int?)null })
+                }));
+    }
+
     private async Task<CapturedMove> MoveAsync(RepSnapshot day, int location, DateOnly to)
     {
+        TabletSettings settings = RepTablet.Settings(_folder);
         MoveBook book = new(
-            new WorkFiles<CapturedMove>(RepTablet.Settings(_folder), "moves", TabletJson.Default.CapturedMove),
+            new WorkFiles<CapturedMove>(settings, "moves", TabletJson.Default.CapturedMove),
+            new ClosureBook(
+                new WorkFiles<CapturedClosure>(settings, "closures", TabletJson.Default.CapturedClosure), TimeProvider.System),
+            new DurationBook(
+                new WorkFiles<CapturedDuration>(settings, "durations", TabletJson.Default.CapturedDuration), TimeProvider.System),
+            new DecisionBook(
+                new WorkFiles<CapturedDecision>(settings, "decisions", TabletJson.Default.CapturedDecision), TimeProvider.System),
+            new CallBook(new WorkFiles<CapturedCall>(settings, "calls", TabletJson.Default.CapturedCall), TimeProvider.System),
             TimeProvider.System);
         Assert.True(await book.MoveAsync(
             day, RepTablet.Today, day.FindLocation(location)!, new(location), RepTablet.Today, to));

@@ -35,6 +35,9 @@ public sealed record RepProductDto(
     /// </summary>
     public PriceStepDto[] Breaks { get; init; } = [];
 
+    /// <summary>Whether to label it <see cref="RepRangeDto.OutsideText" />. The rep can count and order it all the same.</summary>
+    public bool IsOutsideRanges { get; init; }
+
     /// <summary>What the quantity breaks are, such as "10+ at €2.00, 30+ at €1.75".</summary>
     public string BreaksText =>
         string.Join(", ", Breaks.Select(step => Units.BreakText(step.FromQuantity, step.Price, Measure.Unit)));

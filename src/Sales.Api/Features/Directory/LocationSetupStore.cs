@@ -30,14 +30,22 @@ internal sealed record LocationSetupChoices(
     IReadOnlyList<LocationSummary> Masters,
     int BranchCount);
 
-internal sealed record ResolvedThreshold(CatalogItemSummary Product, ResolvedDefault<decimal> Threshold);
+/// <summary>What decides the Low Stock Threshold of a product at a location.</summary>
+/// <param name="FromProfiles">What its profiles settle on, in the product's unit, or null when none sets it.</param>
+/// <param name="Own">
+///     What is set for the location itself, or null. It beats the profiles, unless the product has another unit now.
+/// </param>
+internal sealed record ResolvedThreshold(
+    CatalogItemSummary Product, ResolvedDefault<decimal>? FromProfiles, OwnThreshold? Own);
 
 /// <summary>The Low Stock Threshold that applies to a product at a location, in the product's unit.</summary>
-internal sealed record AppliedThreshold(Guid ProductId, UnitOfMeasure Unit, ResolvedDefault<decimal> Threshold);
+internal sealed record AppliedThreshold(Guid ProductId, UnitOfMeasure Unit, decimal Threshold);
 
 /// <summary>A location's setup in words, with the defaults that its profiles settle on together.</summary>
 /// <param name="Visits">Also has what a Sales Manager set for the location itself.</param>
-/// <param name="Thresholds">One page of the products that have a threshold here.</param>
+/// <param name="Thresholds">
+///     One page of the products that have a threshold here, and of those whose own threshold is out of use.
+/// </param>
 /// <param name="Next">The SKU of the last product shown, or null on the last page.</param>
 internal sealed record LocationOverview(
     string? Type,
@@ -73,7 +81,8 @@ internal enum SetLocationSetupStatus
 
 /// <summary>
 ///     Reads and replaces a location's type, profiles and Master Location, and resolves the defaults that follow from
-///     its profiles. A Master Location belongs to the same customer and is not a branch itself.
+///     its profiles and from what is set for the location itself. A Master Location belongs to the same customer and is
+///     not a branch itself.
 /// </summary>
 internal sealed class LocationSetupStore(OrderingDbContext db)
 {
@@ -277,7 +286,8 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
     {
         IQueryable<LocationProfileThreshold> applying = ApplyingThresholds(locationId);
         IQueryable<CatalogItem> products = db.CatalogItems.AsNoTracking()
-            .Where(item => applying.Any(threshold => threshold.ProductId == item.Id));
+            .Where(item => applying.Any(threshold => threshold.ProductId == item.Id) ||
+                db.LocationThresholds.Any(own => own.LocationId == locationId && own.ProductId == item.Id));
         if (!string.IsNullOrEmpty(afterSku))
             products = products.Where(item => string.Compare(item.Sku, afterSku) > 0);
 
@@ -291,14 +301,27 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
             .ToListAsync(cancellationToken);
         string? next = CursorPagination.TrimLookahead(page, limit) ? page[^1].Sku : null;
 
-        Dictionary<Guid, AppliedThreshold> byProduct =
-            (await ReadThresholdsAsync(locationId, page.ConvertAll(product => product.Id), cancellationToken))
-            .ToDictionary(applied => applied.ProductId);
-
         // Only a threshold that was taken away between the two reads leaves a product without one.
-        return ([.. page
-            .Where(product => byProduct.ContainsKey(product.Id))
-            .Select(product => new ResolvedThreshold(product, byProduct[product.Id].Threshold))], next);
+        IReadOnlyList<ResolvedThreshold> explained = await ExplainThresholdsAsync(locationId, page, cancellationToken);
+        return ([.. explained.Where(threshold => threshold.FromProfiles is not null || threshold.Own is not null)], next);
+    }
+
+    /// <summary>Says for each of these products what decides its Low Stock Threshold at a location, in their order.</summary>
+    public async Task<IReadOnlyList<ResolvedThreshold>> ExplainThresholdsAsync(
+        int locationId, IReadOnlyList<CatalogItemSummary> products, CancellationToken cancellationToken = default)
+    {
+        Guid[] ids = [.. products.Select(product => product.Id)];
+        Dictionary<Guid, ResolvedDefault<decimal>> fromProfiles =
+            ResolveThresholds(await ReadThresholdRowsAsync(ApplyingThresholds(locationId), ids, cancellationToken))
+                .ToDictionary(resolved => resolved.ProductId, resolved => resolved.Threshold);
+        Dictionary<Guid, OwnThreshold> own = await db.LocationThresholds.AsNoTracking()
+            .Where(threshold => threshold.LocationId == locationId && ids.Contains(threshold.ProductId))
+            .ToDictionaryAsync(
+                threshold => threshold.ProductId,
+                threshold => new OwnThreshold(threshold.Threshold, threshold.Unit),
+                cancellationToken);
+        return [.. products.Select(product => new ResolvedThreshold(
+            product, fromProfiles.GetValueOrDefault(product.Id), own.GetValueOrDefault(product.Id)))];
     }
 
     /// <summary>
@@ -308,9 +331,14 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
     public async Task<IReadOnlyList<AppliedThreshold>> ReadThresholdsAsync(
         int locationId, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken = default)
     {
-        return ResolveThresholds(await ReadThresholdRowsAsync(ApplyingThresholds(locationId), productIds, cancellationToken));
+        IReadOnlyList<AppliedThreshold> fromProfiles =
+            Apply(await ReadThresholdRowsAsync(ApplyingThresholds(locationId), productIds, cancellationToken));
+        ILookup<int, AppliedThreshold> own = await ReadOwnThresholdsAsync([locationId], productIds, cancellationToken);
+        return Override(fromProfiles, own[locationId]);
     }
 
+    /// <summary>Settles the thresholds of locations that share their profiles, without what is set for one itself.</summary>
+    /// <param name="groups">The profiles of each group.</param>
     public async Task<IReadOnlyList<IReadOnlyList<AppliedThreshold>>> ReadThresholdsByGroupAsync(
         IReadOnlyList<int[]> groups, Guid[] productIds, CancellationToken cancellationToken)
     {
@@ -326,8 +354,23 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
         // Distribute in profile name order, just as when reading a single location.
         ILookup<int, ThresholdRow> byGroup = rows.SelectMany(row => groupsOf[row.ProfileId],
             (row, index) => (row, index)).ToLookup(pair => pair.index, pair => pair.row);
-        return [.. groups.Select((_, index) => ResolveThresholds(byGroup[index]))];
+        return [.. groups.Select((_, index) => Apply(byGroup[index]))];
     }
+
+    /// <summary>Reads what is set for these locations themselves and applies now, by location.</summary>
+    public async Task<ILookup<int, AppliedThreshold>> ReadOwnThresholdsAsync(
+        IReadOnlyCollection<int> locationIds, IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken) =>
+        (await db.LocationThresholds.AsNoTracking()
+            .Where(own => locationIds.Contains(own.LocationId) && productIds.Contains(own.ProductId) &&
+                own.Unit == own.Product.Unit)
+            .Select(own => new { own.LocationId, Applied = new AppliedThreshold(own.ProductId, own.Unit, own.Threshold) })
+            .ToListAsync(cancellationToken))
+        .ToLookup(own => own.LocationId, own => own.Applied);
+
+    /// <summary>Puts what is set for a location itself in place of what its profiles settle on.</summary>
+    public static IReadOnlyList<AppliedThreshold> Override(
+        IEnumerable<AppliedThreshold> fromProfiles, IEnumerable<AppliedThreshold> own) =>
+        [.. own.UnionBy(fromProfiles, threshold => threshold.ProductId)];
 
     private sealed record ThresholdRow(int ProfileId, Guid ProductId, UnitOfMeasure Unit, string Profile, decimal Threshold);
 
@@ -339,14 +382,17 @@ internal sealed class LocationSetupStore(OrderingDbContext db)
             .Select(t => new ThresholdRow(t.ProfileId, t.ProductId, t.Unit, t.Profile.Name, t.Threshold))
             .ToListAsync(cancellationToken);
 
-    private static IReadOnlyList<AppliedThreshold> ResolveThresholds(IEnumerable<ThresholdRow> asked) =>
-    [
-        .. asked.GroupBy(row => (row.ProductId, row.Unit)).Select(rows => new AppliedThreshold(
+    private static IEnumerable<(Guid ProductId, UnitOfMeasure Unit, ResolvedDefault<decimal> Threshold)> ResolveThresholds(
+        IEnumerable<ThresholdRow> asked) =>
+        asked.GroupBy(row => (row.ProductId, row.Unit)).Select(rows => (
             rows.Key.ProductId,
             rows.Key.Unit,
             MostDemanding.Resolve(
-                [.. rows.Select(row => (row.Profile, (decimal?)row.Threshold))], MostDemanding.Threshold)!))
-    ];
+                [.. rows.Select(row => (row.Profile, (decimal?)row.Threshold))], MostDemanding.Threshold)!));
+
+    private static IReadOnlyList<AppliedThreshold> Apply(IEnumerable<ThresholdRow> asked) =>
+        [.. ResolveThresholds(asked).Select(resolved =>
+            new AppliedThreshold(resolved.ProductId, resolved.Unit, resolved.Threshold.Value))];
 
     // A threshold in a unit that the product no longer has does not apply.
     private IQueryable<LocationProfileThreshold> CurrentThresholds() =>

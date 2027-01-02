@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace IdentityServerProject.Admin.IntegrationTests.SecretReveals;
 
 [Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class SecretRevealSqlServerIntegrationTests
 {
     private readonly Task02SqlServerFactory _factory;

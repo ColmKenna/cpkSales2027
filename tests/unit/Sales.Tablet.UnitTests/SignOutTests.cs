@@ -1,36 +1,22 @@
 using System.Net;
-using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Orders;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
 /// <summary>What becomes of a rep's work when their session ends, by themselves, by time or by Head Office.</summary>
-public sealed class SignOutTests : IAsyncLifetime
+public sealed class SignOutTests : TabletTestBase
 {
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
     private CallBook Calls => _app.Services.GetRequiredService<CallBook>();
     private OrderBook Orders => _app.Services.GetRequiredService<OrderBook>();
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        Start();
+        await base.InitializeAsync();
         await ClickAsync("Sign in");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -275,10 +261,13 @@ public sealed class SignOutTests : IAsyncLifetime
     [Fact]
     public async Task Should_GiveAnother24Hours_When_TheRepSignsInAgainBeforeTheDayCloses()
     {
+        // A screen reader announces what is added to a region that is there already.
+        int regions = _screen.FindAll("main > [role=status]").Count;
         Assert.Empty(_screen.FindAll("#closes-today"));
         _tablet.Clock.Advance(TimeSpan.FromHours(23));
         await RestartAsync("header button");
-        Assert.Contains("Your day closes at 08:00", _screen.Find("#closes-today").TextContent);
+        Assert.Contains("Your day closes at 08:00", _screen.Find("main > [role=status] > #closes-today").TextContent);
+        Assert.Equal(regions, _screen.FindAll("main > [role=status]").Count);
 
         await ClickAsync("Sign in again");
 
@@ -298,7 +287,8 @@ public sealed class SignOutTests : IAsyncLifetime
         _tablet.IsOnline = false;
         await StartCallAsync("Still writing");
         _tablet.Clock.Advance(TabletSession.Window - TimeSpan.FromSeconds(1));
-        _screen.WaitForAssertion(() => Assert.Contains("As of 28 December sync.", _screen.Markup));
+        _screen.WaitForAssertion(() => Assert.Contains(
+            "As of 28 December sync.", _screen.Find("main > [role=status] > #closes-today + p").TextContent));
         Assert.Contains("Your day closes at 08:00", _screen.Find("#closes-today").TextContent);
         Assert.Equal("Still writing", _screen.Find("#pitch-notes").GetAttribute("value"));
 
@@ -379,29 +369,5 @@ public sealed class SignOutTests : IAsyncLifetime
         await _screen.Find("#product-search").InputAsync(product.Name);
         await _screen.FindAll("button").Single(button => button.GetAttribute("aria-label") == $"Add: {product.Name}")
             .ClickAsync();
-    }
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForState(() => Day.State != DayState.Starting);
-    }
-
-    private async Task RestartAsync(string expected)
-    {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement(expected);
-    }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
-
-    private Task ClickAsync(string text)
-    {
-        IElement Find() => _screen.FindAll("button").First(button => button.TextContent.Trim() == text);
-        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
-        return Find().ClickAsync();
     }
 }

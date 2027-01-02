@@ -55,13 +55,22 @@
     {
         <dt>Range Review</dt>
         <dd>
-            <ul class="counts">
-                @foreach (ReviewedRange range in Call.ProposedRanges)
-                {
-                    <li>@(range.IsAgreed ? "Remove" : "Add") <strong>@range.Name</strong></li>
-                }
-            </ul>
-            <p class="source">@(Call.IsUnsent ? "Subject to Head Office confirmation after Sync." : "Open on the website to see the Head Office decision.")</p>
+            @if (Review is not null)
+            {
+                <strong>@Review.StatusText</strong>
+                <RangeDecisions Review="Review" />
+                <p class="source">As at your last Sync@(Review.DecidedAt is { } decidedAt ? $". Head Office decided it on {WorkText.Format(decidedAt)}" : null).</p>
+            }
+            else
+            {
+                <ul class="counts">
+                    @foreach (ReviewedRange range in Call.ProposedRanges)
+                    {
+                        <li>@(range.IsAgreed ? "Remove" : "Add") <strong>@range.Name</strong></li>
+                    }
+                </ul>
+                <p class="source">@(Call.IsUnsent ? "Subject to Head Office confirmation after Sync." : "Open on the website to see the Head Office decision.")</p>
+            }
         </dd>
     }
     @if (stock.Length > 0)
@@ -91,4 +100,7 @@
 
 @code {
     [Parameter, EditorRequired] public CapturedCall Call { get; set; } = null!;
+
+    /// <summary>What the server said at the last Sync about the Range changes that it proposed, or null when it didn't.</summary>
+    [Parameter] public SavedRangeReviewDto? Review { get; set; }
 }

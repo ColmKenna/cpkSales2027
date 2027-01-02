@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Data;
+using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
 using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
@@ -189,6 +190,12 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
         fields.Add(("CompetitorNotes[0].ProductIds", $"{products[1]}"));
         Assert.Contains("remove the products that are no longer available", await PostPageAsync(browser, NewProspect, form, [.. fields]));
         fields[^1] = ("CompetitorNotes[0].ProductIds", $"{products[0]}");
+        fields.AddRange([("CompetitorNotes[1].Text", "Gift sets"), ("CompetitorNotes[1].Link", "Range")]);
+        int range = await AddRangeAsync("Walk-in gifts", products[0]);
+        Assert.Contains(
+            $@"<option value=""{range}"">Walk-in gifts</option>",
+            await PostPageAsync(browser, NewProspect + "?handler=Edit", form, [.. fields]));
+        fields.Add(("CompetitorNotes[1].RangeId", $"{range}"));
 
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, NewProspect, form, [.. fields]));
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, NewProspect, form, [.. fields]));
@@ -206,7 +213,7 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
             .Include(p => p.SellingNotes).ThenInclude(note => note.Products).Include(p => p.SusceptibilityRatings)
             .SingleAsync(p => p.RepId == rep.Subject);
         Assert.Equal("Unhappy with\ntheir wholesaler", Assert.Single(saved.SusceptibilityRatings).Notes);
-        Assert.Equal(products[0], Assert.Single(Assert.Single(saved.SellingNotes).Products).ProductId);
+        Assert.Equal(products[0], Assert.Single(Assert.Single(saved.SellingNotes, note => note.Number == 1).Products).ProductId);
         Assert.Equal(new PositionReading(new GeoPosition(52.7941, -6.1649), 11.2), saved.Position);
 
         // The Prospect's page shows all of it, without a product that the rep may not see any more.
@@ -217,8 +224,11 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains("Products: Walk-in balm</p>", opened);
         Assert.Contains("52.79410, -6.16490, to within about 12 m</dd>", opened);
         Assert.Contains("Ask for Mary</dd>", opened);
+        Assert.Contains("Range: Walk-in gifts</p>", opened);
         await site.RestrictAsync(products[0]);
-        Assert.Contains("Products: Unavailable product</p>", await ReadAsync(browser, page));
+        string restricted = await ReadAsync(browser, page);
+        Assert.Contains("Products: Unavailable product</p>", restricted);
+        Assert.Contains("Range: Not available to you</p>", restricted);
 
         // Going back to the form and changing it saves another one, but only when the rep saves it again.
         fields[1] = ("Name", "Harbour Vet");
@@ -329,6 +339,13 @@ public sealed partial class ProspectTests(StaffSite site) : IClassFixture<StaffS
 
     private static Task<HttpResponseMessage> SaveAsync(HttpClient browser, int lead, string form, int townId) =>
         PostAsync(browser, $"{NewProspect}/{lead}", form, Fields(form, townId));
+
+    private async Task<int> AddRangeAsync(string name, Guid product)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<ProductRangeStore>()
+            .CreateAsync(name, new HashSet<Guid> { product })).Range!.Id;
+    }
 
     private async Task<(string Name, int Id)> AddTownAsync()
     {

@@ -6,11 +6,12 @@ using Sales.Web.Services;
 namespace Sales.Web.Pages.Staff.HeadOffice;
 
 /// <summary>
-///     A location's type, Location Profiles and Master Location, the defaults that follow, whether it is closed
+///     A location's type, Location Profiles and Master Location, the defaults that follow, its own Low Stock
+///     Thresholds, which each have a page, whether it is closed
 ///     for a while or for good, and its contacts. Replacing the main contact or marking them inactive takes two steps: choosing it opens this page
 ///     with a question that names who is affected, and only the answer changes anything.
 /// </summary>
-public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : ClosurePageModel
+public sealed class LocationDetailsModel(HeadOfficeCustomerClient api, HeadOfficeCatalogClient catalog) : ClosurePageModel
 {
     private ClosureStateDto? _closure;
 
@@ -21,6 +22,10 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
     /// <summary>The SKU of the last Low Stock Threshold on the page before this one.</summary>
     [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxSkuLength)]
     public string? After { get; set; }
+
+    /// <summary>Words that the names and codes of the products to set a threshold for contain.</summary>
+    [BindProperty(SupportsGet = true), StringLength(CatalogLimits.MaxNameLength)]
+    public string? Find { get; set; }
 
     /// <summary>The contact chosen to become the main contact.</summary>
     [BindProperty(SupportsGet = true)] public int? NewMainId { get; set; }
@@ -45,11 +50,16 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
     // Not marked as required, because the page's other forms do not send it.
     [BindProperty, StringLength(CustomerDirectory.MaxNameLength)] public string? Name { get; set; }
 
+    [BindProperty, StringLength(CustomerDirectory.MaxAddressLength, ErrorMessage = "Use at most {1} characters.")]
+    public string? Address { get; set => field = CustomerDirectory.CleanAddress(value); }
+
     public string? ErrorMessage { get; private set; }
 
     public LocationDetailsDto Details { get; private set; } = null!;
 
     public LocationOverviewDto Overview { get; private set; } = null!;
+
+    public ProductMatchesDto? Found { get; private set; }
 
     public override ClosureStateDto? Closure => _closure;
 
@@ -78,6 +88,22 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
 
     public Task<IActionResult> OnGetAsync(CancellationToken cancellationToken) =>
         ModelState.IsValid ? LoadAsync(cancellationToken) : Task.FromResult<IActionResult>(BadRequest());
+
+    public Task<IActionResult> OnPostSetAddressAsync(string? replacesAddress, CancellationToken cancellationToken)
+    {
+        if (!ModelState.ContainsKey(nameof(Address)))
+            return Task.FromResult<IActionResult>(BadRequest());
+        if (!ModelState.IsValid)
+            return LoadAsync(cancellationToken);
+
+        return FinishPostAsync(
+            api.SetLocationAddressAsync(CustomerId, LocationId, Address, replacesAddress, cancellationToken),
+            nameof(Address),
+            "Someone else changed the address. Check the current address above before saving again.",
+            saved => saved.Address is null ? "Address removed." : "Address saved.",
+            _ => RedirectToPage(new { CustomerId, LocationId }),
+            cancellationToken);
+    }
 
     public async Task<IActionResult> OnPostAddAsync(CancellationToken cancellationToken)
     {
@@ -226,26 +252,43 @@ public sealed class LocationDetailsModel(HeadOfficeCustomerClient api) : Closure
 
     private protected override async Task<IActionResult> LoadAsync(CancellationToken cancellationToken)
     {
-        (LocationDetailsDto? details, IActionResult? failure) = await ReadOrFailAsync(
-            api.GetLocationAsync(CustomerId, LocationId, cancellationToken));
+        Task<ApiCallResult<LocationDetailsDto>> detailsTask = api.GetLocationAsync(CustomerId, LocationId, cancellationToken);
+        Task<ApiCallResult<LocationOverviewDto>> overviewTask =
+            api.GetLocationOverviewAsync(CustomerId, LocationId, After, cancellationToken);
+        Task<ApiCallResult<ClosureStateDto>> closureTask = api.GetClosureAsync(CustomerId, LocationId, cancellationToken);
+        Task<ApiCallResult<PermanentClosureDto>> permanentTask =
+            api.GetPermanentClosureAsync(CustomerId, LocationId, cancellationToken);
+        Task<ApiCallResult<FoundProductsDto>>? foundTask =
+            string.IsNullOrWhiteSpace(Find) ? null : ThresholdProductSearch.FindAsync(catalog, Find, cancellationToken);
+        await Task.WhenAll(detailsTask, overviewTask, closureTask, permanentTask, foundTask ?? Task.CompletedTask);
+
+        (LocationDetailsDto? details, IActionResult? failure) = await ReadOrFailAsync(detailsTask);
         if (failure is not null)
             return failure;
 
-        (LocationOverviewDto? overview, IActionResult? overviewFailure) = await ReadOrFailAsync(
-            api.GetLocationOverviewAsync(CustomerId, LocationId, After, cancellationToken));
+        (LocationOverviewDto? overview, IActionResult? overviewFailure) = await ReadOrFailAsync(overviewTask);
         if (overviewFailure is not null)
             return overviewFailure;
 
-        (ClosureStateDto? closure, IActionResult? closureFailure) = await ReadOrFailAsync(
-            api.GetClosureAsync(CustomerId, LocationId, cancellationToken));
+        (ClosureStateDto? closure, IActionResult? closureFailure) = await ReadOrFailAsync(closureTask);
         if (closureFailure is not null)
             return closureFailure;
 
+        if (foundTask is not null)
+        {
+            (FoundProductsDto? found, IActionResult? foundFailure) = await ReadOrFailAsync(foundTask);
+            if (foundFailure is not null)
+                return foundFailure;
+            Found = found!.Products;
+        }
+
         return await LoadPageAsync(
-            api.GetPermanentClosureAsync(CustomerId, LocationId, cancellationToken),
+            permanentTask,
             permanent =>
             {
                 Details = details!;
+                if (!ModelState.ContainsKey(nameof(Address)))
+                    Address = Details.Address;
                 Overview = overview!;
                 _closure = closure!;
                 PermanentClosure = permanent;

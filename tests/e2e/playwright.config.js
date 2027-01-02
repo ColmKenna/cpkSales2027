@@ -1,7 +1,7 @@
 const { defineConfig } = require('@playwright/test');
 
 let testMatch = ['identity-only.spec.js', 'registration.spec.js'];
-if (process.env.Samples__Enabled?.toLowerCase() !== 'false') testMatch = ['starter.spec.js', 'registration.spec.js', 'tablet-focus.spec.js'];
+if (process.env.Samples__Enabled?.toLowerCase() !== 'false') testMatch = ['starter.spec.js', 'registration.spec.js', 'tablet-focus.spec.js', 'tablet-map.spec.js'];
 
 module.exports = defineConfig({
   testDir: '.',

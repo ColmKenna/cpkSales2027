@@ -1,0 +1,58 @@
+@page "/manager/rep-ranges/{repId}"
+@model Sales.Web.Pages.Staff.Manager.RepRangeDetailsModel
+@{
+    ViewData["Title"] = $"Ranges for {Model.Rep.Name}";
+    RangeChoiceDto[] assigned = [.. Model.Rep.Ranges.Where(range => range.IsAssigned)];
+}
+
+<nav class="path" aria-label="Breadcrumb">
+    <a asp-page="./Visits">Overview</a>
+    <a asp-page="./RepRanges">Rep Ranges</a>
+    <span aria-current="page">@Model.Rep.Name</span>
+</nav>
+<h1>Ranges for @Model.Rep.Name</h1>
+@if (Model.StatusMessage is not null)
+{
+    <div class="alert alert-success" role="status">@Model.StatusMessage</div>
+}
+@if (Model.ErrorMessage is not null)
+{
+    <div class="alert alert-error" role="alert">@Model.ErrorMessage</div>
+}
+<p>The Order Pad opens with the products in the Ranges that you tick, and those in no Range. This is a guide, not a limit:
+    @Model.Rep.Name can still find, count and order every other product, which then reads “@RepRangeDto.OutsideText”.</p>
+<section class="card">
+    <h2>Choose Ranges</h2>
+    @if (Model.Rep.Ranges.Length == 0)
+    {
+        <p>There are no active Ranges yet. Head Office adds them.</p>
+    }
+    else
+    {
+        @if (assigned.Length > 0 && assigned.All(range => range.IsArchived))
+        {
+            <p>Every Range that is ticked here is archived, so @Model.Rep.Name has every active Range for now.</p>
+        }
+        <form method="post" asp-page="./RepRangeDetails" asp-route-repId="@Model.RepId">
+            @foreach (RangeChoiceDto range in assigned)
+            {
+                <input type="hidden" name="Replaces" value="@range.Id" />
+            }
+            <fieldset class="choices" aria-describedby="ranges-help">
+                <legend>Ranges</legend>
+                <div class="options">
+                    @foreach (RangeChoiceDto range in Model.Rep.Ranges)
+                    {
+                        <label><input type="checkbox" name="RangeIds" value="@range.Id" checked="@range.IsAssigned" /> @range.Name@(range.IsArchived ? " (archived)" : null)</label>
+                    }
+                </div>
+                <span id="ranges-help">Tick none to give @Model.Rep.Name every Range. An archived Range doesn't count until Head
+                    Office restores it.</span>
+            </fieldset>
+            <div class="actions">
+                <button class="btn btn-primary" type="submit">Save</button>
+                <a class="btn btn-secondary" asp-page="./RepRanges">Back to Rep Ranges</a>
+            </div>
+        </form>
+    }
+</section>

@@ -24,9 +24,10 @@
 {
     <WorkList Title="Ready to send" Items="[.. work[WorkState.Ready]]" />
     <p class="actions"><button type="button" class="btn btn-primary" aria-disabled="@IsBusy" @onclick="Day.SyncAsync">Sync now</button></p>
-    @if (work[WorkState.Ready].OfType<CapturedProspect>().Any(prospect => prospect.LeadId is { } lead && Day.Leads.Find(lead)?.State is WorkState.InProgress or WorkState.Refused))
+    @foreach (CapturedWork waiting in work[WorkState.Ready].Where(item => Day.FindAwaited(item)?.State is WorkState.InProgress or WorkState.Refused).DistinctBy(item => (item.Kind, Day.FindAwaited(item)!.Kind)))
     {
-        <p>A Prospect waits until the Lead that it comes from is sent. Finish that Lead, or mark it ready to send, first.</p>
+        CapturedWork awaited = Day.FindAwaited(waiting)!;
+        <p>@(waiting is CapturedOrder ? "An" : "A") @waiting.Kind waits until @awaited.DescribeWaiting(waiting) is sent. Finish that @awaited.Kind, or mark it ready to send, first.</p>
     }
 }
 @if (work[WorkState.InProgress].Any())

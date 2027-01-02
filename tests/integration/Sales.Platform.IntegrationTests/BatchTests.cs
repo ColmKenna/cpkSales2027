@@ -90,17 +90,7 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         StaffSite.Account colm = AddRep("Colm");
         StaffSite.Account aoife = AddRep("Aoife");
         await AssignAsync(new PlaceKey(CoverageLevel.County, area.WicklowId), colm);
-        DateOnly today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(
-            DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin")).DateTime);
-        await site.WithDbAsync(async db =>
-        {
-            db.VisitDues.AddRange(area.Rathdrum.Select(id => new VisitDue
-            {
-                LocationId = id, StartsOn = today.AddDays(-5), EndsOn = today.AddDays(20), State = VisitDueState.Open,
-                ScheduledOn = today.AddDays(1)
-            }));
-            return await db.SaveChangesAsync();
-        });
+        DateOnly today = await AddVisitsAsync(area.Rathdrum);
         using HttpClient browser = Manager(), colms = site.Browser(colm), aoifes = site.Browser(aoife);
         string form = await browser.GetStringAsync(Address(colm));
 
@@ -344,6 +334,59 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
         Assert.False(await site.WithDbAsync(db => db.BatchReversals.AnyAsync(r => r.BatchId == batch)));
     }
 
+    [Fact]
+    public async Task Should_AskAboutOpenVisitsFirst_When_ABatchIsReversed()
+    {
+        Area area = await AddAreaAsync(inRathdrum: 4, inArklow: 0);
+        StaffSite.Account colm = AddRep("Colm");
+        StaffSite.Account aoife = AddRep("Aoife");
+        await AssignAsync(new PlaceKey(CoverageLevel.County, area.WicklowId), colm);
+        int batch = await ReassignAsync(colm, aoife, area.Rathdrum);
+        int first = area.Rathdrum[0], second = area.Rathdrum[1], third = area.Rathdrum[2];
+        await AddVisitsAsync([first, second, third]);
+        using HttpClient browser = Manager(), colms = site.Browser(colm), aoifes = site.Browser(aoife);
+        string address = $"{ListPage}/{batch}/reverse";
+        string form = await browser.GetStringAsync(address);
+        string[] keys = TickedKeys(form);
+
+        // Nothing is returned before the answer.
+        using HttpResponseMessage asked = await PostKeysAsync(browser, address, form, [KeyOf(first), KeyOf(second)]);
+        string question = await asked.Content.ReadAsStringAsync();
+        Assert.Contains("Return 2 Locations?", Text(question));
+        Assert.Contains("What happens to 2 open visits?", Text(question));
+        Assert.Contains("Move all to Colm", Text(question));
+        Assert.Contains("Leave all with Aoife", Text(question));
+        Assert.False(await IsReversedAsync());
+        await AssertStatusAsync(
+            HttpStatusCode.BadRequest, PostAsync(browser, address, question, [.. Hidden(question), ("Visits", "Lose")]));
+
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, address, question, [.. Hidden(question), ("Visits", "Choose"), ("LeaveVisitsAt", $"{first}")]));
+        Assert.Contains("This Location is Colm's now.", Text(await aoifes.GetStringAsync("/rep/home")));
+        Assert.Contains("· Aoife finishes this visit", Text(await colms.GetStringAsync($"/rep/locations/{first}")));
+        Assert.Contains("· Inherited from Aoife", Text(await colms.GetStringAsync($"/rep/locations/{second}")));
+
+        // Someone who stops being a rep before the answer can't keep a visit.
+        using HttpResponseMessage askedAgain = await PostKeysAsync(browser, address, form, [KeyOf(third)]);
+        question = await askedAgain.Content.ReadAsStringAsync();
+        aoife.Roles = [];
+        using HttpResponseMessage refused =
+            await PostAsync(browser, address, question, [.. Hidden(question), ("Visits", "Leave")]);
+        string again = await refused.Content.ReadAsStringAsync();
+        Assert.Contains("because visits can't stay with someone who is no longer a rep.", Text(again));
+        Assert.Equal([KeyOf(third)], TickedKeys(again));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostKeysAsync(browser, address, again, TickedKeys(again)));
+
+        // There is nothing to ask at a Location without an open visit.
+        await AssertStatusAsync(
+            HttpStatusCode.Redirect, PostKeysAsync(browser, address, form, [KeyOf(area.Rathdrum[3])]));
+        Assert.Equal([first], await site.WithDbAsync(db =>
+            db.VisitDues.Where(due => due.LeftWithId == aoife.Subject).Select(due => due.LocationId).ToArrayAsync()));
+
+        string KeyOf(int location) => keys.Single(key => key.StartsWith($"{location}-", StringComparison.Ordinal));
+        Task<bool> IsReversedAsync() => site.WithDbAsync(db => db.BatchReversals.AnyAsync(r => r.BatchId == batch));
+    }
+
     private HttpClient Manager() => site.Browser(site.CreateAccount(["Sales Manager"]));
 
     private StaffSite.Account AddRep(string name)
@@ -392,6 +435,24 @@ public sealed partial class BatchTests(StaffSite site) : IClassFixture<StaffSite
             ("FromRepId", from.Subject), ("Area", $"Town-{area.RathdrumId}"), ("ToRepId", to.Subject), ("BatchName", name),
             .. locations.Select(id => ("LocationIds", $"{id}"))
         ]);
+
+    /// <summary>Adds an open visit at each location, planned for tomorrow.</summary>
+    /// <returns>Today in Ireland.</returns>
+    private async Task<DateOnly> AddVisitsAsync(int[] locations)
+    {
+        DateOnly today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(
+            DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin")).DateTime);
+        await site.WithDbAsync(async db =>
+        {
+            db.VisitDues.AddRange(locations.Select(id => new VisitDue
+            {
+                LocationId = id, StartsOn = today.AddDays(-5), EndsOn = today.AddDays(20), State = VisitDueState.Open,
+                ScheduledOn = today.AddDays(1)
+            }));
+            return await db.SaveChangesAsync();
+        });
+        return today;
+    }
 
     private async Task AssignAsync(PlaceKey place, StaffSite.Account rep)
     {

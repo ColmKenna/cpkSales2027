@@ -2,7 +2,7 @@
 @inherits DayView
 
 <li>
-    <LocationLink Id="Stop.Location.Id" Name="@Stop.Location.Name" />
+    @(Number is { } number ? $"{number}. " : null)<LocationLink Id="Stop.Location.Id" Name="@Stop.Location.Name" />
     <div>@(On is null ? null : $"{Stop.Location.Town.Name} · ")@(Minutes is { } minutes ? DayLoad.Format(minutes) : "No duration")@(On is { } on && Stop.DescribeResult(on, Planner.Today) is { } result ? $" · {result}" : null)</div>
     @if (Stop.Cover is { } cover)
     {
@@ -36,13 +36,22 @@
     {
         <div><a href="@Move.Page">@Move.MovedText</a> · @Move.StateText</div>
     }
+    @if (Duration is not null)
+    {
+        <div><a href="@Duration.Page">@(Duration.Minutes is { } own ? $"Takes {DayLoad.Format(own)}" : "Takes its usual time")</a> · @Duration.StateText</div>
+    }
     @if (CanMove)
     {
         <details>
-            <summary>@(On is null ? "Choose a day" : "Move")<span class="sr-only">: @Stop.Name</span></summary>
+            <summary>@(On is null ? "Choose a day" : "Move or change minutes")<span class="sr-only">: @Stop.Name</span></summary>
             <MoveVisit Planner="Planner" Stop="Stop" From="On" Moved="Moved" />
+            @if (On is { } scheduled)
+            {
+                <VisitMinutes Stop="Stop" On="scheduled" />
+            }
         </details>
     }
+    @ChildContent
 </li>
 
 @code {
@@ -52,8 +61,14 @@
     /// <summary>The day that it is listed on, or null among the visits that need one.</summary>
     [Parameter] public DateOnly? On { get; set; }
 
+    /// <summary>Its place in the rep's sequence for the day, where that is shown.</summary>
+    [Parameter] public int? Number { get; set; }
+
+    /// <summary>What else the rep can do with it.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
     /// <summary>See <see cref="MoveVisit.Moved" />.</summary>
-    [Parameter] public EventCallback<string> Moved { get; set; }
+    [Parameter] public EventCallback<VisitMoved> Moved { get; set; }
 
     private int? Minutes => On is { } day ? Stop.MinutesOn(day) : Stop.UnscheduledMinutes;
 
@@ -61,6 +76,11 @@
     private CapturedMove? Move => Day.Moves.Unsent.FirstOrDefault(move => move.Stop == Stop.Stop &&
         Stop.Visits.Any(visit => (On is null ? visit.NeedsDay : visit.ScheduledOn == On) &&
             move.Visits.Any(moved => moved.Id == visit.Id)));
+
+    /// <summary>The minutes that the rep entered here for it and did not send yet.</summary>
+    private CapturedDuration? Duration => Day.Durations.Unsent.FirstOrDefault(duration =>
+        Stop.Visits.Any(visit => (On is null ? visit.NeedsDay : visit.ScheduledOn == On) &&
+            duration.Visits.Any(timed => timed.Id == visit.Id)));
 
     /// <summary>One at a Location that is not on the tablet could not be sent.</summary>
     private bool CanMove => (On is { } day ? Stop.CanMove(day) : Stop.Unscheduled.Any()) &&

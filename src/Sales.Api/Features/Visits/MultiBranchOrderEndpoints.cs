@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using Sales.Api.Features.Catalog;
+using static Sales.Api.Features.Visits.MultiBranchOrderRequests;
 
 namespace Sales.Api.Features.Visits;
 
@@ -9,15 +9,7 @@ namespace Sales.Api.Features.Visits;
 /// </summary>
 internal static class MultiBranchOrderEndpoints
 {
-    private sealed record SetBranches(int[]? BranchIds);
-
-    // Unit is the one that the rep saw, so that a quantity never ends up in another unit than they meant.
-    private sealed record SetQuantities(
-        decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each, BranchQuantity[]? Adjustments = null);
-
     private sealed record ReviewedOrder(int Id, int Revision, int[]? BranchIds);
-
-    private sealed record ChangedMultiBranchOrder(int LocationId);
 
     private sealed record SavedSplit(int Orders);
 
@@ -46,10 +38,7 @@ internal static class MultiBranchOrderEndpoints
         ClaimsPrincipal user,
         MultiBranchOrderStore store,
         CancellationToken cancellationToken) =>
-        request.BranchIds is not { Length: > 0 } branchIds
-            ? ValidationProblems.SingleField(nameof(SetBranches.BranchIds), "Choose at least one branch.")
-            : Describe(locationId, await store.SetBranchesAsync(
-                locationId, user.FindFirstValue("sub")!, branchIds, cancellationToken));
+        await store.SetBranchesAsync(locationId, user.FindFirstValue("sub")!, request, cancellationToken);
 
     private static async Task<IResult> SetLineAsync(
         int locationId,
@@ -57,21 +46,8 @@ internal static class MultiBranchOrderEndpoints
         SetQuantities request,
         ClaimsPrincipal user,
         MultiBranchOrderStore store,
-        CancellationToken cancellationToken)
-    {
-        BranchQuantity[] adjustments = request.Adjustments ?? [];
-        if (adjustments.Any(adjustment => adjustment is null) ||
-            adjustments.DistinctBy(adjustment => adjustment.BranchId).Count() != adjustments.Length)
-            return ValidationProblems.SingleField(nameof(SetQuantities.Adjustments), "Adjust each branch once.");
-        return Describe(locationId, await store.SetLineAsync(
-            locationId,
-            user.FindFirstValue("sub")!,
-            productId,
-            request.Quantity,
-            request.Unit,
-            adjustments,
-            cancellationToken));
-    }
+        CancellationToken cancellationToken) =>
+        await store.SetLineAsync(locationId, user.FindFirstValue("sub")!, productId, request, cancellationToken);
 
     private static async Task<IResult> RemoveLineAsync(
         int locationId,
@@ -103,19 +79,4 @@ internal static class MultiBranchOrderEndpoints
         await store.DeleteAsync(locationId, user.FindFirstValue("sub")!, cancellationToken);
         return Describe(locationId, MultiBranchStatus.Done);
     }
-
-
-    private static IResult Describe(int locationId, MultiBranchStatus status) => status switch
-    {
-        MultiBranchStatus.Done => Results.Ok(new ChangedMultiBranchOrder(locationId)),
-        MultiBranchStatus.NotFound => Results.NotFound(),
-        MultiBranchStatus.Closed => Results.Conflict(),
-        MultiBranchStatus.BranchesChanged or MultiBranchStatus.Changed => Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-        MultiBranchStatus.QuantityNotAllowed => ValidationProblems.SingleField(
-            nameof(SetQuantities.Quantity),
-            $"Enter quantities up to {CallLimits.MaxOrderQuantity} that fit the product's minimum and step, for at least one branch."),
-        MultiBranchStatus.Full => ValidationProblems.SingleField(
-            "Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
-        _ => Results.UnprocessableEntity()
-    };
 }

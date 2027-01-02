@@ -1,8 +1,12 @@
+extern alias Tablet;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Directory;
+using Tablet::Sales.Tablet.Core.Orders;
 using static Sales.Platform.IntegrationTests.StaffForms;
+using RepSnapshot = Tablet::Sales.Tablet.Core.Day.RepSnapshot;
+using SnapshotLocation = Tablet::Sales.Tablet.Core.Day.SnapshotLocation;
 
 namespace Sales.Platform.IntegrationTests;
 
@@ -53,6 +57,13 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
         string own = await owner.GetStringAsync($"/rep/locations/{shop}/orders?search={unique}&brandId={brand}");
         Assert.DoesNotContain("Your Specialist brands", own);
         Assert.Contains($"Bandage {unique}", own);
+
+        // The app can narrow the Order Pad to the same brand, for the Specialist only.
+        RepSnapshot day = await site.DownloadAsync(brian);
+        SnapshotLocation there = day.Locations.Single(location => location.Match.Id == shop);
+        Assert.Equal([new Tablet::Sales.RepBrandDto(brand, brandName)], day.FindSpecialistBrands(there));
+        Assert.Equal([products[0]], new ProductFilter(unique, BrandId: brand).Find(day).Select(product => product.Id));
+        Assert.Empty((await site.DownloadAsync(colm)).SpecialistBrands);
 
         // Head Office can't delete the brand, although no other product has it once this one gives it up.
         await site.WithDbAsync(db => db.CatalogItems.Where(item => item.Id == products[0])
@@ -121,6 +132,11 @@ public sealed partial class SpecialistTests(StaffSite site) : IClassFixture<Staf
             ("RepId", brian.Subject), ("Groups[0].Area", $"Region-{region}"), ("Groups[1].ProfileIds", $"{profile}"));
         Assert.Contains("2 Locations match now", Text(preview));
         Assert.Contains("(Region) OR Profile: Large pharmacy", Text(preview));
+
+        string unknown = await PreviewAsync(manager, ("RepId", brian.Subject), ("Groups[0].ProfileIds", $"{int.MaxValue}"));
+        Assert.Contains("Choose Location Profiles from the list.", unknown);
+        Assert.Contains(@"<fieldset class=""choices"" aria-describedby=""group-0-profiles-error"">", unknown);
+        AssertInvalid("Groups[0].ProfileIds", unknown);
     }
 
     [Fact]

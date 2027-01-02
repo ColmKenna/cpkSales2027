@@ -1,0 +1,33 @@
+@page "/not-supplied/{Id:guid}"
+@inherits DayView
+
+@if (Day.Answers.Find(Id) is not { } answer)
+{
+    <ScreenHeading Text="Not supplied update not on this tablet" />
+    <p>An update stays here for a week after it was sent. <a href="">See Not supplied on Home</a></p>
+}
+else
+{
+    <nav class="path" aria-label="Breadcrumb">
+        <a href="">Home</a>
+        <span aria-current="page">@answer.Title</span>
+    </nav>
+    <ScreenHeading Text="@answer.Title" />
+    <p><LocationLink Id="answer.LocationId" Name="@answer.Location" />, @answer.Place</p>
+    <WorkActions @key="answer.Id" Work="answer" />
+    <section class="card">
+        <h2>Details</h2>
+        <dl class="summary">
+            <dt>Order</dt>
+            <dd>@answer.OrderId</dd>
+            <dt>Customer told</dt>
+            <dd>@(answer.IsTold ? "Yes" : "Not yet")</dd>
+            <dt>Recorded</dt>
+            <dd>@WorkText.Format(answer.SavedAt ?? answer.StartedAt)</dd>
+        </dl>
+    </section>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+}

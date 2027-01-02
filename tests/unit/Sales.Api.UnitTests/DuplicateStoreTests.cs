@@ -77,6 +77,11 @@ public sealed class DuplicateStoreTests : OrderingTestBase
         Assert.Equal(DecideDuplicateStatus.Changed, await _store.DecideAsync(id, Office, keep with { Outcome = DuplicateOutcome.HandedOver }));
         Assert.Equal(DecideDuplicateStatus.Changed, await _store.DecideAsync(id, Office, New(match.MatchId)));
 
+        SettledProspect settled = await ReadSettledAsync(Colm);
+        Assert.Equal(("Murphy's Pharmacy", new DateOnly(2026, 10, 9), null), (settled.Prospect.Name, settled.SettledOn, settled.MergedIntoId));
+        Assert.Equal(("Already covered by Aoife", null), (TextOf(settled.Outcome!), settled.Outcome!.Location));
+        Assert.Empty(await _prospects.ReadOpenAsync(Colm));
+
         // The rep learns who has it, but not which customer it is, and can only read the prospect from now on.
         ProspectOutcome outcome = Assert.Single(await _prospects.ListAsync(Colm)).Outcome!;
         Assert.Equal(
@@ -114,6 +119,7 @@ public sealed class DuplicateStoreTests : OrderingTestBase
         await OrderAsync(_murphy, new DateOnly(2026, 10, 16));
         ProspectOutcome outcome = Assert.Single(await _prospects.ListAsync(Colm)).Outcome!;
         Assert.Equal(_murphy, outcome.Location!.Id);
+        Assert.Equal(outcome, (await ReadSettledAsync(Colm)).Outcome);
         Assert.Equal("Already a customer — now assigned to you, last ordered 14 Mar 2026", TextOf(outcome));
         Assert.Equal(Colm, await OwnerAsync(_murphy));
         Assert.Equal(1, await _db.TerritoryAssignments.CountAsync(a => a.RepId == Colm && a.AssignedById == Office));
@@ -173,8 +179,23 @@ public sealed class DuplicateStoreTests : OrderingTestBase
         ProspectVisit merged = Assert.Single(kept.Merged);
         Assert.Equal((first, "Aoife", false, "Ask for Mary"), (merged.ProspectId, merged.RepName, merged.IsOwn, merged.Notes));
         Assert.True(Assert.Single(await _prospects.ListAsync(Colm)).HasMerged);
-        Assert.Equal("Merged into the Prospect of Colm, who has your notes too",
-            TextOf(Assert.Single(await _prospects.ListAsync(Aoife)).Outcome!));
+
+        // Aoife reads whose it is now, but not the name or the town of a prospect that is not theirs.
+        foreach (ProspectOutcome outcome in new[]
+                 {
+                     Assert.Single(await _prospects.ListAsync(Aoife)).Outcome!,
+                     (await _prospects.FindAsync(Aoife, first))!.Outcome!
+                 })
+        {
+            Assert.Equal("Merged into the Prospect of Colm, who has your notes too", TextOf(outcome));
+            Assert.Null(outcome.MergedInto);
+        }
+
+        // Their tablets say the same.
+        ProspectVisit onTablet = Assert.Single(Assert.Single(await _prospects.ReadOpenAsync(Colm)).Merged);
+        Assert.Equal((first, "Aoife", false, "Ask for Mary"), (onTablet.ProspectId, onTablet.RepName, onTablet.IsOwn, onTablet.Notes));
+        SettledProspect gone = await ReadSettledAsync(Aoife);
+        Assert.Equal((DuplicateOutcome.Merged, null, null), (gone.Outcome!.Outcome, gone.Outcome.MergedInto, gone.MergedIntoId));
 
         // A third one is compared with the one that goes on, and the notes of all stay together.
         int third = await SaveAsync(Colm, "Harbour Vet");
@@ -184,6 +205,34 @@ public sealed class DuplicateStoreTests : OrderingTestBase
         Assert.Equal([first, second], (await _prospects.FindAsync(Colm, third))!.Merged.Select(visit => visit.ProspectId));
         ProspectOutcome own = (await _prospects.FindAsync(Colm, second))!.Outcome!;
         Assert.Equal(("Merged into your other Prospect, Harbour Vet, which has these notes too", third), (TextOf(own), own.MergedInto!.Id));
+        OpenProspect goesOn = Assert.Single(await _prospects.ReadOpenAsync(Colm));
+        Assert.Equal(["Aoife", "Colm"], goesOn.Merged.Select(visit => visit.RepName));
+        SettledProspect earlier = await ReadSettledAsync(Colm);
+        Assert.Equal((own, goesOn.SubmissionId), (earlier.Outcome, earlier.MergedIntoId));
+    }
+
+    [Fact]
+    public async Task Should_GiveATabletTheLatestClosedProspects_When_ThereAreMany()
+    {
+        for (int i = 0; i <= ProspectStore.MaxSettled; i++)
+        {
+            Prospect prospect = new()
+            {
+                SubmissionId = Guid.NewGuid(), RepId = Colm, LeadId = null, Name = $"Shop {i}", TownId = _arklow, Notes = null,
+                CreatedAtUtc = _clock.GetUtcNow()
+            };
+            prospect.CloseAsLocation(DuplicateOutcome.KeptWithRep, _murphy, Aoife, _clock.GetUtcNow().AddMinutes(-i));
+            _db.Prospects.Add(prospect);
+        }
+
+        await _db.SaveChangesAsync();
+
+        SettledProspects settled = await _prospects.ReadSettledAsync(Colm);
+
+        Assert.True(settled.HasEarlier);
+        Assert.Equal(
+            Enumerable.Range(0, ProspectStore.MaxSettled).Select(i => $"Shop {i}"), settled.Latest.Select(row => row.Prospect.Name));
+        Assert.Empty((await _prospects.ReadSettledAsync(Aoife)).Latest);
     }
 
     [Fact]
@@ -268,7 +317,47 @@ public sealed class DuplicateStoreTests : OrderingTestBase
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Should_AskHeadOffice_When_AProspectAndALocationGetTheSameAddress(bool isLocationFirst)
+    {
+        const string address = "12 Main Street\nArklow\nCo. Wicklow";
+        int location = await AddLocationAsync("Byrne Group", "Byrne's");
+        int prospect = await SaveAsync(Colm, "Harbour Vet");
+
+        if (isLocationFirst)
+            await SetAddressAsync(location, null, address);
+        await _prospects.CompleteAsync(Colm, prospect, 0, new ProspectDetails("12 Main St.", null, null));
+        if (!isLocationFirst)
+        {
+            Assert.Equal(0, (await _store.ListWaitingAsync()).Count);
+            await SetAddressAsync(location, null, address);
+        }
+
+        DuplicateReview review = (await _store.FindAsync(prospect))!;
+        LocationMatch match = Assert.Single(review.Locations);
+        Assert.Equal((location, address, "12 Main St."), (match.Location.Id, match.Address, review.Prospect.Address));
+
+        // Once decided, the same two are not compared again, whichever address changes.
+        await _store.DecideAsync(prospect, Office, New(Seen(review)));
+        await SetAddressAsync(location, address, "12 Main Street");
+        await _prospects.CompleteAsync(Colm, prospect, 1, new ProspectDetails("12 Main Street", null, null));
+        Assert.Equal(0, (await _store.ListWaitingAsync()).Count);
+
+        // The same words in another town are another place.
+        County wicklow = await _db.Counties.SingleAsync();
+        int elsewhere = (await new GeographyStore(_db).AddAsync("Bray", wicklow.RegionId, wicklow.Id)).Place!.Id;
+        await _db.Locations.Where(l => l.Id == _murphy).ExecuteUpdateAsync(l => l.SetProperty(row => row.TownId, elsewhere));
+        _db.ChangeTracker.Clear();
+        await SetAddressAsync(_murphy, null, "12 Main Street");
+        Assert.Equal(0, (await _store.ListWaitingAsync()).Count);
+    }
+
+    [Theory]
     [InlineData("12 Main Street", "12 Main St., Arklow", true)]
+    [InlineData("12 Main Street", "12 Main Street, Arklow, Co. Wicklow", true)]
+    [InlineData("12 Main Street, Wicklow", "12 Main Street, County Wicklow, Ireland", true)]
+    [InlineData("12 Main Street, Co. Wicklow", "14 Main Street, Co. Wicklow", false)]
     [InlineData("12 Main Street", "14 Main Street", false)]
     [InlineData("Main Street", "Main Street", false)]
     [InlineData("12 Main Street\nY14 AB12", "y14ab12", true)]
@@ -277,8 +366,8 @@ public sealed class DuplicateStoreTests : OrderingTestBase
     [InlineData("Unit 4, Bridgewater Centre", "Bridgewater Centre, Unit 4", true)]
     public void Should_TellWhetherTwoAddressesAreAlike_When_TheyAreInOneTown(string address, string other, bool expected)
     {
-        Assert.Equal(expected, BusinessAddresses.AreAlike(address, other, "Arklow"));
-        Assert.Equal(expected, BusinessAddresses.AreAlike(other, address, "Arklow"));
+        Assert.Equal(expected, BusinessAddresses.AreAlike(address, other, "Arklow", "Wicklow"));
+        Assert.Equal(expected, BusinessAddresses.AreAlike(other, address, "Arklow", "Wicklow"));
     }
 
     [Theory]
@@ -307,8 +396,23 @@ public sealed class DuplicateStoreTests : OrderingTestBase
         outcome.Outcome.ToString(), outcome.DecidedOn, outcome.RepName, outcome.IsOwn, null, null, outcome.LastOrderedOn,
         outcome.MergedInto is { } kept ? new ProspectDto(kept.Id, kept.Name, null!) : null).Text;
 
+    private async Task<SettledProspect> ReadSettledAsync(string repId)
+    {
+        SettledProspects settled = await _prospects.ReadSettledAsync(repId);
+        Assert.False(settled.HasEarlier);
+        return Assert.Single(settled.Latest);
+    }
+
     private async Task<LocationMatch> ReadLocationMatchAsync(int prospectId) =>
         Assert.Single((await _store.FindAsync(prospectId))!.Locations);
+
+    private async Task SetAddressAsync(int location, string? from, string address) =>
+        Assert.Equal(SetAddressStatus.Saved, await new CustomerStore(_db).SetAddressAsync(
+            await _db.Locations.Where(l => l.Id == location).Select(l => l.CustomerId).SingleAsync(),
+            location,
+            address,
+            from,
+            _clock.GetUtcNow()));
 
     private async Task<int> SaveAsync(string repId, string name = "Murphy's Pharmacy") =>
         (await _prospects.CreateAsync(repId, new ProspectEntry(

@@ -3,6 +3,7 @@ using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Prospecting;
 using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Tablet;
@@ -35,7 +36,14 @@ internal sealed record CapturedOrder(
     IReadOnlyList<ReviewedOffer> Offers,
     IReadOnlyList<ReplacedProduct> Replaced,
     bool IsFlagged,
-    string? FlagNote);
+    string? FlagNote)
+{
+    /// <summary>
+    ///     The submission id of the prospect that the rep took the order at, which decides its prices. Null for an order at
+    ///     a location.
+    /// </summary>
+    public Guid? ProspectId { get; init; }
+}
 
 internal enum CapturedOrderStatus
 {
@@ -68,7 +76,11 @@ internal sealed record CapturedOrderOutcome(
     DateTimeOffset? CutOffAt,
     IReadOnlyList<CaptureChange> Changes,
     IReadOnlyList<Guid> OffSaleIds,
-    IReadOnlyList<Guid> OversoldIds);
+    IReadOnlyList<Guid> OversoldIds)
+{
+    /// <summary>See <see cref="ProspectPlace.OwnLocationId" />. Null for an order that was not sent for a prospect.</summary>
+    public int? LocationId { get; init; }
+}
 
 /// <summary>
 ///     Saves the orders that a rep finished on a tablet, at the prices and offers that they agreed there. An order is
@@ -110,7 +122,9 @@ internal sealed class CapturedOrderStore(
         DateTimeOffset now = timeProvider.GetUtcNow();
         DateTimeOffset capturedAt = submission.Captured.Clamp(snapshot.TakenAtUtc, now);
         DateOnly day = BusinessCalendar.DayOf(capturedAt);
-        if (facts.PricesAt(locationId, day) is not { } prices)
+        if ((submission.ProspectId is { } prospectId
+                ? facts.PricesAtProspect(prospectId, day)
+                : facts.PricesAt(locationId, day)) is not { } prices)
             return (new CapturedOrderResult(CapturedOrderStatus.NotInSnapshot), null);
 
         Dictionary<Guid, RepProduct> sold = submission.Lines.Select(line => line.ProductId).Distinct()

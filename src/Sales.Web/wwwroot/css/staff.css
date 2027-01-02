@@ -209,11 +209,11 @@ h2 + .form-row, .form-row + .form-row, .form-row + .choices, .form-row + .action
     overflow-wrap: anywhere;
 }
 
-.day h4, .day p {
+.day h3, .day h4, .day p {
     margin: 0;
 }
 
-.day h4 {
+.day h3, .day h4 {
     font-size: 1rem;
 }
 
@@ -656,7 +656,7 @@ button[aria-disabled="true"] {
     padding-left: .5rem;
 }
 
-main > .notice {
+main > .notice, main > [role="status"] > .notice {
     margin: .75rem 0 1rem;
 }
 
@@ -665,7 +665,15 @@ main > .notice {
     min-width: 14rem;
 }
 
-.notice .icon {
+/* Only a label, so unlike a notice it has no coloured edge. */
+.outside-ranges {
+    display: flex;
+    gap: .375rem;
+    margin-top: .25rem;
+    color: var(--muted);
+}
+
+.notice .icon, .outside-ranges .icon {
     flex: none;
     width: 1.25rem;
     height: 1.25rem;
@@ -838,6 +846,15 @@ a[href^="tel:"] {
     flex-basis: 100%;
     border-left: .25rem solid var(--border);
     padding-left: .75rem;
+}
+
+/* In the app, what to order of a product or instead of it, on a line of its own too. */
+.order-quantity, .replace-with {
+    flex-basis: 100%;
+}
+
+.order-quantity .field {
+    max-width: 24rem;
 }
 
 .replacements > summary {
@@ -1159,7 +1176,7 @@ a[href^="tel:"] {
 }
 
 /* Orders that lost products at the cut-off. One that the customer was told about is greyed. */
-.requests > summary, .not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary {
+.requests > summary, .not-supplied > summary, .inactive > summary, .revert > summary, .closure > summary, .passed-days > summary {
     min-height: 2.75rem;
     align-content: center;
     color: var(--accent);
@@ -1268,9 +1285,10 @@ a[href^="tel:"] {
     color: var(--muted);
 }
 
-/* Keeps the line breaks that the rep typed. */
+/* Keep line breaks in notes and addresses and wrap long words on a phone. */
 .typed {
     white-space: pre-line;
+    overflow-wrap: anywhere;
 }
 
 @media (max-width: 46rem) {
@@ -1632,7 +1650,14 @@ body:has(:focus-visible) .branch-quantities > .branch-summary {
     text-decoration: none;
 }
 
-.pin:hover, .pin:focus-visible {
+/* In the tablet app, a pin is a button. */
+button.pin {
+    padding: 0;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.pin:hover {
     z-index: 1;
 }
 
@@ -1641,6 +1666,11 @@ body:has(:focus-visible) .branch-quantities > .branch-summary {
     width: 2.25rem;
     height: 2.25rem;
     box-shadow: 0 0 0 .25rem #e8ad41, 0 0 0 .375rem var(--text);
+}
+
+/* The chosen pin is larger, and would hide the pin that the keyboard is on. */
+.pin:focus-visible {
+    z-index: 3;
 }
 
 /* The name of a town stands beneath its pins. */

@@ -28,6 +28,14 @@ internal sealed record CountableProduct(
 {
     /// <summary>Every quantity break for the unit, smallest quantity first.</summary>
     public IReadOnlyList<PriceStep> Breaks { get; init; } = [];
+
+    public bool IsOutsideRanges { get; init; }
+
+    /// <summary>The active ranges that it is in.</summary>
+    public IReadOnlyList<int> RangeIds { get; init; } = [];
+
+    /// <summary>Its brands that the rep is a specialist for, wherever that is.</summary>
+    public IReadOnlyList<int> SpecialistBrandIds { get; init; } = [];
 }
 
 /// <summary>One page of products that match a search. Next is the opaque cursor for the following page, or null on the last page.</summary>
@@ -47,7 +55,11 @@ internal sealed record RepProductMatches(IReadOnlyList<RepProduct> Items, string
 internal sealed record AgreedProducts(int RangeId, string Name, IReadOnlyList<RepProduct> Items, string? Next);
 
 /// <summary>An active range that a rep can look at on the order pad.</summary>
-internal sealed record RepRange(int Id, string Name);
+internal sealed record RepRange(int Id, string Name)
+{
+    /// <summary>Whether the rep has assigned ranges and this is not one of them. Only a list of the rep's ranges says so.</summary>
+    public bool IsOutside { get; init; }
+}
 
 /// <summary>A brand that a rep is a specialist for.</summary>
 internal sealed record RepBrand(int Id, string Name);
@@ -76,6 +88,37 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             db.RestrictionPermissions.Any(p => p.RepId == repId && p.RestrictionGroupId == item.RestrictionGroupId &&
                 p.IsActive && !p.RestrictionGroup.IsArchived));
 
+    /// <summary>The active ranges that are assigned to the rep. Without any, the rep has every range.</summary>
+    private IQueryable<int> AssignedTo(string repId) =>
+        db.AssignedRanges.Where(a => a.RepId == repId && !a.Range.IsArchived).Select(a => a.RangeId);
+
+    /// <summary>The brands that the rep is a specialist for now, wherever that is. One can come several times.</summary>
+    private IQueryable<int?> SpecialistBrandsOf(string repId) =>
+        db.SpecialistScopeGroups
+            .Where(scope => scope.Assignment.RepId == repId && scope.Assignment.EndedAtUtc == null && scope.BrandId != null)
+            .Select(scope => scope.BrandId);
+
+    /// <summary>
+    ///     The products that are outside the rep's ranges: those that are in active ranges, but in none that is assigned
+    ///     to the rep. Products in no active range are not among them, and neither are those of a brand that the rep is a
+    ///     specialist for, wherever that is. There are none for a rep without assigned ranges.
+    /// </summary>
+    /// <param name="repId">Null for a customer's buyer, who has no ranges to be outside of.</param>
+    private IQueryable<CatalogItem> OutsideRangesOf(string? repId)
+    {
+        if (repId is null)
+            return db.CatalogItems.Where(item => false);
+
+        IQueryable<int> assigned = AssignedTo(repId);
+        IQueryable<int?> brands = SpecialistBrandsOf(repId);
+        return db.CatalogItems.Where(item =>
+            assigned.Any() &&
+            db.ProductRanges.Any(range => !range.IsArchived && range.Products.Any(link => link.ProductId == item.Id)) &&
+            !db.RangeProducts.Any(link => link.ProductId == item.Id && assigned.Contains(link.RangeId)) &&
+            !brands.Any(brand => brand == item.PrimaryBrandId ||
+                db.AlternativeBrands.Any(link => link.ProductId == item.Id && link.BrandId == brand)));
+    }
+
     /// <summary>
     ///     Lists one page of products by name and code: those whose name and code together contain every word of the search, that are
     ///     in the category or beneath it when one is given, that are in the active range when one is given, and that have the brand when one is given,
@@ -89,6 +132,9 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     ///     changes nothing for a location without a chain.
     /// </param>
     /// <param name="outsideRangeId">A range whose products are left out, whether it is active or not.</param>
+    /// <param name="excludeOutside">
+    ///     Whether to leave out products that are outside the rep's ranges. Those in the separated agreed ranges stay in.
+    /// </param>
     public async Task<RepProductMatches> SearchAsync(
         string? repId,
         string? search,
@@ -100,6 +146,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         int? locationId = null,
         bool separateAgreed = false,
         int? outsideRangeId = null,
+        bool excludeOutside = false,
         CancellationToken cancellationToken = default)
     {
         RepProductCursor? after = null;
@@ -155,6 +202,13 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             agreed.Add(new AgreedProducts(own.Id, own.Name, items, nextAgreed));
             products = products.Where(item =>
                 !db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id)));
+        }
+
+        // The check looks at every product before the page is cut off, so a rep who has every range goes without it.
+        if (excludeOutside && repId is not null && await AssignedTo(repId).AnyAsync(cancellationToken))
+        {
+            IQueryable<CatalogItem> outsideRanges = OutsideRangesOf(repId);
+            products = products.Where(item => !outsideRanges.Any(other => other.Id == item.Id));
         }
 
         (IReadOnlyList<RepProduct> others, string? next) = await ReadPageAsync(products);
@@ -283,11 +337,26 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
+        IQueryable<CatalogItem> outside = OutsideRangesOf(repId);
         DateOnly today = new BusinessCalendar(timeProvider).Today;
         ILookup<(Guid, UnitOfMeasure), PriceStep> breaks = (await db.QuantityBreaks.AsNoTracking()
                 .OrderBy(b => b.FromQuantity)
                 .ToListAsync(cancellationToken))
             .ToLookup(b => (b.ProductId, b.Unit), b => new PriceStep(b.FromQuantity, b.Price));
+        ILookup<Guid, int> ranges = (await db.ProductRanges.AsNoTracking()
+                .Where(range => !range.IsArchived)
+                .SelectMany(range => range.Products)
+                .ToListAsync(cancellationToken))
+            .ToLookup(link => link.ProductId, link => link.RangeId);
+        IQueryable<int?> specialistFor = SpecialistBrandsOf(repId);
+        ILookup<Guid, int> brands = (await db.CatalogItems.AsNoTracking()
+                .Where(item => specialistFor.Contains(item.PrimaryBrandId))
+                .Select(item => new { ProductId = item.Id, BrandId = item.PrimaryBrandId!.Value })
+                .Concat(db.AlternativeBrands.AsNoTracking()
+                    .Where(link => specialistFor.Contains(link.BrandId))
+                    .Select(link => new { link.ProductId, link.BrandId }))
+                .ToListAsync(cancellationToken))
+            .ToLookup(link => link.ProductId, link => link.BrandId);
         List<CountableProduct> products = await VisibleTo(repId)
             .OrderBy(item => item.Name)
             .ThenBy(item => item.Sku)
@@ -305,9 +374,17 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 item.MarkedAs == ProductAvailability.RunOut
                     ? runOut.Where(stock => stock.ProductId == item.Id).Select(stock => (decimal?)stock.Remaining).First()
                     : null,
-                item.MarkedAs == ProductAvailability.Unavailable))
+                item.MarkedAs == ProductAvailability.Unavailable)
+            {
+                IsOutsideRanges = outside.Any(other => other.Id == item.Id)
+            })
             .ToListAsync(cancellationToken);
-        return products.ConvertAll(product => product with { Breaks = [.. breaks[(product.Id, product.Unit)]] });
+        return products.ConvertAll(product => product with
+        {
+            Breaks = [.. breaks[(product.Id, product.Unit)]],
+            RangeIds = [.. ranges[product.Id]],
+            SpecialistBrandIds = [.. brands[product.Id]]
+        });
     }
 
     /// <summary>
@@ -326,38 +403,59 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
         ];
     }
 
-    /// <summary>Whether the rep may link new notes to all the categories that these have.</summary>
-    public async Task<bool> CanSeeCategoriesAsync(
+    /// <summary>Whether the rep may link new notes to all the categories and ranges that these have.</summary>
+    public async Task<bool> CanLinkNotesAsync(
         string repId, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
     {
-        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
-        return categoryIds.Length == 0 ||
-            !categoryIds.Except((await ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any();
+        int[] categoryIds = LinkedCategories(notes);
+        if (categoryIds.Length > 0 &&
+            categoryIds.Except((await ReadCategoriesAsync(repId, cancellationToken)).Select(c => c.Id)).Any())
+            return false;
+
+        int[] rangeIds = LinkedRanges(notes);
+        return rangeIds.Length == 0 ||
+            await RangesOf(repId).CountAsync(range => rangeIds.Contains(range.Id), cancellationToken) == rangeIds.Length;
     }
 
     /// <summary>
-    ///     Whether there are such products and categories, also when the rep may not see them any more. Neither is ever
-    ///     deleted, so what a rep saw once is still there.
+    ///     Whether there are such products, categories and ranges, also when the rep may not see them any more. None is
+    ///     ever deleted, so what a rep saw once is still there.
     /// </summary>
     /// <param name="productIds">Each once.</param>
     public async Task<bool> ExistAsync(
         Guid[] productIds, IReadOnlyList<CompetitorNoteEntry> notes, CancellationToken cancellationToken)
     {
-        int[] categoryIds = [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+        int[] categoryIds = LinkedCategories(notes);
+        int[] rangeIds = LinkedRanges(notes);
         return await db.CatalogItems.CountAsync(item => productIds.Contains(item.Id), cancellationToken) == productIds.Length &&
-            await db.Categories.CountAsync(category => categoryIds.Contains(category.Id), cancellationToken) == categoryIds.Length;
+            await db.Categories.CountAsync(category => categoryIds.Contains(category.Id), cancellationToken) == categoryIds.Length &&
+            (rangeIds.Length == 0 ||
+                await db.ProductRanges.CountAsync(range => rangeIds.Contains(range.Id), cancellationToken) == rangeIds.Length);
     }
+
+    private static int[] LinkedCategories(IReadOnlyList<CompetitorNoteEntry> notes) =>
+        [.. notes.Select(note => note.CategoryId).OfType<int>().Distinct()];
+
+    private static int[] LinkedRanges(IReadOnlyList<CompetitorNoteEntry> notes) =>
+        [.. notes.Select(note => note.RangeId).OfType<int>().Distinct()];
 
     /// <summary>
     ///     Lists the active ranges with at least one product that the rep may see. One that holds only restricted
-    ///     products is left out, because its name could give them away. Every rep has every active range.
+    ///     products is left out, because its name could give them away. The rep's assigned ranges are a guide, so the
+    ///     others are listed too, and say that they are outside.
     /// </summary>
     public async Task<IReadOnlyList<RepRange>> ReadRangesAsync(
-        string repId, CancellationToken cancellationToken = default) =>
-        await RangesOf(repId)
+        string repId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<int> assigned = AssignedTo(repId);
+        return await RangesOf(repId)
             .OrderBy(range => range.NormalizedName)
-            .Select(range => new RepRange(range.Id, range.Name))
+            .Select(range => new RepRange(range.Id, range.Name)
+            {
+                IsOutside = assigned.Any() && !assigned.Contains(range.Id)
+            })
             .ToListAsync(cancellationToken);
+    }
 
     /// <summary>The ranges that <see cref="ReadRangesAsync" /> lists.</summary>
     public IQueryable<ProductRange> RangesOf(string? repId)
@@ -473,7 +571,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>
     ///     Names what saved notes are linked to, as far as the rep may see it now. Retired products and archived
-    ///     categories keep their names.
+    ///     categories and ranges keep their names.
     /// </summary>
     /// <param name="repId">Null for Head Office, who may see every product.</param>
     public async Task<IReadOnlyList<SavedCompetitorNote>> DescribeNotesAsync(
@@ -488,6 +586,14 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 .ToDictionaryAsync(item => item.Id, item => new SavedProduct(item.Sku, item.Name), cancellationToken);
         IReadOnlyDictionary<int, IReadOnlyList<string>> categories = await ReadCategoryPathsAsync(
             repId, [.. notes.Select(note => note.CategoryId).OfType<int>()], cancellationToken);
+        int[] rangeIds = [.. notes.Select(note => note.RangeId).OfType<int>().Distinct()];
+        Dictionary<int, SavedNoteRange> ranges = rangeIds.Length == 0
+            ? []
+            : await (repId is null ? db.ProductRanges.AsNoTracking() : NameableTo(repId))
+                .Where(range => rangeIds.Contains(range.Id))
+                .Select(range => new { range.Id, range.Name, range.IsArchived })
+                .ToDictionaryAsync(
+                    range => range.Id, range => new SavedNoteRange(range.Name, range.IsArchived), cancellationToken);
         return
         [
             .. notes.Select(note => new SavedCompetitorNote(
@@ -495,9 +601,16 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 note.Text,
                 note.Link,
                 [.. SavedProduct.InNameOrder(note.ProductIds.Select(id => visible.GetValueOrDefault(id)), product => product)],
-                note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null))
+                note.CategoryId is { } id ? categories.GetValueOrDefault(id) : null,
+                note.RangeId is { } rangeId ? ranges.GetValueOrDefault(rangeId) : null))
         ];
     }
+
+    /// <summary>Describes the notes of several calls or prospects together, by the id that each comes with.</summary>
+    public async Task<ILookup<int, SavedCompetitorNote>> DescribeNotesByIdAsync(
+        string? repId, IReadOnlyList<(int Id, LinkedNote Note)> notes, CancellationToken cancellationToken = default) =>
+        notes.Zip(await DescribeNotesAsync(repId, [.. notes.Select(row => row.Note)], cancellationToken))
+            .ToLookup(row => row.First.Id, row => row.Second);
 
     internal IQueryable<CatalogItem> Unrestricted => db.CatalogItems.AsNoTracking().Where(i => i.RestrictionGroupId == null);
 
@@ -511,7 +624,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
     private async Task<List<RepProduct>> DescribeAsync(
         string? repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
-        List<RepProduct> rows = await ReadRowsAsync(products, locationId, cancellationToken);
+        List<RepProduct> rows = await ReadRowsAsync(repId, products, locationId, cancellationToken);
 
         // Each step of the chains is read at once: first the links, then the products that are not known yet.
         Dictionary<Guid, RepProduct> known = rows.ToDictionary(row => row.Id);
@@ -531,7 +644,7 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
             if (unread.Length > 0)
             {
                 foreach (RepProduct row in await ReadRowsAsync(
-                             VisibleTo(repId).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
+                             repId, VisibleTo(repId).Where(item => unread.Contains(item.Id)), locationId, cancellationToken))
                     known[row.Id] = row;
             }
 
@@ -567,10 +680,11 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
 
     /// <summary>Reads products without their replacements.</summary>
     private async Task<List<RepProduct>> ReadRowsAsync(
-        IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
+        string? repId, IQueryable<CatalogItem> products, int? locationId, CancellationToken cancellationToken)
     {
         IQueryable<CatalogItem> listed = db.ListedItems();
         IQueryable<CatalogItem> kept = db.KeptItems();
+        IQueryable<CatalogItem> outside = OutsideRangesOf(repId);
         IQueryable<RunOutStock> runOut = db.RunOutStocks();
         DateOnly today = new BusinessCalendar(timeProvider).Today;
         List<RepProduct> rows = await products.Select(item => new RepProduct(
@@ -587,7 +701,10 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 : null,
             item.ExpectedBack >= today ? item.ExpectedBack : null,
             item.MarkedAs == ProductAvailability.Unavailable,
-            !kept.Any(other => other.Id == item.Id))).ToListAsync(cancellationToken);
+            !kept.Any(other => other.Id == item.Id))
+        {
+            IsOutsideRanges = outside.Any(other => other.Id == item.Id)
+        }).ToListAsync(cancellationToken);
         if (rows.Count == 0)
             return rows;
 

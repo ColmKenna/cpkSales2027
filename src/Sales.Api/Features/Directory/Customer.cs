@@ -32,6 +32,9 @@ internal sealed class Location
     public required string Name { get; set; }
     public required string NormalizedName { get; set; }
 
+    /// <summary>Street and Eircode, if known. Until conversion the prospect holds the address.</summary>
+    public string? Address { get; set; }
+
     /// <summary>
     ///     One of the location's contacts, or null while it has none. They stay here when they are marked inactive,
     ///     until someone replaces them.

@@ -37,7 +37,11 @@ internal sealed record OwnedLocations(string? RepId, string? RepName, int Count)
 ///     their owner, because they or their area are assigned more specifically.
 /// </summary>
 internal sealed record AssignmentImpact(
-    IReadOnlyList<OwnedLocations> Moving, int Unchanged, IReadOnlyList<OwnedLocations> Excepted);
+    IReadOnlyList<OwnedLocations> Moving, int Unchanged, IReadOnlyList<OwnedLocations> Excepted)
+{
+    /// <summary>The open visits that the moving ones wait for. See <see cref="CoverageStore.ReadMovingVisitsAsync" />.</summary>
+    public MovingVisits Visits { get; init; } = MovingVisits.None;
+}
 
 /// <summary>Part of what a manager was shown: this many locations move from this rep, or from nobody.</summary>
 internal sealed record ExpectedMove(string? RepId, int Count);
@@ -362,6 +366,23 @@ internal sealed class CoverageStore(
         return BuildImpact(place, repId, replaced, counties, towns, groups);
     }
 
+    /// <summary>
+    ///     Reads the open visits at the locations in a place that follow it, because neither they nor an area around them
+    ///     inside the place are assigned more specifically. They all have one owner, who would lose them.
+    /// </summary>
+    public Task<MovingVisits> ReadMovingVisitsAsync(PlaceKey place, CancellationToken cancellationToken = default)
+    {
+        IQueryable<TerritoryAssignment> current = Current;
+        IQueryable<Location> following = db.Locations.AsNoTracking().Where(IsLocationWithin(place));
+        if (place.Level != CoverageLevel.Location)
+            following = following.Where(l => !current.Any(a => a.LocationId == l.Id));
+        if (place.Level is CoverageLevel.Region or CoverageLevel.County)
+            following = following.Where(l => !current.Any(a => a.TownId == l.TownId));
+        if (place.Level == CoverageLevel.Region)
+            following = following.Where(l => !current.Any(a => a.CountyId == l.Town.CountyId));
+        return db.ReadMovingVisitsAsync(following, new BusinessCalendar(timeProvider).Today, cancellationToken);
+    }
+
     // Few enough to read in full: one row for each assigned county and town within the place.
     private async Task<(Dictionary<int, Holder> Counties, Dictionary<int, Holder> Towns)> ReadSubAreasAsync(
         PlaceKey place, CancellationToken cancellationToken)
@@ -424,23 +445,28 @@ internal sealed class CoverageStore(
 
     /// <summary>
     ///     Assigns a rep to a place from this moment and keeps the previous assignment in the history. Assigning
-    ///     the rep who is assigned there already succeeds and adds nothing to the history. Open visits go to the new owners.
+    ///     the rep who is assigned there already succeeds and adds nothing to the history.
     /// </summary>
     /// <param name="expected">
     ///     The moves that the manager agreed to. Nothing changes when the assignment would now move other locations.
+    /// </param>
+    /// <param name="visits">
+    ///     Which open visits stay with the rep who has them now. Null when nobody was asked: then only visits that were left
+    ///     with a rep before stay.
     /// </param>
     public async Task<AssignStatus> AssignAsync(
         PlaceKey place,
         StaffMember rep,
         string assignedById,
         IReadOnlyCollection<ExpectedMove> expected,
+        VisitChoice? visits = null,
         CancellationToken cancellationToken = default)
     {
         await reps.SaveAsync(rep, cancellationToken);
 
         // Nobody can add a location or assign a rep between measuring the assignment and saving it.
         return await db.InSerializableTransactionAsync(
-            cancellation => AssignInTransactionAsync(place, rep.Id, assignedById, expected, cancellation),
+            cancellation => AssignInTransactionAsync(place, rep.Id, assignedById, expected, visits, cancellation),
             cancellationToken);
     }
 
@@ -453,6 +479,7 @@ internal sealed class CoverageStore(
         string repId,
         string assignedById,
         IReadOnlyCollection<ExpectedMove> expected,
+        VisitChoice? visits,
         CancellationToken cancellationToken)
     {
         TerritoryAssignment? current = await db.TerritoryAssignments
@@ -473,7 +500,7 @@ internal sealed class CoverageStore(
         await db.SaveNewOwnersAsync(
             db.Locations.Where(IsLocationWithin(place)),
             new BusinessCalendar(timeProvider).Today,
-            leaveAt: null,
+            visits,
             cancellationToken);
         return AssignStatus.Assigned;
     }

@@ -17,25 +17,37 @@
         <Compile Include="..\Shared\BranchOrderModels.cs" Link="Shared\BranchOrderModels.cs" />
         <Compile Include="..\Shared\BranchQuantityForm.cs" Link="Shared\BranchQuantityForm.cs" />
         <Compile Include="..\Shared\CallLimits.cs" Link="Shared\CallLimits.cs" />
+        <Compile Include="..\Shared\ChainModels.cs" Link="Shared\ChainModels.cs" />
+        <Compile Include="..\Shared\ClosureRules.cs" Link="Shared\ClosureRules.cs" />
+        <Compile Include="..\Shared\ContactAccountDto.cs" Link="Shared\ContactAccountDto.cs" />
         <Compile Include="..\Shared\CustomerRequest.cs" Link="Shared\CustomerRequest.cs" />
         <Compile Include="..\Shared\CallModels.cs" Link="Shared\CallModels.cs" />
         <Compile Include="..\Shared\CatalogLimits.cs" Link="Shared\CatalogLimits.cs" />
         <Compile Include="..\Shared\CustomerDirectory.cs" Link="Shared\CustomerDirectory.cs" />
+        <Compile Include="..\Shared\CycleEndModels.cs" Link="Shared\CycleEndModels.cs" />
+        <Compile Include="..\Shared\CycleEndRules.cs" Link="Shared\CycleEndRules.cs" />
         <Compile Include="..\Shared\BreakPrompt.cs" Link="Shared\BreakPrompt.cs" />
+        <Compile Include="..\Shared\EmailRules.cs" Link="Shared\EmailRules.cs" />
         <Compile Include="..\Shared\GeographyLevel.cs" Link="Shared\GeographyLevel.cs" />
         <Compile Include="..\Shared\LeadRules.cs" Link="Shared\LeadRules.cs" />
+        <Compile Include="..\Shared\LocationProfileRules.cs" Link="Shared\LocationProfileRules.cs" />
         <Compile Include="..\Shared\MeasureDto.cs" Link="Shared\MeasureDto.cs" />
+        <Compile Include="..\Shared\NotSuppliedModels.cs" Link="Shared\NotSuppliedModels.cs" />
         <Compile Include="..\Shared\OrderLineModels.cs" Link="Shared\OrderLineModels.cs" />
+        <Compile Include="..\Shared\PlannerMap.cs" Link="Shared\PlannerMap.cs" />
         <Compile Include="..\Shared\PlannerModels.cs" Link="Shared\PlannerModels.cs" />
         <Compile Include="..\Shared\PositionModels.cs" Link="Shared\PositionModels.cs" />
         <Compile Include="..\Shared\PositionRules.cs" Link="Shared\PositionRules.cs" />
         <Compile Include="..\Shared\PriceBreakdown.cs" Link="Shared\PriceBreakdown.cs" />
         <Compile Include="..\Shared\PriceStart.cs" Link="Shared\PriceStart.cs" />
         <Compile Include="..\Shared\PromotionModels.cs" Link="Shared\PromotionModels.cs" />
+        <Compile Include="..\Shared\ProspectModels.cs" Link="Shared\ProspectModels.cs" />
         <Compile Include="..\Shared\ProspectRules.cs" Link="Shared\ProspectRules.cs" />
+        <Compile Include="..\Shared\RangeReviewModels.cs" Link="Shared\RangeReviewModels.cs" />
         <Compile Include="..\Shared\RepProductDto.cs" Link="Shared\RepProductDto.cs" />
         <Compile Include="..\Shared\Quantities.cs" Link="Shared\Quantities.cs" />
         <Compile Include="..\Shared\RepDayModels.cs" Link="Shared\RepDayModels.cs" />
+        <Compile Include="..\Shared\SavedOrderModels.cs" Link="Shared\SavedOrderModels.cs" />
         <Compile Include="..\Shared\ScheduleConflictModels.cs" Link="Shared\ScheduleConflictModels.cs" />
         <Compile Include="..\Shared\SearchWords.cs" Link="Shared\SearchWords.cs" />
         <Compile Include="..\Shared\Units.cs" Link="Shared\Units.cs" />

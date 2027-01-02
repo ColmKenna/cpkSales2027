@@ -131,7 +131,7 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         Step = BranchesStep;
         if (BranchIds.Length == 0)
         {
-            ErrorMessage = "Choose at least one branch.";
+            ModelState.AddModelError(nameof(BranchIds), "Choose at least one branch.");
             return await ShowAsync(cancellationToken);
         }
 
@@ -429,5 +429,5 @@ public sealed class MultiBranchOrderModel(RepClient api) : StaffDataPageModel
         api.GetRepCategoriesAsync(cancellationToken),
         api.GetRepRangesAsync(cancellationToken),
         api.FindRepProductsAsync(LocationId, Search, CategoryId, RangeId, Cursor, cancellationToken,
-            excludeUnavailable: string.IsNullOrWhiteSpace(Search), separateAgreed: true));
+            excludeUnavailable: string.IsNullOrWhiteSpace(Search), separateAgreed: true, excludeOutside: !IsNarrowed));
 }

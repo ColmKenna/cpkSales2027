@@ -187,6 +187,11 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         _sender.GetAsync<DraftOrderDto>(
             orderId is { } id ? RepOrderPath(locationId, id) : RepOrdersPath(locationId), cancellationToken);
 
+    /// <summary>Works out the offers that a draft with these lines would have. Nothing is stored.</summary>
+    internal Task<ApiCallResult<UnsavedOrderOffersDto>> FindUnsavedOffersAsync(
+        int locationId, IEnumerable<OrderEntryDto> lines, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<UnsavedOrderOffersDto>($"{RepOrdersPath(locationId)}/offers", new { lines }, cancellationToken);
+
     /// <summary>Starts an order with its first product. Sending the same submission id again starts no other.</summary>
     internal Task<ApiCallResult<ChangedOrderDto>> StartOrderAsync(
         int locationId, Guid submissionId, OrderEntryDto line, Guid? replaces, CancellationToken cancellationToken) =>
@@ -408,6 +413,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
     /// <param name="excludeUnavailable">Whether to leave out Unavailable products. Those that are coming back stay in.</param>
     /// <param name="locationId">The location whose prices the products have, or null for base prices.</param>
     /// <param name="separateAgreed">Whether to list the products in the Agreed Ranges of the location's chain by Range, apart from the others.</param>
+    /// <param name="excludeOutside">Whether to leave out what is outside the rep's Ranges, except in those Agreed Ranges.</param>
     internal Task<ApiCallResult<RepProductMatchesDto>> FindRepProductsAsync(
         int? locationId,
         string? search,
@@ -417,7 +423,8 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
         int? brandId = null,
-        bool separateAgreed = false) =>
+        bool separateAgreed = false,
+        bool excludeOutside = false) =>
         _sender.GetAsync<RepProductMatchesDto>(
             QueryHelpers.AddQueryString(
                 RepProductsPath,
@@ -430,6 +437,7 @@ public sealed class RepClient(HttpClient httpClient, ILogger<RepClient> logger)
                     ["brandId"] = brandId?.ToString(CultureInfo.InvariantCulture),
                     ["excludeUnavailable"] = excludeUnavailable ? "true" : "false",
                     ["separateAgreed"] = separateAgreed ? "true" : "false",
+                    ["excludeOutside"] = excludeOutside ? "true" : "false",
                     ["cursor"] = cursor
                 }),
             cancellationToken);

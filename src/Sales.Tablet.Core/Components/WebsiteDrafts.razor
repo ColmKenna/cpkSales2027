@@ -1,0 +1,45 @@
+@* The Draft Orders that the rep left on the website, which nothing else in the app shows. It shows nothing when there are none. *@
+@inherits DayView
+
+@{
+    WaitingDraft[] drafts = [.. Day.Snapshot!.Drafts.Where(draft => LocationId is null || draft.LocationId == LocationId)];
+}
+@if (drafts.Length > 0)
+{
+    <section class="card" id="drafts">
+        <h2>Draft Orders on the website</h2>
+        <details open="@(LocationId is not null)">
+            <summary>@(drafts.Length == 1 ? "1 Order is" : $"{drafts.Length} Orders are") not submitted yet</summary>
+            <p>As at your last Sync. Nothing on them is supplied until you submit them on the website.</p>
+            <ul class="products" role="list">
+                @foreach (WaitingDraft draft in drafts)
+                {
+                    string action = $"{(draft.CanContinue ? "Continue" : "Delete")} on website";
+                    <li @key="draft.Id">
+                        <div>
+                            @if (LocationId is null)
+                            {
+                                <h3><LocationLink Id="draft.LocationId" Name="@draft.Location" /></h3>
+                                <p>@draft.Customer, @draft.Town</p>
+                            }
+                            <p>Order @draft.Id: <strong>@draft.Products @(draft.Products == 1 ? "product" : "products")</strong>, started @WorkText.Format(draft.At)@(draft.OrderedBy is { } master ? $", ordered by {master}" : null)</p>
+                            @if (!draft.CanContinue)
+                            {
+                                <p>You can't submit it any more. The Location went to someone else or is closed for good.</p>
+                            }
+                        </div>
+                        <div class="actions">
+                            <WebsiteButton Text="@action" Label="@($"{action}: Order {draft.Id} for {draft.Location}")"
+                                           Page="@($"rep/locations/{draft.LocationId}/orders/{draft.Id}?tab=review")" />
+                        </div>
+                    </li>
+                }
+            </ul>
+        </details>
+    </section>
+}
+
+@code {
+    /// <summary>The Location whose Drafts to show, or null for all of them.</summary>
+    [Parameter] public int? LocationId { get; set; }
+}

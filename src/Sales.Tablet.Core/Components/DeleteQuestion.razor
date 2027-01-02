@@ -1,5 +1,5 @@
 @* Asks before something that the rep recorded leaves this tablet for good. *@
-<div class="alert alert-warning" role="alert">
+<div class="alert alert-warning" role="alert" tabindex="-1" @ref="_question">
     This deletes the @Work.Kind from this tablet. @(Work.State == WorkState.Refused ? "The server did not accept it" : "It was not sent"), so nobody else has it.
     @if (Work is CapturedCall && Day.Orders.All.Any(order => order.CallId == Work.Id))
     {
@@ -9,6 +9,18 @@
     {
         @:The Prospect that you saved from this Lead stays.
     }
+    else if (Work is CapturedLeadUpdate { IsArchived: true })
+    {
+        @:The Lead is then open again.
+    }
+    else if (Work is CapturedProspect)
+    {
+        string recorded = CapturedWork.Count([.. Day.ProspectUpdates.Of(Work.Id), .. Day.FindRecordedAt(Work.Id)]);
+        @if (recorded.Length > 0)
+        {
+            @:What you added to it goes too: @recorded.
+        }
+    }
     <div class="actions">
         <button type="button" class="btn btn-primary" @onclick="DeleteAsync">Delete the @Work.Kind</button>
         <button type="button" class="btn btn-secondary" @onclick="Keep">Keep it</button>
@@ -16,6 +28,8 @@
 </div>
 
 @code {
+    private ElementReference _question;
+
     [Inject] private TabletDay Day { get; set; } = null!;
 
     [Parameter, EditorRequired] public CapturedWork Work { get; set; } = null!;
@@ -24,6 +38,13 @@
     [Parameter, EditorRequired] public EventCallback Deleted { get; set; }
 
     [Parameter, EditorRequired] public EventCallback Keep { get; set; }
+
+    // It takes the place of the button that asked for it, which had the focus.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await _question.FocusAsync();
+    }
 
     private async Task DeleteAsync()
     {

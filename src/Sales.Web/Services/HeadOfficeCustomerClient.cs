@@ -31,6 +31,12 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
         int customerId, int locationId, CancellationToken cancellationToken) =>
         _sender.GetAsync<LocationDetailsDto>(LocationPath(customerId, locationId), cancellationToken);
 
+    /// <summary>Answers 409 when the address changed after the page opened.</summary>
+    public Task<ApiCallResult<LocationAddressDto>> SetLocationAddressAsync(
+        int customerId, int locationId, string? address, string? replaces, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<LocationAddressDto>(
+            $"{LocationPath(customerId, locationId)}/address", new { address, replaces }, cancellationToken);
+
     /// <summary>
     ///     Answers 409 when the customer already has a contact with the name, and 400 when the Contact Type can't be
     ///     chosen any more.
@@ -87,6 +93,27 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
         int customerId, int locationId, string? afterSku, CancellationToken cancellationToken) =>
         _sender.GetAfterAsync<LocationOverviewDto>(
             $"{LocationPath(customerId, locationId)}/overview", afterSku, cancellationToken);
+
+    public Task<ApiCallResult<LocationThresholdDetailsDto>> GetLocationThresholdAsync(
+        int customerId, int locationId, Guid productId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<LocationThresholdDetailsDto>(
+            ThresholdPath(customerId, locationId, productId), cancellationToken);
+
+    /// <summary>
+    ///     Saves the location's own Low Stock Threshold for a product, or takes it away when it is null. Answers 412 when
+    ///     the product is sold by another unit now, and 409 when the location has another one than the caller saw.
+    /// </summary>
+    /// <param name="replaces">The location's own threshold that the caller saw, or null for none.</param>
+    public Task<ApiCallResult<SavedThresholdDto>> SetLocationThresholdAsync(
+        int customerId,
+        int locationId,
+        Guid productId,
+        decimal? threshold,
+        string unit,
+        OwnThresholdDto? replaces,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<SavedThresholdDto>(
+            ThresholdPath(customerId, locationId, productId), new { threshold, unit, replaces }, cancellationToken);
 
     public Task<ApiCallResult<ClosureStateDto>> GetClosureAsync(
         int customerId, int locationId, CancellationToken cancellationToken) =>
@@ -179,6 +206,9 @@ public sealed class HeadOfficeCustomerClient(HttpClient httpClient, ILogger<Head
 
     private static string LocationPath(int customerId, int locationId) =>
         string.Create(CultureInfo.InvariantCulture, $"{CustomerPath(customerId)}/locations/{locationId}");
+
+    private static string ThresholdPath(int customerId, int locationId, Guid productId) =>
+        $"{LocationPath(customerId, locationId)}/thresholds/{productId}";
 
     private static string TypesPath(string list) => $"/api/v1/staff/head-office/{list}";
 

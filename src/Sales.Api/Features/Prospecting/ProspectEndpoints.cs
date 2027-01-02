@@ -27,6 +27,13 @@ internal static class ProspectEndpoints
 
     private sealed record RateProspect(Susceptibility? Susceptibility, string? Notes);
 
+    /// <param name="Seen">The details that the tablet had when the rep changed them.</param>
+    /// <param name="Chosen">The details after that.</param>
+    /// <param name="Susceptibility">Null when the rep did not change it.</param>
+    private sealed record UpdateProspect(
+        Guid ProspectSubmissionId, ProspectDetails? Seen, ProspectDetails? Chosen, Susceptibility? Susceptibility,
+        string? SusceptibilityNotes, OfflineCapture? Captured);
+
     private sealed record OpenedLocation(int LocationId);
 
     private sealed record ReadPosition(double? Latitude, double? Longitude, double? AccuracyMetres);
@@ -40,6 +47,7 @@ internal static class ProspectEndpoints
         rep.MapPut("/prospects/{id:int}/details", CompleteAsync);
         rep.MapPut("/prospects/{id:int}/susceptibility", RateAsync);
         rep.MapPost("/prospects/{id:int}/location", OpenLocationAsync);
+        rep.MapPost("/prospect-updates", UpdateAsync);
         rep.MapGet("/towns", FindTownsAsync);
     }
 
@@ -71,14 +79,9 @@ internal static class ProspectEndpoints
         RepStore reps,
         CancellationToken cancellationToken)
     {
-        string? address = CompetitorNoteRequest.CleanText(request.Address);
-        if (address?.Length > ProspectRules.MaxAddressLength)
-            return ValidationProblems.SingleField(
-                nameof(request.Address), $"Use at most {ProspectRules.MaxAddressLength} characters.");
-        string? contact = CompetitorNoteRequest.CleanText(request.MainContact);
-        if (contact?.Length > CustomerDirectory.MaxNameLength)
-            return ValidationProblems.SingleField(
-                nameof(request.MainContact), $"Use at most {CustomerDirectory.MaxNameLength} characters.");
+        ProspectDetails details = Clean(new ProspectDetails(request.Address, request.MainContact, request.LocationTypeId));
+        if (FindProblem(details) is { } problem)
+            return problem;
 
         // Head Office reads who the rep is, also when no manager ever chose them for anything.
         StaffMember rep = context.GetStaffMember();
@@ -87,7 +90,7 @@ internal static class ProspectEndpoints
             rep.Id,
             id,
             request.Revision,
-            new ProspectDetails(address, contact, request.LocationTypeId),
+            details,
             cancellationToken);
         return result.Status switch
         {
@@ -126,6 +129,60 @@ internal static class ProspectEndpoints
             : await store.FindAsync(repId, id, cancellationToken) is null ? Results.NotFound()
             : Results.Conflict();
     }
+
+    /// <summary>
+    ///     Takes what a rep changed about a prospect on a tablet, whatever happened to the prospect since. Only answers 410
+    ///     when Head Office deleted the location type.
+    /// </summary>
+    private static async Task<IResult> UpdateAsync(
+        UpdateProspect request, ClaimsPrincipal user, ProspectStore store, CancellationToken cancellationToken)
+    {
+        if (request.Captured is not { } captured)
+            return ValidationProblems.SingleField(
+                nameof(request.Captured), "Say when the prospect was changed, and with which snapshot.");
+        if (request is not { Seen: { } seen, Chosen: { } chosen })
+            return ValidationProblems.SingleField(
+                nameof(request.Chosen), "Give the details that the rep saw and those that they chose.");
+        chosen = Clean(chosen);
+        if (FindProblem(chosen) is { } problem)
+            return problem;
+        string? why = null;
+        if (request.Susceptibility is not null &&
+            ReadRating(
+                request.Susceptibility, request.SusceptibilityNotes, nameof(request.SusceptibilityNotes), out _, out why)
+                is { } ratingProblem)
+            return ratingProblem;
+
+        UpdateProspectResult result = await store.UpdateOfflineAsync(
+            user.FindFirstValue("sub")!,
+            new ProspectUpdate(
+                request.ProspectSubmissionId, Clean(seen), chosen, request.Susceptibility, why, captured),
+            cancellationToken);
+        return result.Status switch
+        {
+            UpdateProspectStatus.NotFound => Results.NotFound(),
+            UpdateProspectStatus.TypeNotFound => Results.StatusCode(StatusCodes.Status410Gone),
+            UpdateProspectStatus.NotInSnapshot => ValidationProblems.SingleField(
+                nameof(request.Captured), "Name a snapshot of yours."),
+            UpdateProspectStatus.Saved => Results.Ok(result.Saved),
+            _ => throw new UnreachableException($"Unexpected {nameof(UpdateProspectStatus)}: {result.Status}.")
+        };
+    }
+
+    private static ProspectDetails Clean(ProspectDetails details) => details with
+    {
+        Address = CustomerDirectory.CleanAddress(details.Address),
+        MainContact = CompetitorNoteRequest.CleanText(details.MainContact)
+    };
+
+    private static IResult? FindProblem(ProspectDetails details) =>
+        details.Address?.Length > ProspectRules.MaxAddressLength
+            ? ValidationProblems.SingleField(
+                nameof(details.Address), $"Use at most {ProspectRules.MaxAddressLength} characters.")
+            : details.MainContact?.Length > CustomerDirectory.MaxNameLength
+                ? ValidationProblems.SingleField(
+                    nameof(details.MainContact), $"Use at most {CustomerDirectory.MaxNameLength} characters.")
+                : null;
 
     /// <summary>A rep can visit a business anywhere, so these are not only the towns that they cover.</summary>
     private static async Task<IResult> FindTownsAsync(

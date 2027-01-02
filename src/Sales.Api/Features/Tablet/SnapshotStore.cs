@@ -19,9 +19,12 @@ internal sealed class SnapshotStore(
     SnapshotPricingStore pricing,
     SnapshotLocationStore locationSnapshots,
     LeadStore leads,
+    ProspectStore prospects,
     GeographyStore geography,
     PlannerStore planner,
     ScheduleConflictStore conflicts,
+    NotSuppliedStore notSupplied,
+    CycleEndStore cycleEnd,
     IOptions<SyncReminderOptions> reminders,
     BusinessCalendar calendar)
 {
@@ -54,6 +57,7 @@ internal sealed class SnapshotStore(
             batch.Locations,
             countable,
             await products.ReadCategoriesAsync(rep.Id, cancellationToken),
+            await products.ReadRangesAsync(rep.Id, cancellationToken),
             batch.LowStockLevels,
             await pricing.ReadAsync(rep.Id, customerIds, batch.TiersOf, countable, cancellationToken),
             await ReadReplacementsAsync(countable, cancellationToken),
@@ -63,7 +67,18 @@ internal sealed class SnapshotStore(
             {
                 Conflicts = await conflicts.ListOpenAsync(rep.Id, cancellationToken)
             },
-            reminders.Value.LateFrom);
+            reminders.Value.LateFrom)
+        {
+            AgreedRanges = batch.AgreedRanges,
+            SpecialistBrands = batch.SpecialistBrands,
+            Drafts = batch.Drafts,
+            SettledLeads = await leads.ReadSettledAsync(rep.Id, cancellationToken),
+            Prospects = await prospects.ReadOpenAsync(rep.Id, cancellationToken),
+            SettledProspects = await prospects.ReadSettledAsync(rep.Id, cancellationToken),
+            LocationTypes = await prospects.ReadLocationTypesAsync(rep.Id, cancellationToken),
+            NotSupplied = await notSupplied.ReadAsync(rep.Id, cancellationToken),
+            CycleEnd = await cycleEnd.ReadAsync(rep.Id, cancellationToken)
+        };
 
         db.RepSnapshots.Add(new RepSnapshot
         {

@@ -3,7 +3,6 @@ using System.Net;
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Invitations;
@@ -11,33 +10,21 @@ using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Prospecting;
 using Sales.Tablet.Core.Visits;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 using TestContext = Xunit.TestContext;
 
 namespace Sales.Tablet.UnitTests;
 
 /// <summary>What a Sync sends at the same time, what waits for what, and what is on the tablet when it stops halfway.</summary>
-public sealed class TabletUploadTests : IAsyncLifetime
+public sealed class TabletUploadTests : TabletTestBase
 {
-    private readonly TestTablet _tablet = new();
     private readonly ConcurrentQueue<HeldUpload> _held = [];
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
     private RepSnapshot Snapshot => Day.Snapshot!;
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
         _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).WithLocations(20);
-        Start();
+        await base.InitializeAsync();
         await OnScreenAsync(Day.SignInAsync);
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -63,22 +50,30 @@ public sealed class TabletUploadTests : IAsyncLifetime
             await Day.BranchOrders.FinishAsync(Day.BranchOrders.Start(Snapshot, shop));
             await Day.Positions.TakeAsync(Snapshot, shop, new ReadPositionDto(52.9, -6.2, 12));
             await Day.Calls.FinishAsync(call);
+            CapturedCall visited = Day.Calls.Start(Snapshot, prospect.ToOpen().ToLocation());
+            (visited.Channel, visited.PitchNotes) = (CapturedCall.Phone, "Asked about suncare.");
+            await Day.Calls.FinishAsync(visited);
             await Day.Leads.FinishAsync(lead);
+            await Day.LeadUpdates.SaveAsync(Snapshot, Snapshot.Leads[0]);
+            CapturedProspectUpdate update = await Day.ProspectUpdates.OpenAsync(Snapshot, prospect.ToOpen());
+            update.Address = "12 Main Street";
+            await Day.ProspectUpdates.FinishAsync(update);
             await Day.Moves.MoveAsync(Snapshot, Day.Today, shop, new VisitStopDto(1, null), Day.Today, Day.Today.AddDays(1));
         });
-        Assert.Equal(7, Day.Unsent.Length);
+        Assert.Equal(10, Day.Unsent.Length);
         HoldUploads();
 
         Task sync = OnScreenAsync(Day.SyncAsync);
 
         await AnswerStageAsync("visit-moves", "leads");
-        await AnswerStageAsync("calls", "prospects");
+        await AnswerStageAsync("lead-updates", "prospects");
+        await AnswerStageAsync("calls", "calls", "prospect-updates");
         await AnswerStageAsync("captured-orders", "captured-branch-orders", "positions");
         await sync;
         Assert.Empty(_held);
         Assert.Empty(Day.Unsent);
         Assert.Contains(
-            "1 Call, 1 Order, 1 Multi-branch order, 1 Lead, 1 Prospect, 1 Position and 1 Visit move sent.", Day.Message!.Text);
+            "2 Calls, 1 Order, 1 Multi-branch order, 1 Lead, 1 Lead update, 1 Prospect, 1 Prospect update, 1 Position and 1 Visit move sent.", Day.Message!.Text);
 
         async Task AnswerStageAsync(params string[] kinds)
         {
@@ -181,7 +176,7 @@ public sealed class TabletUploadTests : IAsyncLifetime
 
         // Signing in again reads the files, so this is what the tablet knows after the app was closed.
         _tablet.Uploading = null;
-        await RestartAsync();
+        await RestartAsync("header button, .card button");
         if (Day.State == DayState.SignIn)
         {
             _tablet.IsOnline = true;
@@ -414,8 +409,11 @@ public sealed class TabletUploadTests : IAsyncLifetime
         return await held.Answered;
     };
 
+    /// <summary>The id of what is sent. What a rep did with a Lead has none: the server tells a repeat by what it says.</summary>
     private static async Task<Guid> SubmissionOfAsync(HttpRequestMessage request) =>
-        JsonElement.Parse(await request.Content!.ReadAsStringAsync()).GetProperty("submissionId").GetGuid();
+        JsonElement.Parse(await request.Content!.ReadAsStringAsync()).TryGetProperty("submissionId", out JsonElement id)
+            ? id.GetGuid()
+            : Guid.Empty;
 
     private async Task<HeldUpload[]> TakeHeldAsync(int count)
     {
@@ -474,17 +472,4 @@ public sealed class TabletUploadTests : IAsyncLifetime
     // Something that waits for ever fails its test here, instead of holding up all others.
     private Task OnScreenAsync(Func<Task> action) => _screen.InvokeAsync(action).WaitAsync(TimeSpan.FromSeconds(30));
     private Task OnScreenAsync(Action action) => _screen.InvokeAsync(action);
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForState(() => Day.State != DayState.Starting);
-    }
-
-    private async Task RestartAsync()
-    {
-        await _app.DisposeAsync();
-        Start();
-    }
 }

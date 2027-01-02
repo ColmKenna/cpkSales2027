@@ -33,11 +33,11 @@ internal sealed record HeadOfficeOrder(
 /// <summary>The Held Orders queue (H-06), ordered oldest hold first.</summary>
 internal sealed record HeldOrderQueue(int Count, IReadOnlyList<HeadOfficeOrder> Items);
 
-/// <summary>What a rep wrote down about a location before it was a customer's. Locations have no address of their own.</summary>
+/// <summary>What a rep wrote down about a location before it was a customer's, besides its address.</summary>
 /// <param name="CustomerSince">The day in Ireland on which it became a customer, or null while it is a prospect.</param>
 /// <param name="IsFirstOrder">Whether accepting this order made it one.</param>
 internal sealed record OrderProspect(
-    string? Address, string? MainContact, string? LocationType, DateOnly? CustomerSince, bool IsFirstOrder);
+    string? MainContact, string? LocationType, DateOnly? CustomerSince, bool IsFirstOrder);
 
 /// <summary>One page of orders. Next is the id of the last order shown, or null on the last page.</summary>
 internal sealed record HeadOfficeOrderList(IReadOnlyList<HeadOfficeOrder> Items, int? Next);
@@ -90,6 +90,9 @@ internal sealed record HeadOfficeOrderDetails(
     IReadOnlyList<NotSuppliedOrderLine> NotSupplied,
     IReadOnlyList<SavedOffer> Offers)
 {
+    /// <summary>The location's street address now, if known. Until conversion the prospect holds it.</summary>
+    public string? Address { get; init; }
+
     /// <summary>Null for a location that never was a prospect's.</summary>
     public OrderProspect? Prospect { get; init; }
 
@@ -315,10 +318,12 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
                 HoldNote = o.HoldNote,
                 RejectedAtUtc = o.RejectedAtUtc,
                 RejectionReason = o.RejectionReason,
+                Address = o.Location.Customer.IsProspect
+                    ? db.Prospects.Where(p => p.LocationId == o.LocationId).Select(p => p.Address).FirstOrDefault()
+                    : o.Location.Address,
                 Prospect = db.Prospects.Where(p => p.LocationId == o.LocationId)
                     .Select(p => new ProspectSnapshot
                     {
-                        Address = p.Address,
                         MainContact = p.MainContact,
                         LocationType = p.LocationType!.Name,
                         ConvertedAtUtc = p.ConvertedAtUtc,
@@ -500,9 +505,9 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
             ],
             SavedOffer.FromAll(enrichments.Offers, maySee: _ => true, orderedLines))
         {
+            Address = order.Address,
             Prospect = order.Prospect is { } prospect
                 ? new OrderProspect(
-                    prospect.Address,
                     prospect.MainContact,
                     prospect.LocationType,
                     prospect.ConvertedAtUtc is { } since ? BusinessCalendar.DayOf(since) : null,
@@ -560,6 +565,7 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
         public required string? HoldNote { get; init; }
         public required DateTimeOffset? RejectedAtUtc { get; init; }
         public required string? RejectionReason { get; init; }
+        public required string? Address { get; init; }
         public required ProspectSnapshot? Prospect { get; init; }
         public required List<OrderLineSnapshot> Lines { get; init; }
         public required List<NotSuppliedOrderLine> NotSupplied { get; init; }
@@ -567,7 +573,6 @@ internal sealed class HeadOfficeOrderStore(OrderingDbContext db, OrderCutOff cut
 
     private sealed class ProspectSnapshot
     {
-        public required string? Address { get; init; }
         public required string? MainContact { get; init; }
         public required string? LocationType { get; init; }
         public required DateTimeOffset? ConvertedAtUtc { get; init; }

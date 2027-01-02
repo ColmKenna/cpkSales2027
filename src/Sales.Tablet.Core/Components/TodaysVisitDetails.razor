@@ -1,0 +1,33 @@
+@* What the last Sync said about one of that day's visits. *@
+<div>@Visit.Customer</div>
+@if (Visit.RoleText is { } role)
+{
+    <div><strong>@role</strong></div>
+}
+@if (Visit.DescribeMade(Date) is { } made)
+{
+    <div><strong>Done</strong> @made</div>
+}
+else
+{
+    <div>Visit due: @Visit.Due.DeadlineText</div>
+}
+@if (Visit.MadeAt is null && Now != Date)
+{
+    <div><strong>@CapturedMove.Describe(Now)</strong></div>
+}
+<VisitReason OneOff="Visit.Due.OneOff" />
+@foreach (CampaignDto campaign in Visit.Campaigns)
+{
+    <VisitReason Campaign="campaign" />
+}
+
+@code {
+    [Parameter, EditorRequired] public TodaysVisitDto Visit { get; set; } = null!;
+
+    /// <summary>The day that the visit was on then.</summary>
+    [Parameter, EditorRequired] public DateOnly Date { get; set; }
+
+    /// <summary>The day that it is on now, or null when it has none any more.</summary>
+    [Parameter] public DateOnly? Now { get; set; }
+}

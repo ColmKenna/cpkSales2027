@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
+using Sales.Api.Features.Prospecting;
 
 namespace Sales.Api.Features.Directory;
 
@@ -24,6 +25,13 @@ internal enum AddLocationStatus
 }
 
 internal readonly record struct AddLocationResult(AddLocationStatus Status, LocationSummary? Location = null);
+
+internal enum SetAddressStatus
+{
+    Saved,
+    LocationNotFound,
+    AddressChanged
+}
 
 /// <summary>
 ///     Lists and adds customers and their locations. One that is still a prospect is not found. A customer's name is unique, and a location's name is
@@ -123,4 +131,32 @@ internal sealed class CustomerStore(OrderingDbContext db)
             ? new AddLocationResult(AddLocationStatus.Added, new LocationSummary(location.Id, location.Name, town, false))
             : new AddLocationResult(AddLocationStatus.DuplicateName);
     }
+
+    /// <summary>
+    ///     Changes the address only if it is still the one that Head Office saw. A repeat save is safe. Prospects that have
+    ///     the new address already are saved as likely duplicates, for Head Office to decide.
+    /// </summary>
+    public Task<SetAddressStatus> SetAddressAsync(
+        int customerId,
+        int locationId,
+        string? address,
+        string? replaces,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            Location? location = await db.Locations.SingleOrDefaultAsync(
+                l => l.Id == locationId && l.CustomerId == customerId && !l.Customer.IsProspect, cancellation);
+            if (location is null)
+                return SetAddressStatus.LocationNotFound;
+            if (location.Address == address)
+                return SetAddressStatus.Saved;
+            if (location.Address != replaces)
+                return SetAddressStatus.AddressChanged;
+
+            location.Address = address;
+            await db.AddSameAddressAsync(location, now, cancellation);
+            await db.SaveChangesAsync(cancellation);
+            return SetAddressStatus.Saved;
+        }, cancellationToken);
 }

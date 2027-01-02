@@ -38,16 +38,25 @@ internal static class RepTablet
         int locationId,
         IEnumerable<TabletLine> lines,
         CapturedCall? call = null,
+        DateOnly? on = null) =>
+        snapshot.TakeOrder(snapshot.FindLocation(locationId)!, lines, call, on);
+
+    /// <param name="location">One of the snapshot, or what stands in for a Prospect without one.</param>
+    public static CapturedOrder TakeOrder(
+        this RepSnapshot snapshot,
+        SnapshotLocation location,
+        IEnumerable<TabletLine> lines,
+        CapturedCall? call = null,
         DateOnly? on = null)
     {
-        SnapshotLocation location = snapshot.FindLocation(locationId)!;
         var prices = new LocationPrices(snapshot, location, on ?? Today);
         var order = new CapturedOrder
         {
             Id = Guid.NewGuid(),
             RepId = snapshot.RepId,
             SnapshotId = snapshot.Id,
-            LocationId = locationId,
+            LocationId = location.Match.Id,
+            ProspectId = LocationWork.ProspectOf(location),
             Location = location.Match.Name,
             Place = location.Town.Name,
             StartedAt = snapshot.TakenAt,

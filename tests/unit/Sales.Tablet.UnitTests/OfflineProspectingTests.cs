@@ -2,35 +2,21 @@ using System.Net;
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
-using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Day;
+using Sales.Tablet.Core.Prospecting;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
-public sealed class OfflineProspectingTests : IAsyncLifetime
+public sealed class OfflineProspectingTests : TabletTestBase
 {
     private static readonly ReadPositionDto InTown = new(52.901, -6.201, 12);
     private static readonly ReadPositionDto FarAway = new(53.3, -6.2, 12);
 
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
-
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        Start();
+        await base.InitializeAsync();
         await ClickAsync("Sign in");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -98,7 +84,7 @@ public sealed class OfflineProspectingTests : IAsyncLifetime
 
         IElement scheduled = _screen.Find("#scheduled-leads");
         Assert.Contains("Vet, Arklow", scheduled.TextContent);
-        Assert.Empty(scheduled.QuerySelectorAll("button"));
+        Assert.All(scheduled.QuerySelectorAll("button"), button => Assert.Equal("Mark as Dead", button.TextContent));
     }
 
     [Fact]
@@ -386,6 +372,136 @@ public sealed class OfflineProspectingTests : IAsyncLifetime
         Assert.Contains("Corner shop, Rathdrum", _screen.Find("#open-leads").TextContent);
     }
 
+    [Fact]
+    public async Task Should_StopBeingStaleAtOnce_When_TheRepFollowsUpWithoutAConnection()
+    {
+        _tablet.IsOnline = false;
+        await GoAsync("leads");
+        Assert.Contains("No activity for 9 weeks — follow up or archive", _screen.Find("#open-leads li").TextContent);
+
+        await ClickAsync("Followed up today", "Followed up today: Garden centre, Ashford");
+        await ClickAsync("Followed up today", "Followed up today: Garden centre, Ashford");
+
+        Assert.Contains("Followed up today: Garden centre, Ashford.", Text("#lead-changed"));
+        Assert.DoesNotContain("No activity", _screen.Find("#open-leads").TextContent);
+        Assert.Contains("Followed up Mon 28 Dec 2026", _screen.Find("#open-leads").TextContent);
+        Assert.Single(Day.Unsent);
+        await GoAsync("sync");
+        await FollowAsync("Lead followed up");
+        Assert.Contains("Garden centre, Ashford", Text(".summary"));
+
+        _tablet.IsOnline = true;
+        await ClickAsync("Sync");
+        (string path, JsonElement sent) = Assert.Single(_tablet.OthersSent);
+        Assert.Equal("/api/v1/staff/rep/lead-updates", path);
+        Assert.Equal(JsonValueKind.Null, sent.GetProperty("closedReason").ValueKind);
+
+        // The day that was downloaded since says how long the Lead has been quiet.
+        await GoAsync("leads");
+        Assert.Contains("No activity for 9 weeks", _screen.Find("#open-leads").TextContent);
+    }
+
+    [Fact]
+    public async Task Should_TakeALeadOffTheListUntilItIsUndone_When_TheRepArchivesIt()
+    {
+        _tablet.IsOnline = false;
+        await GoAsync("leads");
+        await ClickAsync("Mark as Dead", "Mark as Dead: Vet opening in spring");
+        Assert.Contains("Enter why you are closing this Lead.", _screen.Find("#scheduled-leads").TextContent);
+        await _screen.Find("#scheduled-leads input").InputAsync(" Gone to Wexford ");
+        await ClickAsync("Mark as Dead", "Mark as Dead: Vet opening in spring");
+
+        Assert.Contains("Marked as Dead: Vet opening in spring.", Text("#lead-changed"));
+        Assert.Empty(_screen.FindAll("#scheduled-leads"));
+        Assert.Contains("Vet opening in spring", Text("#dead-leads"));
+        Assert.Contains("Closed Mon 28 Dec 2026: Gone to Wexford", Text("#dead-leads"));
+        await GoAsync(Assert.Single(Day.Unsent).Page);
+        Assert.Contains("Gone to Wexford", Text(".summary"));
+        await ClickAsync("Delete");
+        Assert.Contains("The Lead is then open again.", _screen.Markup);
+        await ClickAsync("Delete the Lead update");
+
+        Assert.Empty(Day.Unsent);
+        await GoAsync("leads");
+        Assert.Contains("Vet opening in spring", _screen.Find("#scheduled-leads").TextContent);
+        Assert.Empty(_screen.FindAll("#dead-leads"));
+    }
+
+    [Fact]
+    public async Task Should_ShowWhatBecameOfEarlierLeads_When_ThereIsNoConnection()
+    {
+        // The day from before the update doesn't say, so the website has them all.
+        await GoAsync("leads");
+        Assert.Contains("Your earlier Dead and Converted Leads are on the website.", Text("main"));
+        Assert.Empty(_screen.FindAll("#converted-leads"));
+
+        DateOnly today = new(2026, 12, 28);
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with
+        {
+            SettledLeads = new SettledLeads(
+                [
+                    new SettledLead(Lead("Bay Vet, Arklow"), today.AddDays(-12), null,
+                        new LeadProspect(Days.BayVet, "Bay Vet", new TownDto(2, "Arklow", "Wicklow", "East"))),
+                    new SettledLead(Lead("Kiosk, Rathdrum"), today.AddDays(-14), "Unit never opened", null)
+                ],
+                false)
+        };
+        await ClickAsync("Sync");
+        _tablet.IsOnline = false;
+        await GoAsync("leads");
+
+        Assert.Equal("1 Lead: Converted Leads", Text("#converted-leads summary"));
+        Assert.Equal("1 Lead: Dead Leads", Text("#dead-leads summary"));
+        Assert.Contains("Converted Wed 16 Dec 2026: Bay Vet in Arklow, Wicklow", Text("#converted-leads"));
+        Assert.DoesNotContain("Kiosk", Text("#converted-leads"));
+        Assert.Contains("Closed Mon 14 Dec 2026: Unit never opened", Text("#dead-leads"));
+        Assert.Empty(_screen.FindAll("#earlier-leads"));
+
+        // One that the rep archives now comes before those.
+        await _screen.Find("#scheduled-leads input").InputAsync("Gone to Wexford");
+        await ClickAsync("Mark as Dead", "Mark as Dead: Vet opening in spring");
+        Assert.Equal(
+            ["Vet opening in spring", "Kiosk, Rathdrum"],
+            _screen.FindAll("#dead-leads li > strong").Select(description => description.TextContent));
+
+        OpenLead Lead(string description) => new(Guid.NewGuid(), description, "Newspaper", null, today.AddDays(-30), null, null);
+    }
+
+    [Fact]
+    public async Task Should_KeepTheLeadOffTheList_When_TheArchiveWasSentAndTheDayDidNotDownload()
+    {
+        _tablet.ApiStatus = HttpStatusCode.InternalServerError;
+        await GoAsync("leads");
+        await _screen.Find("#scheduled-leads input").InputAsync("Gone to Wexford");
+        await ClickAsync("Mark as Dead", "Mark as Dead: Vet opening in spring");
+        await ClickAsync("Sync");
+
+        Assert.Empty(Day.Unsent);
+        Assert.Empty(_screen.FindAll("#scheduled-leads"));
+        Assert.Contains("Gone to Wexford", Text("#dead-leads"));
+        Assert.DoesNotContain("goes at your next Sync", _screen.Markup);
+    }
+
+    [Fact]
+    public async Task Should_WaitForTheLead_When_TheServerRefusesItBeforeItsUpdate()
+    {
+        _tablet.Refusals["leads"] = HttpStatusCode.BadRequest;
+        await AddLeadAsync("Corner shop, Rathdrum", "Mary Walsh");
+        await GoAsync("leads");
+        await ClickAsync("Followed up today", "Followed up today: Corner shop, Rathdrum");
+        await GoAsync("sync");
+        await ClickAsync("Sync");
+
+        Assert.DoesNotContain(_tablet.OthersSent, sent => sent.Path.EndsWith("/lead-updates"));
+        Assert.Contains("A Lead update waits until the Lead that it is for is sent.", _screen.Find("main").TextContent);
+
+        // Without its Lead, the update is about nothing.
+        await GoAsync(Assert.Single(Day.Leads.All).Page);
+        await ClickAsync("Delete");
+        await ClickAsync("Delete the Lead");
+        Assert.Empty(Day.Unsent);
+    }
+
     private async Task AddLeadAsync(string description, string source)
     {
         await GoAsync("leads");
@@ -401,30 +517,6 @@ public sealed class OfflineProspectingTests : IAsyncLifetime
         await _screen.Find("#susceptibility-low").ChangeAsync("Low");
         await ClickAsync("Save Prospect");
         Assert.Equal(WorkState.Ready, Day.Prospects.All.First().State);
-    }
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-    }
-
-    private async Task RestartAsync()
-    {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement("header button");
-    }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
-
-    private Task ClickAsync(string text, string? label = null)
-    {
-        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
-        return _screen.FindAll("button").First(button =>
-                button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label))
-            .ClickAsync();
     }
 
     /// <summary>Follows the first link that has a text in it.</summary>

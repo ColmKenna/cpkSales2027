@@ -35,11 +35,18 @@ public sealed record UploadResult(
 /// <summary>What the server answers when it has something that the rep recorded.</summary>
 /// <param name="Changes">
 ///     What had changed since the rep recorded it: LocationReassigned, LocationClosed, VisitSettled, OverFreeAllowance,
-///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled or CannotInvite. It was
-///     saved all the same.
+///     LeadSettled, PositionReplaced, VisitMovedLater, OrderMerged, BranchesLeft, RequestSettled, CannotInvite,
+///     SequencedLater, DayPassed, LeadFollowedUp, ProspectClosed, ProspectConverted, DetailsKept, RatedLater, ToldLater,
+///     ClosureChanged or MinutesChanged. It was saved all the same.
 /// </param>
 public sealed record SentWork(int Id, string[] Changes)
 {
+    /// <summary>
+    ///     The Location that a Prospect has now that the server has a Call or an Order there. Null for anything that was not
+    ///     sent for a Prospect, and when Head Office closed the Prospect.
+    /// </summary>
+    public int? LocationId { get; init; }
+
     /// <summary>When an Order is accepted, or null for anything else or when that has happened.</summary>
     public DateTimeOffset? CutOffAt { get; init; }
 
@@ -57,16 +64,34 @@ public sealed record SentWork(int Id, string[] Changes)
     {
         "LocationReassigned" when kind == "Multi-branch order" => "This Location was no longer yours when the Multi-branch order was sent, so you can't open it on the website. It is saved there in case you get the Location back. Ask your Sales Manager who takes the order now.",
         "LocationReassigned" => $"This Location was no longer yours when the {kind} was sent. The {kind} is saved all the same.",
+        "LocationClosed" when kind == "Temporary closure" => "Head Office had closed this Location for good when the Temporary closure was sent, so it changed nothing.",
         "LocationClosed" => $"Head Office had closed this Location for good when the {kind} was sent.",
+        "VisitSettled" when kind == "Visit duration" => "The visit had been made, missed or given to someone else already, so its minutes did not change.",
+        "VisitSettled" when kind == "Visit decision" => "Something else had happened to the visit by then, such as a Call or a later due date, so this changed nothing. See the Cycle End Digest for what counts now.",
+        "MinutesChanged" => "The visit had other minutes by then than at your last Sync, so this changed nothing. See your planner for what counts now.",
         "VisitSettled" when kind == "Visit move" => "The visit had been made or missed already, so it did not move.",
         "VisitSettled" => "The one-off or campaign visit had been made, missed or cancelled already, so this Call did not complete it.",
         "OverFreeAllowance" => "With this Order you have given more free of charge this month than you may, because something else used your allowance since your Sync. The Order is saved all the same. Tell your Sales Manager.",
+        "LeadSettled" when kind == "Lead update" => "This Lead had been archived or had become a Prospect already, so this changed nothing.",
+        "LeadFollowedUp" => "You followed up this Lead on the website after you archived it here, so it stays open.",
         "LeadSettled" => "The Lead had been closed or converted already, or never arrived. The Prospect is saved without it.",
+        "ProspectClosed" when kind is "Call" or "Order" => $"Head Office had decided that this Prospect is a duplicate, so the {kind} is saved for the Location or the Prospect that it turned out to be. Leads and Prospects shows what they decided.",
+        "ProspectClosed" => "Head Office had decided that this Prospect is a duplicate, so this changed nothing. Leads and Prospects shows what they decided.",
+        "ProspectConverted" => "The Prospect had become a customer, so only details that were missing were added. Ask Head Office to change the others.",
+        "DetailsKept" => "Some of these details had been changed since your last Sync, so those stay as they are now. Check them in the app or on the website.",
+        "RatedLater" => "You chose another Susceptibility on the website after this, so that one counts. This one is kept with its date.",
+        "ToldLater" => "You said on the website after this that you told the customer, so that counts.",
+        "ClosureChanged" => "Someone had changed or ended this Location's temporary closure since your last Sync, so this changed nothing. See the Location for what counts now.",
+        "PositionReplaced" when kind == "Position correction" => "Someone else had set another position here by then, so that one is used. The one that you took back is not used any more.",
         "PositionReplaced" => "Someone took another position here after you did, so that one is used. Yours is kept as an earlier one.",
         "VisitMovedLater" => "You chose another day for this visit on the website after this, so that one counts.",
+        "SequencedLater" => "You chose another sequence on the website after this, so that one counts.",
+        "DayPassed" => "The day had passed when this was sent, so it changed nothing.",
         "OrderMerged" => "You had a multi-branch order for this chain on the website already, so this one was added to it. For a product that is on both, the quantities from this tablet count for the branches here. Check it on the website before you save the Draft Orders.",
         "BranchesLeft" => "Some of these branches have been closed for good or have left the chain. They get no Draft Order.",
+        "RequestSettled" when kind == "Account request" => "This contact had an account or a request for one already, so that stays as it is. See the Location's contacts after your next Sync.",
         "RequestSettled" => "The customer's request had been answered already, so no other invitation was sent.",
+        "CannotInvite" when kind == "Account request" => "The account was not requested. This Location is closed for good, or the contact is no longer active there.",
         "CannotInvite" => "No invitation was sent. This customer's Location is no longer yours or is closed for good, or they are no longer a contact there.",
         _ => null
     };

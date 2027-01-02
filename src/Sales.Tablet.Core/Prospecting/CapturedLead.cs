@@ -63,11 +63,7 @@ public sealed class LeadBook(WorkFiles<CapturedLead> files, TimeProvider timePro
     /// </summary>
     public IEnumerable<OpenLead> FindOpen(RepSnapshot snapshot)
     {
-        CapturedLead[] added =
-        [
-            .. All.Where(lead => lead.State is WorkState.Ready or WorkState.Refused || lead.SentDuring == snapshot.Id &&
-                lead.State == WorkState.Sent)
-        ];
+        CapturedLead[] added = [.. All.Where(lead => lead.IsAheadOf(snapshot))];
         return added.Select(lead => lead.ToOpen())
             .Concat(snapshot.Leads.Where(lead => !Array.Exists(added, own => own.Id == lead.SubmissionId)));
     }

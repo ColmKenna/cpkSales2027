@@ -90,6 +90,12 @@ internal sealed class VisitDue
     public int? SequenceNumber { get; set; }
 
     /// <summary>
+    ///     When the rep chose that sequence, so that one from a tablet that arrives later does not undo a newer one. Null
+    ///     without a <see cref="SequenceNumber" />, and for one that was chosen before this was kept.
+    /// </summary>
+    public DateTimeOffset? SequencedAtUtc { get; set; }
+
+    /// <summary>
     ///     How long the rep expects this visit to take, or null for the location's Visit Duration. It stays when the visit
     ///     gets another day.
     /// </summary>

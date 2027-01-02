@@ -287,6 +287,7 @@ public sealed class LocationPrices
         named.ExpectedBack,
         named.IsRetired)
     {
+        IsOutsideRanges = named.IsOutsideRanges,
         BasePrice = product.BasePrice,
         TierPrices = [.. product.TierPrices.Select(tier => new TierCandidateDto(tier.TierName, tier.Price))],
         AllBreaks = Describe(product.AllBreaks),

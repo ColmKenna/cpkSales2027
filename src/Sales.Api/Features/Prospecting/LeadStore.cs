@@ -42,6 +42,19 @@ internal sealed record OpenLead(
     DateOnly? FollowedUpOn,
     int? WeeksQuiet);
 
+/// <summary>A lead that is dead or converted, as the rep's tablet shows it.</summary>
+/// <param name="SettledOn">The day in Ireland on which the rep closed it or saved the prospect.</param>
+/// <param name="ClosedReason">Why the rep closed it. Null when it was converted.</param>
+/// <param name="Prospect">What it became. Null when it is dead.</param>
+internal sealed record SettledLead(OpenLead Lead, DateOnly SettledOn, string? ClosedReason, LeadProspect? Prospect);
+
+/// <summary>The prospect that a lead became, by the id that tablets know it by.</summary>
+internal sealed record LeadProspect(Guid SubmissionId, string Name, TownSummary Town);
+
+/// <param name="Latest">Latest first.</param>
+/// <param name="HasEarlier">Whether there are more than those.</param>
+internal sealed record SettledLeads(IReadOnlyList<SettledLead> Latest, bool HasEarlier);
+
 internal enum CaptureLeadStatus
 {
     Saved,
@@ -55,6 +68,25 @@ internal enum CaptureLeadStatus
 
 internal readonly record struct CaptureLeadResult(CaptureLeadStatus Status, int? LeadId = null);
 
+/// <summary>That a rep followed up or closed a lead with a tablet, already checked by <see cref="LeadEndpoints" />.</summary>
+/// <param name="LeadSubmissionId">See <see cref="Lead.SubmissionId" />. The tablet can have captured the lead itself.</param>
+/// <param name="ClosedReason">Why they closed it, or null when they followed it up.</param>
+internal sealed record LeadUpdate(Guid LeadSubmissionId, string? ClosedReason, OfflineCapture Captured);
+
+internal enum UpdateLeadStatus
+{
+    Saved,
+
+    /// <summary>The snapshot that the update names is not the rep's.</summary>
+    NotInSnapshot,
+
+    /// <summary>The rep has no such lead.</summary>
+    NotFound
+}
+
+/// <param name="Saved">Has a value when it was saved.</param>
+internal readonly record struct UpdateLeadResult(UpdateLeadStatus Status, SavedCapture? Saved = null);
+
 /// <param name="Lead">The lead as it is now, or null when the rep has no such lead.</param>
 /// <param name="IsSaved">False when the lead's state doesn't allow the change.</param>
 internal sealed record LeadChange(LeadSummary? Lead, bool IsSaved);
@@ -66,6 +98,9 @@ internal sealed record RepLeads(DateOnly Today, IReadOnlyList<LeadSummary> Leads
 /// <summary>Keeps each rep's own leads. Nobody else's can be read or changed.</summary>
 internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider, IOptions<LeadOptions> options)
 {
+    /// <summary>How many dead and converted leads a tablet gets.</summary>
+    public const int MaxSettled = 50;
+
     private readonly BusinessCalendar _calendar = new(timeProvider);
 
     public async Task<RepLeads> ListAsync(string repId, CancellationToken cancellationToken = default)
@@ -87,13 +122,32 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
             .OrderByDescending(lead => lead.CapturedAtUtc)
             .ThenByDescending(lead => lead.Id)
             .ToListAsync(cancellationToken);
-        return leads.ConvertAll(lead =>
-        {
-            LeadSummary summary = Summarize(lead, today);
-            return new OpenLead(
-                lead.SubmissionId, lead.Description, lead.Source, lead.ActionableFrom, summary.CapturedOn,
-                summary.FollowedUpOn, summary.WeeksQuiet);
-        });
+        return leads.ConvertAll(lead => ForTablet(lead, Summarize(lead, today)));
+    }
+
+    /// <summary>Lists the rep's latest dead and converted leads.</summary>
+    public async Task<SettledLeads> ReadSettledAsync(string repId, CancellationToken cancellationToken = default)
+    {
+        DateOnly today = _calendar.Today;
+        List<Lead> leads = await WithProspects()
+            .Where(lead => lead.RepId == repId && (lead.ClosedAtUtc != null || lead.ConvertedAtUtc != null))
+            .OrderByDescending(lead => lead.ClosedAtUtc ?? lead.ConvertedAtUtc)
+            .ThenByDescending(lead => lead.Id)
+            .Take(MaxSettled + 1)
+            .ToListAsync(cancellationToken);
+        return new SettledLeads(
+            [
+                .. leads.Take(MaxSettled).Select(lead =>
+                {
+                    LeadSummary summary = Summarize(lead, today);
+                    return new SettledLead(
+                        ForTablet(lead, summary), (summary.ClosedOn ?? summary.ConvertedOn)!.Value, summary.ClosedReason,
+                        lead.Prospect is { } prospect
+                            ? new LeadProspect(prospect.SubmissionId, prospect.Name, summary.Prospect!.Town)
+                            : null);
+                })
+            ],
+            leads.Count > MaxSettled);
     }
 
     /// <summary>
@@ -168,6 +222,36 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
     }
 
     /// <summary>
+    ///     Saves that the rep followed up or closed a lead with a tablet, for the moment when they did. What they did last
+    ///     counts, so a lead that they followed up on the website since then stays open. Sending the same again changes
+    ///     nothing.
+    /// </summary>
+    public async Task<UpdateLeadResult> UpdateOfflineAsync(
+        string repId, LeadUpdate update, CancellationToken cancellationToken = default)
+    {
+        if (await db.FindCapturedAtAsync(
+                repId, update.Captured, locationId: null, timeProvider.GetUtcNow(), cancellationToken) is not { } at)
+            return new UpdateLeadResult(UpdateLeadStatus.NotInSnapshot);
+
+        IQueryable<Lead> lead = db.Leads.Where(l => l.RepId == repId && l.SubmissionId == update.LeadSubmissionId);
+        IQueryable<Lead> changing = lead.Where(l =>
+            l.ClosedAtUtc == null && l.ConvertedAtUtc == null && (l.FollowedUpAtUtc == null || l.FollowedUpAtUtc <= at));
+        if (update.ClosedReason is { } reason)
+            await changing.ExecuteUpdateAsync(
+                l => l.SetProperty(x => x.ClosedAtUtc, at).SetProperty(x => x.ClosedReason, reason), cancellationToken);
+        else
+            await changing.ExecuteUpdateAsync(l => l.SetProperty(x => x.FollowedUpAtUtc, at), cancellationToken);
+
+        if (await lead.AsNoTracking().SingleOrDefaultAsync(cancellationToken) is not { } now)
+            return new UpdateLeadResult(UpdateLeadStatus.NotFound);
+
+        bool isOpen = now is { ClosedAtUtc: null, ConvertedAtUtc: null };
+        bool counts = update.ClosedReason is null ? now.FollowedUpAtUtc >= at : now.ClosedReason == update.ClosedReason;
+        return new UpdateLeadResult(UpdateLeadStatus.Saved, new SavedCapture(
+            now.Id, counts ? [] : [isOpen ? CaptureChange.LeadFollowedUp : CaptureChange.LeadSettled]));
+    }
+
+    /// <summary>
     ///     Marks an active or stale lead as converted. The caller saves its <see cref="Prospect" /> in the same
     ///     transaction. Returns false when the rep has no such lead.
     /// </summary>
@@ -202,6 +286,10 @@ internal sealed class LeadStore(OrderingDbContext db, TimeProvider timeProvider,
 
     private IQueryable<Lead> WithProspects() =>
         db.Leads.AsNoTracking().Include(lead => lead.Prospect!.Town.County.Region);
+
+    private static OpenLead ForTablet(Lead lead, LeadSummary summary) => new(
+        lead.SubmissionId, lead.Description, lead.Source, lead.ActionableFrom, summary.CapturedOn, summary.FollowedUpOn,
+        summary.WeeksQuiet);
 
     private LeadSummary Summarize(Lead lead, DateOnly today)
     {

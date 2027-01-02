@@ -11,8 +11,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 
-[Collection(Task02SqlServerCollection.Name)]
-public sealed class MigrationAdoptionSqlServerTests(Task02SqlServerFactory factory)
+[Trait("Category", "SqlServer")]
+public sealed class MigrationAdoptionSqlServerTests(AdminSqlServer sqlServer)
 {
     private const string ProductVersion = "10.0.10";
 
@@ -30,7 +30,7 @@ public sealed class MigrationAdoptionSqlServerTests(Task02SqlServerFactory facto
         int itemCount)
     {
         string databaseName = $"Task06_Adoption_{Guid.NewGuid():N}";
-        string connectionString = factory.BuildConnectionString(databaseName);
+        string connectionString = await sqlServer.BuildConnectionStringAsync(databaseName);
         (DbContext context, ServiceProvider? provider) = CreateContext(contextName, connectionString);
         await using (context)
         using (provider)
@@ -83,7 +83,7 @@ public sealed class MigrationAdoptionSqlServerTests(Task02SqlServerFactory facto
         const string baselineMigration = "20260810232228_AddAuditLogEnhancements";
         const string fingerprint = "B47BFC21BEAE809E7CB40E84AABA3252061DF51755E72F43AB983C18FBAC745F";
         string databaseName = $"Task06_Partial_{Guid.NewGuid():N}";
-        string connectionString = factory.BuildConnectionString(databaseName);
+        string connectionString = await sqlServer.BuildConnectionStringAsync(databaseName);
         (DbContext context, ServiceProvider? provider) = CreateContext(contextName, connectionString);
         await using (context)
         using (provider)
@@ -159,7 +159,7 @@ public sealed class MigrationAdoptionSqlServerTests(Task02SqlServerFactory facto
 
     private async Task WithConfigurationDatabaseAsync(Func<ConfigurationDbContext, Task> test)
     {
-        string connectionString = factory.BuildConnectionString($"OpenId_{Guid.NewGuid():N}");
+        string connectionString = await sqlServer.BuildConnectionStringAsync($"OpenId_{Guid.NewGuid():N}");
         (DbContext context, ServiceProvider? provider) = CreateContext("ConfigurationDbContext", connectionString);
         await using (context)
         using (provider)

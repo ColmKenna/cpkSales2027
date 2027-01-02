@@ -1,10 +1,17 @@
+using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Work;
 
 namespace Sales.Tablet.Core.Visits;
 
 /// <summary>The visits that the signed-in rep moved with this tablet.</summary>
-public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timeProvider)
+public sealed class MoveBook(
+    WorkFiles<CapturedMove> files,
+    ClosureBook closures,
+    DurationBook durations,
+    DecisionBook decisions,
+    CallBook calls,
+    TimeProvider timeProvider)
     : WorkBook<CapturedMove>("Visit move", files, timeProvider)
 {
     /// <summary>
@@ -68,9 +75,14 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timePro
         return true;
     }
 
-    /// <summary>The snapshot's planner as it is today, with what the rep moved here since.</summary>
-    /// <param name="except">Moves to leave out, or null.</param>
-    internal PlannerDto Plan(RepSnapshot snapshot, DateOnly today, CapturedMove[]? except = null)
+    /// <summary>
+    ///     The snapshot's planner as it is today, with what the rep moved here since, when they closed Locations, how long
+    ///     they said that visits take, which they marked as missed and which they made.
+    /// </summary>
+    /// <param name="except">Moves and Calls to leave out, or null.</param>
+    /// <param name="sequence">The sequence that the rep chose here for a day, or null.</param>
+    internal PlannerDto Plan(
+        RepSnapshot snapshot, DateOnly today, CapturedWork[]? except = null, CapturedSequence? sequence = null)
     {
         Dictionary<int, (DateOnly? Day, DateTimeOffset At)> moved = [];
         foreach (CapturedMove move in All.Where(move => move.CountsOver(snapshot) && except?.Contains(move) != true)
@@ -78,27 +90,65 @@ public sealed class MoveBook(WorkFiles<CapturedMove> files, TimeProvider timePro
         foreach (MovedVisit visit in move.Visits)
             moved[visit.Id] = (visit.StartsOn <= move.Day ? move.Day : null, move.SavedAt!.Value);
 
+        CapturedCall[] made = [.. calls.FindVisits(snapshot).Where(call => except?.Contains(call) != true)];
         PlannerDto planner = snapshot.Planner;
         return new PlannerDto(
             today,
             planner.WeekStartsOn,
             planner.WorkingDay,
-            [.. planner.Locations.Select(stop => stop with { Visits = [.. stop.Visits.Select(Update)] })])
+            [
+                .. planner.Locations.Select(stop => stop with
+                {
+                    Closure = closures.Find(snapshot, today, stop.Location.Id, stop.Closure),
+                    Visits = [.. stop.Visits.Select(visit => Place(stop.Stop, Update(stop, visit)))]
+                })
+            ])
         {
             Absences = planner.Absences, HandedOver = planner.HandedOver, Conflicts = planner.Conflicts
         };
 
-        PlannedVisitDto Update(PlannedVisitDto visit)
+        PlannedVisitDto Update(PlannedLocationDto stop, PlannedVisitDto visit)
         {
             if (visit.State != "Open")
                 return visit;
+            if (decisions.IsMissed(snapshot, visit.Id))
+                return visit with
+                {
+                    State = "Missed", NeedsDay = false, ScheduledOn = visit.ScheduledOn < today ? visit.ScheduledOn : null
+                };
+
+            DateTimeOffset? movedAt = null;
             if (moved.TryGetValue(visit.Id, out (DateOnly? Day, DateTimeOffset At) move))
+            {
                 visit = visit with { ScheduledOn = move.Day, ScheduledAtUtc = move.At, SequenceNumber = null };
+                movedAt = move.At;
+            }
+
+            // Nobody can visit on a day that is closed now, so it needs another.
+            if (visit.ScheduledOn is { } on && on >= today && closures.HasClosed(snapshot, stop.Location.Id, on, movedAt))
+                visit = visit with { ScheduledOn = null, SequenceNumber = null };
+            bool isMade = Array.Exists(
+                made, call => call.Completes(stop.Location.Id, visit.StartsOn, visit.Campaign, stop.OneOff));
             return visit with
             {
-                IsOverdue = visit.EndsOn < today, NeedsDay = visit.ScheduledOn is not { } day || day < today
+                State = isMade ? "Done" : visit.State,
+                IsOverdue = !isMade && visit.EndsOn < today,
+                NeedsDay = !isMade && (visit.ScheduledOn is not { } day || day < today),
+                Minutes = durations.Find(snapshot, visit)
             };
         }
+
+        // A visit that got the day after the rep chose the sequence joins the end of its town.
+        PlannedVisitDto Place(VisitStopDto stop, PlannedVisitDto visit) =>
+            sequence is null || visit.ScheduledOn != sequence.Day
+                ? visit
+                : visit with
+                {
+                    SequenceNumber = moved.TryGetValue(visit.Id, out (DateOnly? Day, DateTimeOffset At) move) &&
+                        move.At > sequence.SavedAt
+                            ? null
+                            : sequence.FindPlace(stop)
+                };
     }
 
     protected override DateTimeOffset SavedAtOf(CapturedMove item, DateTimeOffset now) => now;

@@ -3,6 +3,19 @@ namespace Sales;
 /// <summary>A category that a rep can link a note to or look in.</summary>
 public sealed record RepCategoryDto(int Id, string[] Path);
 
+/// <summary>An active Range that a rep can link a note to or look in.</summary>
+public sealed record RepRangeDto(int Id, string Name)
+{
+    /// <summary>What to call products and Ranges that are not among those assigned to the rep. It never stops the rep.</summary>
+    public const string OutsideText = "Outside your ranges";
+
+    /// <summary>Whether the rep has Ranges and this is not one of them. Without any, a rep has every Range.</summary>
+    public bool IsOutside { get; init; }
+}
+
+/// <summary>A brand that the rep is a Specialist for.</summary>
+public sealed record RepBrandDto(int Id, string Name);
+
 /// <param name="LastCount">Null when the last Stock Check did not have the product, or nobody counted it.</param>
 /// <param name="LastUnit">What the last count is in.</param>
 public sealed record SuggestedProductDto(
@@ -30,6 +43,11 @@ public sealed record SuggestedProductDto(
         _ => $"{Units.Describe(count.Value, unit)}{(isLow ? ", Low" : null)}"
     };
 }
+
+/// <summary>Another call that a call is linked to.</summary>
+/// <param name="Channel">InPerson or Phone.</param>
+/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
+public sealed record LinkedCallDto(int Id, string Channel, DateTimeOffset At, string? RepName);
 
 /// <param name="LastCheckedAt">Null when the location has never had a Stock Check.</param>
 public sealed record SuggestedStockDto(DateTimeOffset? LastCheckedAt, SuggestedProductDto[] Items);

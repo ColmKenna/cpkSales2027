@@ -64,9 +64,6 @@ public sealed class CycleEndModel(RepClient api) : StaffDataPageModel
     /// <summary>What the rep chose for a visit before the page was shown again, or null.</summary>
     public CycleEndChoice? ChoiceFor(int visitId) => Choices.Find(choice => choice.VisitId == visitId);
 
-    /// <summary>Such as "1 visit" or "6 visits".</summary>
-    public static string CountVisits(int count) => count == 1 ? "1 visit" : $"{count} visits";
-
     private static bool IsDecision(string? decision) => decision is "KeepOverdue" or "Missed";
 
     private async Task<IActionResult> SettleAsync(
@@ -93,9 +90,9 @@ public sealed class CycleEndModel(RepClient api) : StaffDataPageModel
         if (result.Value is not { } settled)
             return StaffAccessFilter.Failure(result.StatusCode);
 
-        StatusMessage = (settled.Count > 0 ? $"Saved for {CountVisits(settled.Count)}." : "Nothing was saved.") +
+        StatusMessage = (settled.Count > 0 ? $"Saved for {CycleEndDigestDto.CountVisits(settled.Count)}." : "Nothing was saved.") +
             (settled.Skipped > 0
-                ? $" {CountVisits(settled.Skipped)} left unchanged, because something else happened to {(settled.Skipped == 1 ? "it" : "them")} while you had this page open."
+                ? $" {CycleEndDigestDto.CountVisits(settled.Skipped)} left unchanged, because something else happened to {(settled.Skipped == 1 ? "it" : "them")} while you had this page open."
                 : "");
         return RedirectToPage();
     }

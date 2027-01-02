@@ -54,6 +54,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<ProductRange> ProductRanges => Set<ProductRange>();
     public DbSet<RangeProduct> RangeProducts => Set<RangeProduct>();
     public DbSet<AgreedRange> AgreedRanges => Set<AgreedRange>();
+    public DbSet<AssignedRange> AssignedRanges => Set<AssignedRange>();
     public DbSet<BuyerStartRange> BuyerStartRanges => Set<BuyerStartRange>();
     public DbSet<RangeProposal> RangeProposals => Set<RangeProposal>();
     public DbSet<ProductReplacement> ProductReplacements => Set<ProductReplacement>();
@@ -78,6 +79,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
     public DbSet<LocationProfile> LocationProfiles => Set<LocationProfile>();
     public DbSet<LocationProfileThreshold> LocationProfileThresholds => Set<LocationProfileThreshold>();
     public DbSet<LocationProfileLink> LocationProfileLinks => Set<LocationProfileLink>();
+    public DbSet<LocationThreshold> LocationThresholds => Set<LocationThreshold>();
     public DbSet<LocationVisitPlan> LocationVisitPlans => Set<LocationVisitPlan>();
     public DbSet<Rep> Reps => Set<Rep>();
     public DbSet<LocationPosition> LocationPositions => Set<LocationPosition>();
@@ -187,6 +189,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         modelBuilder.Entity<Location>(location =>
         {
             location.Property(l => l.Name).HasMaxLength(CustomerDirectory.MaxNameLength);
+            location.Property(l => l.Address).HasMaxLength(CustomerDirectory.MaxAddressLength);
             UseCaseSensitiveCollation(
                 location.Property(l => l.NormalizedName).HasMaxLength(CustomerDirectory.MaxNameLength));
             location.HasOne(l => l.Customer).WithMany().HasForeignKey(l => l.CustomerId)
@@ -247,6 +250,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             link.HasKey(l => new { l.LocationId, l.ProfileId });
             link.HasOne(l => l.Location).WithMany().HasForeignKey(l => l.LocationId).OnDelete(DeleteBehavior.Cascade);
             link.HasOne(l => l.Profile).WithMany().HasForeignKey(l => l.ProfileId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<LocationThreshold>(threshold =>
+        {
+            threshold.HasKey(t => new { t.LocationId, t.ProductId });
+            threshold.HasOne<Location>().WithMany().HasForeignKey(t => t.LocationId).OnDelete(DeleteBehavior.Cascade);
+            threshold.HasOne(t => t.Product).WithMany().HasForeignKey(t => t.ProductId).OnDelete(DeleteBehavior.Cascade);
+            threshold.Property(t => t.Threshold).HasPrecision(9, Quantities.MaxDecimals);
         });
 
         modelBuilder.Entity<LocationVisitPlan>(plan =>
@@ -528,6 +539,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             note.Property(n => n.Number).ValueGeneratedNever();
             note.Property(n => n.Text).HasMaxLength(CallLimits.MaxCompetitorNoteLength);
             note.HasOne(n => n.Category).WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Restrict);
+            note.HasOne<ProductRange>().WithMany().HasForeignKey(n => n.RangeId).OnDelete(DeleteBehavior.Restrict);
             note.HasMany(n => n.Products).WithOne().HasForeignKey(p => new { p.CallId, p.NoteNumber })
                 .OnDelete(DeleteBehavior.Cascade);
         });
@@ -576,6 +588,10 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
 
             // Finds the orders that are due at the cut-off, and lists each state for Head Office.
             order.HasIndex(o => new { o.State, o.SubmittedAtUtc });
+
+            // Finds the accepted orders that still wait for goods, among all those that don't. 3 is Accepted, and 2 is All.
+            order.HasIndex(o => o.Id).HasFilter("State = 3 AND Despatched <> 2")
+                .IncludeProperties(o => new { o.AcceptedAtUtc, o.SubmittedAtUtc, o.CapturedAtUtc });
             order.Property(o => o.Revision).IsConcurrencyToken();
             order.Property(o => o.FlagNote).HasMaxLength(CallLimits.MaxOrderFlagNoteLength);
             order.Property(o => o.HeldAtUtc).HasConversion(UtcDateTime);
@@ -601,6 +617,9 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
         {
             line.HasKey(l => new { l.OrderId, l.ProductId, l.IsFree, l.IsReward });
             line.HasOne(l => l.Product).WithMany().HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+
+            // Adds up what reps gave free of charge this month.
+            line.HasIndex(l => l.GivenOn).HasFilter("IsFree = 1").IncludeProperties(l => l.Quantity);
             line.Property(l => l.UnitPrice).HasPrecision(18, 2);
             line.Property(l => l.OverridePrice).HasPrecision(18, 2);
             line.Property(l => l.OverrideReason).HasMaxLength(CallLimits.MaxOverrideReasonLength);
@@ -821,6 +840,7 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             note.Property(n => n.Number).ValueGeneratedNever();
             note.Property(n => n.Text).HasMaxLength(CallLimits.MaxCompetitorNoteLength);
             note.HasOne(n => n.Category).WithMany().HasForeignKey(n => n.CategoryId).OnDelete(DeleteBehavior.Restrict);
+            note.HasOne<ProductRange>().WithMany().HasForeignKey(n => n.RangeId).OnDelete(DeleteBehavior.Restrict);
             note.HasMany(n => n.Products).WithOne().HasForeignKey(p => new { p.ProspectId, p.NoteNumber })
                 .OnDelete(DeleteBehavior.Cascade);
         });
@@ -967,6 +987,14 @@ internal sealed class OrderingDbContext(DbContextOptions<OrderingDbContext> opti
             permission.HasOne(p => p.Rep).WithMany().HasForeignKey(p => p.RepId).OnDelete(DeleteBehavior.Restrict);
             permission.HasOne(p => p.RestrictionGroup).WithMany().HasForeignKey(p => p.RestrictionGroupId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AssignedRange>(assigned =>
+        {
+            assigned.HasKey(a => new { a.RepId, a.RangeId });
+            UseCaseSensitiveCollation(assigned.Property(a => a.RepId).HasMaxLength(Order.MaxSubjectIdLength));
+            assigned.HasOne(a => a.Rep).WithMany().HasForeignKey(a => a.RepId).OnDelete(DeleteBehavior.Restrict);
+            assigned.HasOne(a => a.Range).WithMany().HasForeignKey(a => a.RangeId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<CatalogItem>(item =>

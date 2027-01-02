@@ -195,7 +195,7 @@ internal sealed class CampaignStore(
                     LocationId = visit.LocationId, RepId = visit.Rep.Id, AssignedById = managerId, AssignedAtUtc = now
                 }));
                 await db.SaveNewOwnersAsync(
-                    db.Locations.Where(l => assignedIds.Contains(l.Id)), _calendar.Today, leaveAt: null, cancellation);
+                    db.Locations.Where(l => assignedIds.Contains(l.Id)), _calendar.Today, choice: null, cancellation);
             }
 
             var campaign = new VisitCampaign

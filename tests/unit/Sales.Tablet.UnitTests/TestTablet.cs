@@ -8,6 +8,7 @@ using Duende.IdentityModel.OidcClient.Browser;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Tablet.Core;
+using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Prices;
 using Sales.Tablet.Core.Prospecting;
@@ -51,6 +52,11 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
 
     /// <summary>Every request with a Call, whatever the answer was.</summary>
     public List<(string Path, JsonElement Call)> CallsSent { get; } = [];
+
+    /// <summary>
+    ///     The Location that the API says a Prospect has after a Call or an Order there, or null when Head Office closed it.
+    /// </summary>
+    public int? ProspectLocation { get; set; }
 
     /// <summary>The Calls that the API has, each once, by submission id.</summary>
     public Dictionary<Guid, int> CallsSaved { get; } = [];
@@ -144,6 +150,14 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             File.WriteAllText(file, "{");
     }
 
+    /// <summary>Lets the app save nothing more of a kind, as when the tablet is full.</summary>
+    public void FillUp(string folder)
+    {
+        string path = Path.Combine(_folder, folder);
+        Directory.Delete(path, recursive: true);
+        File.WriteAllText(path, "");
+    }
+
     public string[] Files(string folder) =>
         Directory.GetFiles(Path.Combine(_folder, folder), "*", SearchOption.AllDirectories);
 
@@ -235,10 +249,11 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
                 return answer;
             case { } address when address.EndsWith("/captured-orders", StringComparison.Ordinal):
                 return await SaveOrderAsync(request, cancellationToken);
-            case { } address when Path.GetFileName(address) is "leads" or "prospects" or "positions" or "visit-moves"
-                or "captured-branch-orders":
+            case { } address when Path.GetFileName(address) is "leads" or "lead-updates" or "prospects" or "prospect-updates" or "positions" or "visit-moves" or "sequence"
+                or "captured-told" or "captured-closures" or "captured-durations" or "captured-decisions"
+                or "captured-branch-orders" or "captured-account-requests" or "captured-reverts":
                 return await SaveOtherAsync(request, Path.GetFileName(address), cancellationToken);
-            case { } address when address.StartsWith("https://api.test/api/v1/staff/rep/locations/", StringComparison.Ordinal):
+            case { } address when address.EndsWith("/calls", StringComparison.Ordinal):
                 return await SaveCallAsync(request, cancellationToken);
             default:
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -255,7 +270,7 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
         Guid submission = call.GetProperty("submissionId").GetGuid();
         CallsSaved.TryAdd(submission, 700 + CallsSaved.Count);
         AfterCall();
-        return Answer(new { id = CallsSaved[submission], channel = "Phone", changes = Changes });
+        return Answer(new { id = CallsSaved[submission], channel = "Phone", changes = Changes, locationId = LocationOf(request) });
     }
 
     private async Task<HttpResponseMessage> SaveOrderAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -274,9 +289,13 @@ internal sealed class TestTablet : HttpMessageHandler, ITabletSecrets, ITabletDe
             cutOffAt = new DateTimeOffset(2026, 12, 28, 17, 0, 0, TimeSpan.Zero),
             changes = Changes,
             offSaleIds = OffSale,
-            oversoldIds = Oversold
+            oversoldIds = Oversold,
+            locationId = LocationOf(request)
         });
     }
+
+    private int? LocationOf(HttpRequestMessage request) =>
+        request.RequestUri!.AbsolutePath.Contains("/prospects/", StringComparison.Ordinal) ? ProspectLocation : null;
 
     private async Task<HttpResponseMessage> SaveOtherAsync(
         HttpRequestMessage request, string kind, CancellationToken cancellationToken)
@@ -335,6 +354,7 @@ internal static class Days
 {
     /// <summary>The Active Lead that ends with the name of one town.</summary>
     public static readonly Guid NewChemist = Guid.NewGuid();
+    public static readonly Guid BayVet = Guid.NewGuid();
 
     private static readonly TownDto Rathdrum = new(1, "Rathdrum", "Wicklow", "East");
     private static readonly TownDto Arklow = new(2, "Arklow", "Wicklow", "East");
@@ -406,7 +426,24 @@ internal static class Days
                     Stop(2, "Harbour Chemist", "Byrne Ltd", Arklow, null, Visit(62, overdue, today)),
                     Stop(1, "Murphy's Pharmacy", "Murphy Group", Rathdrum, 30, Visit(61, due, today) with { ScheduledOn = today })
                 ]),
-            new TimeOnly(16, 0));
+            new TimeOnly(16, 0))
+        {
+            Ranges = [new RepRangeDto(8, "Christmas"), new RepRangeDto(9, "Summer")],
+            Prospects =
+            [
+                new OpenProspect(
+                    BayVet, "Bay Vet", Arklow, today.AddDays(-12), new ProspectDetailsDto("1 Bay Road", null, null),
+                    [
+                        new ProspectRatingDto("Medium", "New owner", today.AddDays(-5)),
+                        new ProspectRatingDto("High", null, today.AddDays(-12))
+                    ],
+                    ["Rival flea drops"], "Ask for Tom", null)
+                {
+                    SellingNotes = [new SavedNote("Rival flea drops", NoteLink.Category, [], ["Health", "First Aid"], null)]
+                }
+            ],
+            LocationTypes = [new TypeChoiceDto(21, "Pharmacy", false), new TypeChoiceDto(22, "Vet", false)]
+        };
     }
 
     /// <summary>What the planner has of a location with its usual visits.</summary>

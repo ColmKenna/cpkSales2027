@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace IdentityServerProject.Admin.IntegrationTests.Grants;
 
 [Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class GrantListSqlServerPerformanceTests(
     Task02SqlServerFactory factory,
     ITestOutputHelper output)

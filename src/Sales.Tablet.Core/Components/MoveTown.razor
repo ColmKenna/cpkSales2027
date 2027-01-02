@@ -1,0 +1,96 @@
+@* Offers to move the other visits of a town to the day that one of them has just moved to, as on the website's planner. *@
+@inherits DayView
+
+@if (Offer is { } offer)
+{
+    <form class="card" id="town-move" @onsubmit="SaveAsync">
+        @if (_problem is not null)
+        {
+            <div class="alert alert-error" role="alert">@_problem</div>
+        }
+        <fieldset class="choices">
+            <legend>@offer.Question</legend>
+            <p>They are still on @VisitDueDto.Name(From).</p>
+            <div class="options review">
+                @foreach (TownMoveVisit visit in offer.Visits)
+                {
+                    VisitStopDto stop = visit.Location.Stop;
+                    <label @key="stop">
+                        <input type="checkbox" checked="@(visit.CanMove && _ticked.Contains(stop))" disabled="@(!visit.CanMove)" @onchange="change => Tick(stop, change.Value is true)" />
+                        <span>@visit.Location.Name@if (visit.Location.OneOff is { ReasonText: { } why })
+                        {
+                            <br /><small>@why</small>
+                        }
+                        @if (visit.DescribeNotice(Day.Today) is { } notice)
+                        {
+                            <br /><small>@notice</small>
+                        }</span>
+                    </label>
+                }
+            </div>
+        </fieldset>
+        <div class="actions">
+            <button type="submit" class="btn btn-primary">Move the ticked visits</button>
+            <button type="button" class="btn btn-secondary" @onclick="() => Finished.InvokeAsync(null)">Leave them</button>
+        </div>
+    </form>
+}
+
+@code {
+    private HashSet<VisitStopDto> _ticked = [];
+    private string? _problem;
+
+    [Parameter, EditorRequired] public int TownId { get; set; }
+
+    /// <summary>The day that the visit has just left, where the others still are.</summary>
+    [Parameter, EditorRequired] public DateOnly From { get; set; }
+
+    /// <summary>The day that it is on now.</summary>
+    [Parameter, EditorRequired] public DateOnly To { get; set; }
+
+    /// <summary>Says what became of the others, or null when the rep leaves them.</summary>
+    [Parameter] public EventCallback<string?> Finished { get; set; }
+
+    /// <summary>The offer as things are now. It goes once none of them can move any more.</summary>
+    private TownMove? Offer => Day.OfferTownMove(TownId, From, To);
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _ticked = [.. Offer?.Visits.Where(visit => visit.IsSuggested).Select(visit => visit.Location.Stop) ?? []];
+    }
+
+    private void Tick(VisitStopDto stop, bool isTicked)
+    {
+        if (isTicked)
+            _ticked.Add(stop);
+        else
+            _ticked.Remove(stop);
+    }
+
+    /// <summary>Saves each by itself, so that one for which the tablet has no space doesn't undo the others.</summary>
+    private async Task SaveAsync()
+    {
+        _problem = null;
+        VisitStopDto[] chosen =
+        [
+            .. Offer?.Visits.Where(visit => visit.CanMove && _ticked.Contains(visit.Location.Stop))
+                .Select(visit => visit.Location.Stop) ?? []
+        ];
+        int moved = 0;
+        foreach (VisitStopDto stop in chosen)
+        {
+            if (Day.Snapshot is not { } snapshot || snapshot.FindLocation(stop.LocationId) is not { } location)
+                return;
+            if (!await Day.Moves.MoveAsync(snapshot, Day.Today, location, stop, From, To))
+                break;
+            moved++;
+        }
+
+        string text = TownMove.DescribeMoved(moved, To);
+        if (moved == chosen.Length)
+            await Finished.InvokeAsync(text);
+        else
+            _problem = $"{text} {chosen.Length - moved} could not be saved. The tablet may be full. Free some space and move the ticked visits again.";
+    }
+}

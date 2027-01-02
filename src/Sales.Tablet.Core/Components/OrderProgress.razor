@@ -1,0 +1,107 @@
+@* What the server had of a submitted Order at the last Sync: what became of it, what was sent, and what was not supplied. As on the website's page of the Order. *@
+@inherits DayView
+
+@if (Order.StateText is { } explained)
+{
+    <p>@explained</p>
+}
+@if (Order is { State: "Rejected", RejectionReason: { } reason })
+{
+    <div class="alert alert-warning"><strong>Reason:</strong> @reason</div>
+}
+@if (Order.OrderedBy is { } master)
+{
+    <p>Ordered by @master, for this branch.</p>
+}
+@if (Order.SubmittedAt is { } submittedAt)
+{
+    <p>@(Order.Call is { } call ? $"Taken on the {WorkText.Describe(call)}." : "Taken without a Call.")</p>
+    <p>Submitted @WorkText.Format(submittedAt).@(Order.CutOffAt is { } cutOffAt ? $" The order cut-off is {WorkText.Format(cutOffAt)}." : null)</p>
+}
+@if (Order.AcceptedAt is { } acceptedAt)
+{
+    <p>Accepted @WorkText.Format(acceptedAt).</p>
+}
+@if (Order.RejectedAt is { } rejectedAt)
+{
+    <p>Rejected @WorkText.Format(rejectedAt).</p>
+}
+@if (Order.IsFlagged)
+{
+    <p>Flagged for Head Office@(Order.FlagNote is { } note ? $": {note}" : ".")</p>
+}
+@if (Order.Lines.Length > 0)
+{
+    <ul class="counts">
+        @foreach (SnapshotOrderLine ordered in Order.Lines)
+        {
+            SavedOrderLineDto line = ordered.ToSaved();
+            string? name = Day.Snapshot!.FindProduct(line.ProductId)?.Name;
+            <li>
+                @(name ?? "Unavailable product"): <strong>@line.OrderedText</strong>
+                @if (name is null)
+                {
+                    <div class="source">Not available to you</div>
+                }
+                @if (line.Override?.Reason is { } why)
+                {
+                    <div class="source override-reason">Reason for @line.UnitPrice.ToString("C"): @why</div>
+                }
+                @if (Order.State == "Accepted")
+                {
+                    <div class="source">@DescribeDespatches(line)</div>
+                }
+            </li>
+        }
+    </ul>
+}
+@if (Order.Offers is { Length: > 0 } offers)
+{
+    <h3>Offers</h3>
+    <ul class="counts">
+        @foreach (OrderOfferDto offer in offers)
+        {
+            <li>
+                @offer.Name@(offer.GetsText is null ? null : $": {offer.GetsText}")@if (offer.Discount > 0m)
+                {<text>, <strong>@offer.Discount.ToString("C") off</strong></text>}
+                @if (offer.Terms is { } terms)
+                {
+                    <div class="source">@terms.Text</div>
+                }
+            </li>
+        }
+    </ul>
+}
+@if (Order.OfferDiscount > 0m)
+{
+    <p>Offers take <strong>@Order.OfferDiscount.ToString("C")</strong> off the total.</p>
+}
+@if (Order.NotSupplied.Length > 0)
+{
+    <p><strong>Not supplied.</strong> Taken off at the order cut-off, because the product was Unavailable by then.</p>
+    <ul class="counts">
+        @foreach (NotSuppliedLineDto line in Order.NotSupplied)
+        {
+            <li>@(Day.Snapshot!.FindProduct(line.ProductId)?.Name ?? "Unavailable product"): <strong>@line.Text</strong></li>
+        }
+    </ul>
+    @if (Day.DescribeTelling(Order, LocationId) is { } told)
+    {
+        <p>@told</p>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public SnapshotOrder Order { get; set; } = null!;
+
+    /// <summary>The id of the Location that it is for.</summary>
+    [Parameter, EditorRequired] public int LocationId { get; set; }
+
+    /// <summary>Such as "6 despatched 29 Dec · 4 outstanding".</summary>
+    private static string DescribeDespatches(SavedOrderLineDto line) => string.Join(" · ",
+    [
+        .. line.Despatches.Select(despatch =>
+            $"{Units.Describe(despatch.Quantity, line.Unit)} despatched {despatch.On.ToString("d MMM", CultureInfo.InvariantCulture)}"),
+        .. line.Outstanding > 0m ? new[] { $"{Units.Describe(line.Outstanding, line.Unit)} outstanding" } : []
+    ]);
+}

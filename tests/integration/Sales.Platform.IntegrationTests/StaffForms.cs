@@ -31,6 +31,15 @@ internal static partial class StaffForms
     /// <summary>A day as forms send it.</summary>
     public static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    /// <summary>Checks a page for a multi-branch order that was sent without any branch, for a rep or a buyer.</summary>
+    /// <param name="branch">One that could be ticked.</param>
+    public static void AssertAsksForABranch(string html, int branch)
+    {
+        Assert.Matches("<fieldset[^>]*aria-describedby=\"branches-error\"", html);
+        Assert.Matches($"name=\"BranchIds\" value=\"{branch}\"[^>]*aria-invalid=\"true\"", html);
+        Assert.Matches("id=\"branches-error\"[^>]*autofocus[^>]*>Choose at least one branch.</span>", html);
+    }
+
     public static string Flat(string html) => WhiteSpace().Replace(html, " ");
 
     public static string VisibleText(string html, bool decode = false)

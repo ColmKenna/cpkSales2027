@@ -159,6 +159,112 @@ public sealed class TemporaryClosureStoreTests : OrderingTestBase
         Assert.Equal(days, (await _store.ReadAsync(_shop, Aoife)).Closure!.Days);
     }
 
+    [Fact]
+    public async Task Should_CountFromWhenTheRepEnteredIt_When_ATabletSendsItDaysLater()
+    {
+        DateTimeOffset closedAt = _clock.GetUtcNow(), openedAt = closedAt.AddDays(2);
+        int[] visits = [await AddVisitAsync(1), await AddVisitAsync(4), await AddVisitAsync(7)];
+        _clock.Advance(TimeSpan.FromDays(3));
+
+        Assert.Empty((await SaveCapturedAsync(Days(0, 5), null, closedAt)).Changes);
+
+        TemporaryClosure saved = await _db.TemporaryClosures.AsNoTracking().SingleAsync();
+        Assert.Equal(
+            (Today, Today.AddDays(5), Colm, closedAt), (saved.StartsOn, saved.EndsOn, saved.RepId, saved.ChangedAtUtc));
+
+        // A day that is over stays as it was planned. Only the visit on a closed day that is still to come needs another.
+        Assert.Equal([Today.AddDays(1), null, Today.AddDays(7)], await ScheduledAsync(visits));
+
+        // It was open again on the third day, so the closure ended on the second.
+        Assert.Empty((await SaveCapturedAsync(null, Days(0, 5), openedAt)).Changes);
+        Assert.Empty((await SaveCapturedAsync(null, Days(0, 5), openedAt)).Changes);
+        saved = await _db.TemporaryClosures.AsNoTracking().SingleAsync();
+        Assert.Equal((Today, Today.AddDays(1), openedAt), (saved.StartsOn, saved.EndsOn, saved.ChangedAtUtc));
+    }
+
+    [Fact]
+    public async Task Should_RecordTheDays_When_TheClosureFromATabletIsOverAlready()
+    {
+        DateTimeOffset at = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromDays(6));
+
+        Assert.Empty((await SaveCapturedAsync(Days(0, 1), null, at)).Changes);
+        Assert.Empty((await SaveCapturedAsync(Days(0, 1), null, at)).Changes);
+
+        Assert.Single(await _db.TemporaryClosures.ToListAsync());
+        Assert.Null((await _store.ReadAsync(_shop, Colm)).Closure);
+    }
+
+    [Fact]
+    public async Task Should_KeepWhatSomeoneElseSaved_When_TheTabletDidNotKnowOfIt()
+    {
+        DateTimeOffset at = _clock.GetUtcNow();
+        await SetByOfficeAsync(Days(0, 13), null);
+        _clock.Advance(TimeSpan.FromDays(1));
+
+        Assert.All(
+            [
+                await SaveCapturedAsync(Days(0, 4), null, at),
+                await SaveCapturedAsync(Days(0, 4), Days(0, 7), at),
+                await SaveCapturedAsync(null, Days(0, 7), at)
+            ],
+            result => Assert.Equal([CaptureChange.ClosureChanged], result.Changes));
+        Assert.Empty((await SaveCapturedAsync(Days(0, 13), null, at)).Changes);
+
+        ClosureDetails closure = (await _store.ReadAsync(_shop, Colm)).Closure!;
+        Assert.Equal((Days(0, 13), false), (closure.Days, closure.IsByRep));
+    }
+
+    [Fact]
+    public async Task Should_SaveItAllTheSame_When_TheLocationWentToAnotherRepSince()
+    {
+        await AssignAsync(Aoife);
+
+        CapturedClosureResult result = await SaveCapturedAsync(Days(0, 4), null, _clock.GetUtcNow());
+
+        Assert.Equal([CaptureChange.LocationReassigned], result.Changes);
+        ClosureDetails closure = (await _store.ReadAsync(_shop, Aoife)).Closure!;
+        Assert.Equal((Days(0, 4), "Colm"), (closure.Days, closure.RepName));
+    }
+
+    [Fact]
+    public async Task Should_SaveNothingFromATablet_When_TheLocationIsClosedForGoodOrTheDaysCannotBeRight()
+    {
+        Assert.Contains("before the first", (await SaveCapturedAsync(Days(5, 4), null, _clock.GetUtcNow())).Problem);
+        Assert.Contains("today or later", (await SaveCapturedAsync(Days(-5, -1), null, _clock.GetUtcNow())).Problem);
+        _db.PermanentClosures.Add(new PermanentClosure
+        {
+            LocationId = _shop, ClosedById = Office, ClosedAtUtc = _clock.GetUtcNow()
+        });
+        await _db.SaveChangesAsync();
+
+        Assert.Equal(
+            [CaptureChange.LocationClosed], (await SaveCapturedAsync(Days(0, 4), null, _clock.GetUtcNow())).Changes);
+
+        Assert.Empty(await _db.TemporaryClosures.ToListAsync());
+    }
+
+    private Task<CapturedClosureResult> SaveCapturedAsync(ClosedDays? days, ClosedDays? seen, DateTimeOffset at) =>
+        _store.SaveCapturedAsync(_shop, Colm, days, seen, at);
+
+    private async Task<int> AddVisitAsync(int scheduledIn)
+    {
+        var visit = new VisitDue
+        {
+            LocationId = _shop, StartsOn = Today.AddDays(-7 - scheduledIn), EndsOn = Today.AddDays(20),
+            ScheduledOn = Today.AddDays(scheduledIn), State = VisitDueState.Open
+        };
+        _db.VisitDues.Add(visit);
+        await _db.SaveChangesAsync();
+        return visit.Id;
+    }
+
+    private async Task<DateOnly?[]> ScheduledAsync(int[] visits) =>
+    [
+        .. await _db.VisitDues.AsNoTracking().Where(visit => visits.Contains(visit.Id)).OrderBy(visit => visit.Id)
+            .Select(visit => visit.ScheduledOn).ToArrayAsync()
+    ];
+
     private static ClosedDays Days(int first, int last) => new(Today.AddDays(first), Today.AddDays(last));
 
     private Task<SetClosureResult> SetByRepAsync(ClosedDays? days, ClosedDays? replaces) =>

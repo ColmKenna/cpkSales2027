@@ -65,6 +65,7 @@ public class AdminWebFactory : WebApplicationFactory<Program>
             services.Configure<HealthCheckServiceOptions>(options => { options.Registrations.Clear(); });
 
             services.RemoveTokenCleanupHost();
+            services.SkipSigningKeyDelay();
 
             // Override IdentityServer DbContexts directly on the singletons
             ServiceDescriptor? configStoreOptions =

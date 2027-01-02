@@ -6,6 +6,7 @@ namespace Sales.Web.Services;
 public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> logger)
 {
     private const string PermissionsPath = "/api/v1/staff/manager/restriction-permissions";
+    private const string AssignedRangesPath = "/api/v1/staff/manager/assigned-ranges";
     private const string AllowancesPath = "/api/v1/staff/manager/allowances";
     private const string WorkingDaysPath = "/api/v1/staff/manager/working-days";
     private const string AbsencesPath = "/api/v1/staff/manager/absences";
@@ -42,6 +43,22 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             ? _sender.PutAsync<PermissionChangeDto>(path, cancellationToken)
             : _sender.DeleteAsync<PermissionChangeDto>(path, cancellationToken);
     }
+
+    /// <summary>Reads every current rep with the Ranges that their Order Pad opens with.</summary>
+    internal Task<ApiCallResult<RepRangesDto[]>> GetRepRangesAsync(CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepRangesDto[]>(AssignedRangesPath, cancellationToken);
+
+    internal Task<ApiCallResult<RepRangeDetailsDto>> GetRepRangesAsync(string repId, CancellationToken cancellationToken) =>
+        _sender.GetAsync<RepRangeDetailsDto>(AssignedRangesPathOf(repId), cancellationToken);
+
+    /// <summary>
+    ///     Replaces all of a rep's Ranges. Answers 409 when they are not the ones in <paramref name="replaces" />, or when a
+    ///     Range that is new to the rep is not active.
+    /// </summary>
+    internal Task<ApiCallResult<RepRangeDetailsDto>> SetRepRangesAsync(
+        string repId, int[] rangeIds, int[] replaces, CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<RepRangeDetailsDto>(
+            AssignedRangesPathOf(repId), new { rangeIds, replaces }, cancellationToken);
 
     /// <summary>Reads every current rep with how far they may lower prices and what they may give free of charge.</summary>
     internal Task<ApiCallResult<RepAllowanceDto[]>> GetRepAllowancesAsync(CancellationToken cancellationToken) =>
@@ -398,9 +415,15 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
     }
 
     /// <param name="moving">The moves that the manager was shown. Others are refused as a conflict.</param>
+    /// <param name="visits">What happens to the open visits, or null when there were none to ask about.</param>
     internal Task<ApiCallResult<AssignedPlaceDto>> AssignTerritoryAsync(
-        string level, int id, string repId, IReadOnlyList<ExpectedMoveDto> moving, CancellationToken cancellationToken) =>
-        _sender.PutJsonAsync<AssignedPlaceDto>(AssignmentPath(level, id), new { repId, moving }, cancellationToken);
+        string level,
+        int id,
+        string repId,
+        IReadOnlyList<ExpectedMoveDto> moving,
+        VisitChoiceDto? visits,
+        CancellationToken cancellationToken) =>
+        _sender.PutJsonAsync<AssignedPlaceDto>(AssignmentPath(level, id), new { repId, moving, visits }, cancellationToken);
 
     /// <summary>Reads who areas can go between, what the first rep holds, and the impact of the chosen places.</summary>
     internal Task<ApiCallResult<TransferFormDto>> PreviewTransferAsync(
@@ -409,14 +432,17 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
             $"{TransfersPath}/preview", new { fromRepId, toRepId, places }, cancellationToken);
 
     /// <param name="agreed">What the manager was shown. Anything else is refused as a conflict.</param>
+    /// <param name="visits">What happens to the open visits, or null when there were none to ask about.</param>
     /// <returns>The rep who has the areas now.</returns>
     internal Task<ApiCallResult<RepDto>> TransferAsync(
         string fromRepId,
         string toRepId,
         IReadOnlyList<PlaceKeyDto> places,
         AgreedTransferDto agreed,
+        VisitChoiceDto? visits,
         CancellationToken cancellationToken) =>
-        _sender.PostJsonAsync<RepDto>(TransfersPath, new { fromRepId, toRepId, places, agreed }, cancellationToken);
+        _sender.PostJsonAsync<RepDto>(
+            TransfersPath, new { fromRepId, toRepId, places, agreed, visits }, cancellationToken);
 
     /// <summary>Reads who locations can go between, and which of the first rep's the filter lets through.</summary>
     internal Task<ApiCallResult<BatchFormDto>> FindBatchLocationsAsync(
@@ -461,10 +487,11 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
         _sender.GetAsync<BatchReturnsDto>(ReversalPath(id), cancellationToken);
 
     /// <summary>Returns the locations, or none of them when any has changed since it was read: a conflict.</summary>
+    /// <param name="leaveVisitsAt">Those of the locations whose open visits stay with the rep who has them now.</param>
     /// <returns>How many went to whom.</returns>
     internal Task<ApiCallResult<OwnedLocationsDto[]>> ReverseBatchAsync(
-        int id, IReadOnlyList<string> keys, CancellationToken cancellationToken) =>
-        _sender.PostJsonAsync<OwnedLocationsDto[]>(ReversalPath(id), new { keys }, cancellationToken);
+        int id, IReadOnlyList<string> keys, IReadOnlyList<int> leaveVisitsAt, CancellationToken cancellationToken) =>
+        _sender.PostJsonAsync<OwnedLocationsDto[]>(ReversalPath(id), new { keys, leaveVisitsAt }, cancellationToken);
 
     /// <summary>Reads the locations that nobody owns, by town.</summary>
     /// <param name="everywhere">Whether to include those outside the manager's own area.</param>
@@ -527,6 +554,8 @@ public sealed class ManagerClient(HttpClient httpClient, ILogger<ManagerClient> 
 
     private static string ReversalPath(int batchId) =>
         string.Create(CultureInfo.InvariantCulture, $"{BatchesPath}/{batchId}/reversal");
+
+    private static string AssignedRangesPathOf(string repId) => $"{AssignedRangesPath}/{Uri.EscapeDataString(repId)}";
 
     private static string RepPermissionsPath(string repId) => $"{PermissionsPath}/{Uri.EscapeDataString(repId)}";
 

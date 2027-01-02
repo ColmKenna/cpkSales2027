@@ -15,6 +15,8 @@ internal static class RepLocationEndpoints
 
     private sealed record RevertedPosition(int Id);
 
+    private sealed record RevertOffline(OfflineCapture? Captured);
+
     public static void MapRepLocationEndpoints(this RouteGroupBuilder rep)
     {
         RouteGroupBuilder locations = rep.MapGroup("/locations");
@@ -22,6 +24,7 @@ internal static class RepLocationEndpoints
         locations.MapGet("/{locationId:int}", FindAsync);
         locations.MapPost("/{locationId:int}/positions", CapturePositionAsync);
         locations.MapDelete("/{locationId:int}/positions/{positionId:int}", RevertPositionAsync);
+        locations.MapPost("/{locationId:int}/positions/{positionId:int}/captured-reverts", RevertOfflineAsync);
     }
 
     private static async Task<IResult> SearchAsync(
@@ -91,4 +94,18 @@ internal static class RepLocationEndpoints
             RevertPositionStatus.PositionChanged or RevertPositionStatus.LocationClosed => Results.Conflict(),
             _ => Results.NotFound()
         };
+
+    /// <summary>Takes a position back for a rep who did so with a tablet.</summary>
+    private static async Task<IResult> RevertOfflineAsync(
+        int locationId,
+        int positionId,
+        RevertOffline request,
+        ClaimsPrincipal user,
+        LocationPositionStore store,
+        CancellationToken cancellationToken) =>
+        request.Captured is { } captured && await store.RevertOfflineAsync(
+            locationId, user.FindFirstValue("sub")!, positionId, captured, cancellationToken) is { } saved
+            ? Results.Ok(saved)
+            : ValidationProblems.SingleField(
+                nameof(request.Captured), "Name a snapshot of yours that has the location, and a position of that location.");
 }

@@ -6,17 +6,6 @@ namespace Sales.Web.Services;
 /// <param name="Number">Its place, from 1.</param>
 public sealed record SequencedVisitDto(string Location, int Number, int Count);
 
-/// <summary>An order that lost products at its cut-off.</summary>
-/// <param name="ToldAt">When the rep said that they told the customer, or null while they have not.</param>
-public sealed record NotSuppliedOrderDto(
-    RecordedOrderDto Order,
-    int LocationId,
-    string Location,
-    string Customer,
-    string Town,
-    DateTimeOffset? ToldAt,
-    NotSuppliedLineDto[] Lines);
-
 /// <param name="Upcoming">The rep's visits that are overdue or due soon, first due date first.</param>
 /// <param name="NotSupplied">
 ///     The orders that the rep has not told the customer about, and those that they told them about today.
@@ -33,12 +22,7 @@ public sealed record RepHomeDto(
     int CycleDecisions)
 {
     /// <summary>How many orders the rep still has to tell the customer about, such as "1 Order to tell the customer about".</summary>
-    public string NotSuppliedText => NotSupplied.Count(order => order.ToldAt is null) switch
-    {
-        0 => "No Orders left to tell customers about",
-        1 => "1 Order to tell the customer about",
-        var count => $"{count} Orders to tell customers about"
-    };
+    public string NotSuppliedText => NotSuppliedOrderDto.CountToTell(NotSupplied);
 }
 
 public sealed record RepLocationMatchesDto(RepLocationMatchDto[] Items, int? Next);
@@ -66,55 +50,6 @@ public sealed record PositionReadingDto(
 public sealed record CapturedPositionDto(FarReadingDto? Far);
 
 public sealed record RevertedPositionDto(int Id);
-
-public sealed record RepBrandDto(int Id, string Name);
-
-/// <param name="Brands">The brands that the rep is there for. Those can be none.</param>
-/// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
-/// <param name="IsPrimaryRep">Whether the rep owns it as well.</param>
-public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep, bool IsPrimaryRep)
-{
-    public string Text => Brands.Length == 0
-        ? "You are a Specialist here"
-        : $"You are a Specialist here for {string.Join(", ", Brands.Select(brand => brand.Name))}";
-}
-
-/// <summary>One of a location's contacts, and how far they are with ordering online.</summary>
-/// <param name="Status">
-///     None, AwaitingApproval, NotSent, Declined, Invited, Expired, RenewalRequested, Active or Suspended.
-/// </param>
-/// <param name="ExpiresOn">The last day of an invitation that was sent, or null when there is none.</param>
-/// <param name="CanSetUp">Whether the rep can ask for the account now, for the first time or again.</param>
-/// <param name="CanRenew">Whether the rep can send the new invitation that the contact asked for, from their home page.</param>
-public sealed record ContactAccountDto(
-    int Id, string Name, string Status, string? DeclineReason, DateOnly? ExpiresOn, bool CanSetUp, bool CanRenew)
-{
-    public bool IsDeclined => Status == "Declined";
-
-    public string StatusText => Status switch
-    {
-        "None" => "Not set up",
-        "AwaitingApproval" => "Awaiting approval",
-        "NotSent" => "Set up by a manager, but the invitation is not sent yet",
-        "Declined" => $"Declined — {DeclineReason}",
-        "Invited" => "Invited, but not signed in yet",
-        "Expired" => "Invitation expired",
-        "RenewalRequested" => "Invitation expired, and they asked for a new one",
-        "Active" => "Active",
-        "Suspended" => "Suspended, because the contact is inactive",
-        _ => Status
-    };
-
-    /// <summary>What to know about the invitation, or null when there is nothing to add.</summary>
-    public string? InvitationText => Status switch
-    {
-        "Invited" => $"The invitation expires on {ExpiresText}.",
-        "Expired" => $"It expired on {ExpiresText}. They can ask for a new one with the link in their email.",
-        _ => null
-    };
-
-    private string? ExpiresText => ExpiresOn?.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
-}
 
 /// <param name="IsAssigned">False when the location was the rep's before but is not now.</param>
 /// <param name="Specialist">Null unless the rep is a Specialist there.</param>
@@ -148,6 +83,9 @@ public sealed record RepLocationDto(
     /// <summary>The prospect that the signed-in rep saved and that this is the Location of, or null.</summary>
     public int? ProspectId { get; init; }
 
+    /// <summary>The address, if known. Withheld from former owners.</summary>
+    public string? Address { get; init; }
+
     /// <summary>Its contacts and how far each is with ordering online. Empty for a former owner and for a prospect.</summary>
     public ContactAccountDto[] Contacts { get; init; } = [];
 
@@ -176,12 +114,6 @@ public sealed record RepProductMatchesDto(RepProductDto[] Items, string? Next)
 
 /// <summary>One page of products that match a search in an Agreed Range, without those that an older one has.</summary>
 public sealed record AgreedProductsDto(int RangeId, string Name, RepProductDto[] Items, string? Next);
-public sealed record RepRangeDto(int Id, string Name);
-
-/// <summary>Another call that a call is linked to.</summary>
-/// <param name="Channel">InPerson or Phone.</param>
-/// <param name="RepName">Who recorded it, or null when the signed-in rep did.</param>
-public sealed record LinkedCallDto(int Id, string Channel, DateTimeOffset At, string? RepName);
 
 /// <param name="Original">The call that the follow-up adds to.</param>
 /// <param name="NotChecked">What nobody has checked on that call or its follow-ups.</param>
@@ -192,7 +124,9 @@ public sealed record OrderEntryDto(Guid ProductId, decimal Quantity, string Unit
 
 /// <param name="ProductIds">Empty unless the note is linked to products.</param>
 /// <param name="CategoryId">Null unless the note is linked to a category.</param>
-public sealed record CompetitorNoteEntryDto(string? Text, CompetitorNoteLink Link, Guid[] ProductIds, int? CategoryId);
+/// <param name="RangeId">Null unless the note is linked to a Range.</param>
+public sealed record CompetitorNoteEntryDto(
+    string? Text, CompetitorNoteLink Link, Guid[] ProductIds, int? CategoryId, int? RangeId);
 
 /// <param name="Channel">InPerson or Phone.</param>
 /// <param name="Order">Saved as a draft Order on the Call, unless it is empty.</param>
@@ -288,9 +222,6 @@ public sealed record DraftOrderDto(
     /// <summary>The offers that the order is close to, those that save most first.</summary>
     public OfferWithinReachDto[] WithinReach { get; init; } = [];
 
-    /// <summary>What the customer saves with all the offers that apply.</summary>
-    public decimal OfferSavings => Offers.Sum(offer => offer.Saving ?? 0m);
-
     /// <summary>When the order stops being open to change, such as "24 Dec at 17:00".</summary>
     public string CutOffText => CutOffAt.ToString("d MMM 'at' HH:mm", CultureInfo.InvariantCulture);
 }
@@ -306,6 +237,13 @@ internal sealed record SeenOrder(int LocationId, int OrderId, bool IsPending)
 
 public sealed record ReviewedLineDto(Guid ProductId, decimal Quantity, decimal UnitPrice);
 public sealed record ReviewedOfferDto(int PromotionId, decimal Quantity, decimal Discount);
+
+/// <summary>The offers on an order that is not stored yet.</summary>
+/// <param name="Lines">The products that the offers use, with the offers that use each.</param>
+public sealed record UnsavedOrderOffersDto(
+    DraftOrderOfferDto[] Offers, OfferWithinReachDto[] WithinReach, UnsavedLineOffersDto[] Lines);
+
+public sealed record UnsavedLineOffersDto(Guid ProductId, LineOfferDto[] Offers);
 
 /// <param name="LostOffers">The offers that the change took off the order, as they were before it.</param>
 public sealed record ChangedOrderDto(int Id, DraftOrderOfferDto[]? LostOffers = null);
@@ -324,8 +262,16 @@ public sealed record SavedStockLineDto(
 /// <param name="Number">Tells the notes of one call apart. It stays the same when another note is removed.</param>
 /// <param name="Products">Has a null for each product that the signed-in rep may not see.</param>
 /// <param name="CategoryPath">Null when the note is not linked to a category, or the rep may not see it.</param>
+/// <param name="Range">Null when the note is not linked to a Range, or the rep may not see it.</param>
 public sealed record SavedCompetitorNoteDto(
-    int Number, string Text, CompetitorNoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath);
+    int Number, string Text, CompetitorNoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath,
+    SavedNoteRangeDto? Range);
+
+/// <param name="IsArchived">Whether the Range was archived since the rep chose it.</param>
+public sealed record SavedNoteRangeDto(string Name, bool IsArchived)
+{
+    public string FullName => IsArchived ? $"{Name} (archived)" : Name;
+}
 
 /// <summary>What a rep recorded on a call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on this call. It stays made when the call is corrected.</param>
@@ -445,19 +391,7 @@ public sealed record SavedOrderRecordDto(
     public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
 
     /// <summary>What the state means for the location.</summary>
-    public string? StateText => (State, Despatched) switch
-    {
-        ("Pending", _) => "Submitted, and waiting for the order cut-off.",
-        ("Held", _) => "On hold — we'll be in touch",
-        ("Rejected", _) => "Rejected by Head Office. Nothing on this Order will be supplied.",
-        (_, DespatchProgressNames.Part) => "The warehouse has sent some of this Order. The rest is outstanding.",
-        (_, DespatchProgressNames.All) => "The warehouse has sent everything on this Order.",
-        ("Accepted", _) => "Accepted at the order cut-off. It can no longer be changed.",
-        ("Cancelled", _) when NotSupplied is not null =>
-            "Cancelled at the order cut-off, because every product on it was Unavailable by then. Nothing on it will be supplied.",
-        ("Cancelled", _) => "Nothing on this Order will be supplied.",
-        _ => null
-    };
+    public string? StateText => SavedOrderStates.Explain(State, Despatched, NotSupplied is not null);
 
     public decimal Total => Lines.Sum(line => line.Total) - Offers.Sum(offer => offer.Discount);
 }

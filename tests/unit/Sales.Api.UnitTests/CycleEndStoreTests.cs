@@ -195,6 +195,60 @@ public sealed class CycleEndStoreTests : OrderingTestBase
         Assert.Equal(0, await _digest.CountWaitingAsync(Aoife.Id));
     }
 
+    [Fact]
+    public async Task Should_CountFromWhenTheRepDecided_When_ATabletSendsItAfterTheNextDigest()
+    {
+        int missed = await AddVisitAsync(1, 7, scheduledOn: 23), kept = await AddVisitAsync(2, 8), ended = await AddVisitAsync(6, 12);
+        DateTimeOffset at = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromDays(8));
+
+        foreach (int i in new[] { 1, 2 })
+        {
+            Assert.Empty(await SaveCapturedAsync(missed, CycleEndDecision.Missed, at, "Owner away"));
+            Assert.Empty(await SaveCapturedAsync(kept, CycleEndDecision.KeepOverdue, at));
+        }
+
+        VisitDue due = await FindAsync(missed);
+        Assert.Equal((VisitDueState.Missed, "Owner away", null, at), (due.State, due.MissedReason, due.ScheduledOn, due.SettledAtUtc));
+        Assert.Equal((VisitDueState.Open, Oct(8)), ((await FindAsync(kept)).State, (await FindAsync(kept)).KeptDueBy));
+
+        // A change from the day of the first decision counts still, though that is final on the website by now.
+        Assert.Empty(await SaveCapturedAsync(missed, CycleEndDecision.KeepOverdue, at.AddHours(1)));
+        Assert.Equal((VisitDueState.Open, null), ((await FindAsync(missed)).State, (await FindAsync(missed)).MissedReason));
+
+        // The digest of that day did not have this one yet.
+        Assert.Equal([CaptureChange.VisitSettled], await SaveCapturedAsync(ended, CycleEndDecision.Missed, at));
+    }
+
+    [Fact]
+    public async Task Should_LeaveTheVisit_When_SomethingElseHappenedToItSinceTheTabletKnewOfIt()
+    {
+        int made = await AddVisitAsync(1, 7), extended = await AddVisitAsync(2, 8), decided = await AddVisitAsync(3, 9);
+        DateTimeOffset at = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromHours(1));
+        await _db.VisitDues.Where(due => due.Id == made).ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.State, VisitDueState.Done), TestContext.Current.CancellationToken);
+        await _db.VisitDues.Where(due => due.Id == extended).ExecuteUpdateAsync(
+            due => due.SetProperty(d => d.EndsOn, Oct(16)), TestContext.Current.CancellationToken);
+        await SettleAsync(decided, CycleEndDecision.KeepOverdue);
+
+        foreach (int visit in new[] { made, extended, decided })
+            Assert.Equal([CaptureChange.VisitSettled], await SaveCapturedAsync(visit, CycleEndDecision.Missed, at));
+        Assert.Empty(await SaveCapturedAsync(decided, CycleEndDecision.KeepOverdue, at));
+
+        Assert.Equal(
+            [VisitDueState.Done, VisitDueState.Open, VisitDueState.Open],
+            await _db.VisitDues.AsNoTracking().OrderBy(due => due.Id).Select(due => due.State)
+                .ToArrayAsync(TestContext.Current.CancellationToken));
+        await AssignAsync(Aoife, Colm.Id);
+        Assert.Equal(
+            [CaptureChange.VisitSettled], await SaveCapturedAsync(decided, CycleEndDecision.Missed, _clock.GetUtcNow()));
+    }
+
+    private Task<CaptureChange[]> SaveCapturedAsync(
+        int visit, CycleEndDecision decision, DateTimeOffset at, string? reason = null) =>
+        _digest.SaveCapturedAsync(Colm.Id, new VisitSettlement(visit, decision, reason), at);
+
     private static DateOnly Oct(int day) => new DateOnly(2026, 10, 1).AddDays(day - 1);
 
     private Task<SettledVisits> SettleAsync(int visit, CycleEndDecision decision, bool onlyWaiting = false) =>

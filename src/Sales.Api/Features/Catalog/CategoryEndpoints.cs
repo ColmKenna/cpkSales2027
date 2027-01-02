@@ -47,6 +47,11 @@ internal static class CategoryEndpoints
 
     private sealed record MoveProducts(int DestinationId, Guid[]? ProductIds);
 
+    /// <param name="Measure">Each when it is left out.</param>
+    /// <param name="RangeId">The active range to put the product in, or null for none.</param>
+    private sealed record CreateProduct(
+        string Sku, string Name, decimal UnitPrice, ProductMeasureRequest? Measure = null, int? RangeId = null);
+
     public static IServiceCollection AddCategoryFeature(this IServiceCollection services)
     {
         services.AddScoped<CategoryStore>();
@@ -179,13 +184,18 @@ internal static class CategoryEndpoints
 
     private static async Task<IResult> CreateProductAsync(
         int categoryId,
-        CreateCatalogItemRequest request,
+        CreateProduct request,
         CategoryStore categories,
         CatalogStore catalog,
         CancellationToken cancellationToken) =>
         await categories.ChangeIfActiveAsync(
             categoryId,
-            (_, cancellation) => CatalogEndpoints.CreateItemAsync(request, categoryId, catalog, cancellation),
+            (_, cancellation) => CatalogEndpoints.CreateItemAsync(
+                new CreateCatalogItemRequest(request.Sku, request.Name, request.UnitPrice, request.Measure),
+                categoryId,
+                request.RangeId,
+                catalog,
+                cancellation),
             cancellationToken) ?? Results.NotFound();
 
     internal static IResult ToResult(AddCategoryResult result) =>

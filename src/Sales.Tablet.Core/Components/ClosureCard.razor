@@ -1,0 +1,89 @@
+@* When a Location is closed for a while, with a way to record, change or end that, as on the website. *@
+@inherits DayView
+
+@{
+    ClosedDaysDto? days = Day.FindClosure(Location);
+}
+<section class="card" id="closure">
+    <h2>Temporary closure</h2>
+    @if (_saved is { } saved && saved.On == Day.Snapshot)
+    {
+        <div class="alert alert-success" role="status">@saved.Text</div>
+    }
+    @if (_problem is not null)
+    {
+        <div class="alert alert-error" id="closure-problem" role="alert">@_problem</div>
+    }
+    @if (days is null)
+    {
+        <p>None recorded.</p>
+    }
+    else
+    {
+        <p><strong>@days.Describe(Day.Today)</strong></p>
+    }
+    @if (Day.Closures.FindLatest(Day.Snapshot!, Location.Match.Id) is { } latest)
+    {
+        <p>Last changed @WorkText.Format(latest.SavedAt!.Value) by you<br /><a href="@latest.Page">@latest.StateText</a></p>
+    }
+    @* After saving, it is another one that is not open. *@
+    <details class="closure" @key="(Location.Match.Id, days)">
+        <summary>@(days is null ? "Record a temporary closure" : "Change the days")</summary>
+        <p>Orders are not affected. Visits that are planned on these days need another day.</p>
+        <div class="form-row">
+            <div class="field">
+                <label for="closure-start">First day closed</label>
+                <input id="closure-start" type="date" aria-invalid="@(_problem is null ? null : "true")" aria-describedby="@(_problem is null ? null : "closure-problem")"
+                       @bind:get="StartsOn(days)" @bind:set="value => _entered = (value, EndsOn(days))" />
+            </div>
+            <div class="field">
+                <label for="closure-end">Last day closed</label>
+                <input id="closure-end" type="date" min="@Day.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" aria-invalid="@(_problem is null ? null : "true")" aria-describedby="@(_problem is null ? null : "closure-problem")"
+                       @bind:get="EndsOn(days)" @bind:set="value => _entered = (StartsOn(days), value)" />
+            </div>
+            <button type="button" class="btn btn-primary" @onclick="() => CloseAsync(days)">Save closure</button>
+        </div>
+    </details>
+    @if (days is not null)
+    {
+        <button type="button" class="btn btn-secondary" @onclick="() => SaveAsync(null)">@(days.StartsOn <= Day.Today ? "It is open again" : "Cancel this closure")</button>
+    }
+</section>
+
+@code {
+    /// <summary>What the rep entered and has not saved, or null while they have not changed the days.</summary>
+    private (DateOnly? StartsOn, DateOnly? EndsOn)? _entered;
+
+    private string? _problem;
+
+    /// <summary>What was saved. After a Sync, the office can have another version.</summary>
+    private (string Text, RepSnapshot On)? _saved;
+
+    [Parameter, EditorRequired] public SnapshotLocation Location { get; set; } = null!;
+
+    private DateOnly? StartsOn(ClosedDaysDto? days) => _entered is { } own ? own.StartsOn : days?.StartsOn ?? Day.Today;
+
+    private DateOnly? EndsOn(ClosedDaysDto? days) => _entered is { } own ? own.EndsOn : days?.EndsOn;
+
+    private Task CloseAsync(ClosedDaysDto? days)
+    {
+        _saved = null;
+        if (StartsOn(days) is { } first && EndsOn(days) is { } last)
+        {
+            _problem = ClosureRules.FindProblem(first, last, Day.Today, days?.StartsOn);
+            return _problem is null ? SaveAsync(new ClosedDaysDto(first, last)) : Task.CompletedTask;
+        }
+
+        _problem = "Enter the first and the last day closed.";
+        return Task.CompletedTask;
+    }
+
+    private async Task SaveAsync(ClosedDaysDto? days)
+    {
+        (_saved, _problem) = (null, null);
+        if (await Day.SetClosureAsync(Location, days))
+            (_entered, _saved) = (null, (days is null ? "The closure was ended." : "The closure was saved.", Day.Snapshot!));
+        else
+            _problem = "The closure is not saved. The tablet may be full. Free some space and save it again.";
+    }
+}

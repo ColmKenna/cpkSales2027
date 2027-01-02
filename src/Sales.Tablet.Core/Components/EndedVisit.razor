@@ -1,0 +1,25 @@
+@* A visit in the Cycle End Digest, as on the website. *@
+@inherits DayView
+
+<div class="tier-product">
+    <LocationLink Id="Visit.Location.Id" Name="@Visit.Location.FullName" />
+    <div>@Visit.Customer</div>
+    <div>@Visit.Describe(Day.Today)</div>
+    <VisitReason Campaign="Visit.Campaign" OneOff="Visit.OneOff" />
+    @if (Visit.CoveringFor is { } owner)
+    {
+        <div><strong>@RepCoverDto.Describe(owner)</strong></div>
+    }
+    @if (Visit.IsLeft)
+    {
+        <div><strong>@RepHandoverDto.FinishVisit</strong></div>
+    }
+    @if (Visit.Decision is not null)
+    {
+        <div><strong>@(Visit.IsMissed ? "Missed" : "Kept overdue")</strong>@(Visit.Reason is null ? null : $": {Visit.Reason}")</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public EndedVisitDto Visit { get; set; } = null!;
+}

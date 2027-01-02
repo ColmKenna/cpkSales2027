@@ -30,15 +30,7 @@ internal static class CycleEndEndpoints
             visits.DistinctBy(visit => visit.VisitId).Count() != visits.Length)
             return Refuse("Choose what happens to each visit, once.");
 
-        VisitSettlement[] cleaned =
-        [
-            .. visits.Select(visit => visit with
-            {
-                Reason = visit.Decision == CycleEndDecision.Missed && !string.IsNullOrWhiteSpace(visit.Reason)
-                    ? visit.Reason.Trim()
-                    : null
-            })
-        ];
+        VisitSettlement[] cleaned = [.. visits.Select(visit => visit.Cleaned)];
         return Array.Exists(cleaned, visit => visit.Reason?.Length > CycleEndRules.MaxReasonLength)
             ? Refuse($"A reason can have at most {CycleEndRules.MaxReasonLength} characters.")
             : Results.Ok(await store.SettleAsync(

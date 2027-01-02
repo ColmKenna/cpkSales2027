@@ -19,13 +19,13 @@ namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 ///     entirely (<c>EnsureCreated</c>), so this is the one place that gap is actually closed —
 ///     against real SQL Server, using the same migrations production ships.
 /// </summary>
-[Collection(Task02SqlServerCollection.Name)]
-public sealed class DevelopmentMigrationSqlServerTests(Task02SqlServerFactory sqlServer)
+[Trait("Category", "SqlServer")]
+public sealed class DevelopmentMigrationSqlServerTests(AdminSqlServer sqlServer)
 {
     [Fact]
     public async Task Should_CreateAllThreeSchemasAndBeIdempotent_When_ApplyDevelopmentMigrationsWithAgainstFreshDatabases()
     {
-        await using FreshDatabases databases = FreshDatabases.Create(sqlServer);
+        await using FreshDatabases databases = await FreshDatabases.CreateAsync(sqlServer);
 
         await using (DatabaseContexts contexts = databases.OpenContexts())
             await DevelopmentSeeder.ApplyDevelopmentMigrationsAsync(
@@ -48,7 +48,7 @@ public sealed class DevelopmentMigrationSqlServerTests(Task02SqlServerFactory sq
     [Fact]
     public async Task Should_MigrateBeforeTheReadinessCheckWouldOtherwiseBlockIt_When_FreshDevelopmentHost()
     {
-        await using FreshDatabases databases = FreshDatabases.Create(sqlServer);
+        await using FreshDatabases databases = await FreshDatabases.CreateAsync(sqlServer);
 
         await using var baseFactory = new WebApplicationFactory<Program>();
         await using var factory = baseFactory.WithWebHostBuilder(builder =>
@@ -102,10 +102,9 @@ public sealed class DevelopmentMigrationSqlServerTests(Task02SqlServerFactory sq
     }
 
     /// <summary>
-    ///     Three never-before-used database names on the shared <see cref="Task02SqlServerFactory" />
-    ///     container. <c>Database.MigrateAsync()</c> creates the database itself when it does not
-    ///     exist, so nothing here pre-creates schema — these stay genuinely empty until the code
-    ///     under test touches them.
+    ///     Three never-before-used database names on the shared <see cref="AdminSqlServer" />.
+    ///     <c>Database.MigrateAsync()</c> creates the database itself when it does not exist, so nothing
+    ///     here pre-creates schema — these stay genuinely empty until the code under test touches them.
     /// </summary>
     private sealed class FreshDatabases : IAsyncDisposable
     {
@@ -113,17 +112,17 @@ public sealed class DevelopmentMigrationSqlServerTests(Task02SqlServerFactory sq
         public required string ConfigurationConnectionString { get; init; }
         public required string OperationalConnectionString { get; init; }
 
-        public static FreshDatabases Create(Task02SqlServerFactory factory)
+        public static async Task<FreshDatabases> CreateAsync(AdminSqlServer sqlServer)
         {
             string suffix = Guid.NewGuid().ToString("N");
             return new FreshDatabases
             {
                 IdentityConnectionString =
-                    factory.BuildConnectionString($"DevMigration_Identity_{suffix}"),
+                    await sqlServer.BuildConnectionStringAsync($"DevMigration_Identity_{suffix}"),
                 ConfigurationConnectionString =
-                    factory.BuildConnectionString($"DevMigration_Configuration_{suffix}"),
+                    await sqlServer.BuildConnectionStringAsync($"DevMigration_Configuration_{suffix}"),
                 OperationalConnectionString =
-                    factory.BuildConnectionString($"DevMigration_Operational_{suffix}")
+                    await sqlServer.BuildConnectionStringAsync($"DevMigration_Operational_{suffix}")
             };
         }
 

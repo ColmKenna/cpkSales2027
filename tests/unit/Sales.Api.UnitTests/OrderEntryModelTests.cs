@@ -1,11 +1,10 @@
 using System.Net;
-using System.Text;
-using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sales.Web.Pages.Staff.Rep;
 using Sales.Web.Services;
+using static Sales.Api.UnitTests.PageModelSetup;
 
 namespace Sales.Api.UnitTests;
 
@@ -184,7 +183,7 @@ public sealed class OrderEntryModelTests
         RepProductMatchesDto matches,
         Func<HttpRequestMessage, HttpResponseMessage> onWrite)
     {
-        var handler = new StubHandler(request =>
+        HttpClient http = CreateApi(request =>
         {
             if (request.Method != HttpMethod.Get)
                 return onWrite(request);
@@ -198,36 +197,13 @@ public sealed class OrderEntryModelTests
                 return JsonResponse(matches);
             return JsonResponse(order);
         });
-        var http = new HttpClient(handler) { BaseAddress = new Uri("https://sales.test") };
         var client = new RepClient(http, NullLogger<RepClient>.Instance);
-        var httpContext = new DefaultHttpContext();
-        httpContext.Request.Method = method;
         var model = new OrderEntryModel(client)
         {
             LocationId = LocationId,
             OrderId = OrderId,
-            PageContext = new PageContext
-            {
-                HttpContext = httpContext,
-                ActionDescriptor = new CompiledPageActionDescriptor
-                {
-                    ViewEnginePath = "/Pages/Staff/Rep/OrderEntry"
-                }
-            }
+            PageContext = CreatePageContext("/Pages/Staff/Rep/OrderEntry", method)
         };
         return model;
-    }
-
-    private static HttpResponseMessage JsonResponse<T>(T value) =>
-        new(HttpStatusCode.OK)
-        {
-            Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json")
-        };
-
-    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> send) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(send(request));
     }
 }

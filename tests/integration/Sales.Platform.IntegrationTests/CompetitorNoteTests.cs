@@ -141,6 +141,62 @@ public sealed partial class CompetitorNoteTests(StaffSite site) : IClassFixture<
     }
 
     [Fact]
+    public async Task Should_OfferOnlyActiveRangesAndKeepTheNameOfASavedOne_When_ANoteIsAboutARange()
+    {
+        (StaffSite.Account rep, int location) = await site.AddRepAsync();
+        Guid[] products = await site.AddProductsAsync("Ranged balm", "Ranged codeine");
+        await site.RestrictAsync(products[1]);
+        int summer = await AddRangeAsync("Ranged summer", products[0]);
+        int spring = await AddRangeAsync("Ranged spring", products[0]);
+        await AddRangeAsync("Ranged medicines", products[1]);
+        await ArchiveRangeAsync(spring);
+        using HttpClient browser = site.Browser(rep);
+        string page = $"/rep/locations/{location}/calls/new";
+        string form = await ReadAsync(browser, page);
+        List<(string, string)> call =
+        [
+            ("SubmissionId", Guid.NewGuid().ToString()), ("Channel", "InPerson"),
+            ("CompetitorNotes[0].Text", "Cheaper summer stand"), ("CompetitorNotes[0].Link", "None")
+        ];
+
+        string linked = await SendAsync("?handler=LinkNote&note=0&link=Range");
+        Assert.Matches(@"aria-pressed=""true""[^>]*>Range</button>", linked);
+        Assert.Contains($@"<option value=""{summer}"">Ranged summer</option>", linked);
+        Assert.DoesNotContain("Ranged spring", linked);
+        Assert.DoesNotContain("Ranged medicines", linked);
+
+        call[^1] = ("CompetitorNotes[0].Link", "Range");
+        Assert.Matches(
+            @"<span\b[^>]*\bid=""note-range-error-0""[^>]*>Choose a Range, or link the note to None\.</span>", await SendAsync());
+        call.Add(("CompetitorNotes[0].RangeId", $"{summer}"));
+        string asking = await SendAsync("?handler=LinkNote&note=0&link=Products");
+        Assert.Contains("Changing the link to Products clears the Range on this note.", asking);
+        Assert.Matches($@"<option[^>]*selected[^>]*value=""{summer}""|<option[^>]*value=""{summer}""[^>]*selected", asking);
+        Assert.DoesNotContain("CompetitorNotes[0].RangeId", await SendAsync("?handler=LinkNote&note=0&link=None&clear=true"));
+
+        string summary = await SendAsync();
+        Assert.Contains("Range: Ranged summer", summary);
+        Assert.Matches($@"<input[^>]*name=""CompetitorNotes\[0\]\.RangeId""[^>]*value=""{summer}""", summary);
+        call.Add(("confirmed", "true"));
+        using (HttpResponseMessage saved = await PostAsync(browser, page, summary, [.. call]))
+            Assert.Equal($"/rep/locations/{location}", saved.Headers.Location?.OriginalString);
+
+        await ArchiveRangeAsync(summer);
+        string record = $"/rep/locations/{location}/calls/{await ReadCallIdAsync(location)}";
+        Assert.Contains("Range: Ranged summer (archived)", await ReadAsync(browser, record));
+        Assert.Contains("Range: Ranged summer (archived)", await ReadAsync(browser, $"{record}/edit"));
+
+        // Another Call can't be about it any more, also when its form was open already.
+        call[0] = ("SubmissionId", Guid.NewGuid().ToString());
+        string refused = await SendAsync();
+        Assert.Contains("Check the Range of your competitor notes too.", refused);
+        Assert.Contains("The Range that you chose is no longer available. Choose another.", refused);
+        Assert.DoesNotContain("Ranged summer", refused);
+
+        Task<string> SendAsync(string handler = "") => PostPageAsync(browser, page + handler, form, [.. call]);
+    }
+
+    [Fact]
     public async Task Should_OnlyChangeTheTextOrRemoveTheNote_When_TheCallIsCorrected()
     {
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
@@ -207,6 +263,7 @@ public sealed partial class CompetitorNoteTests(StaffSite site) : IClassFixture<
         (StaffSite.Account rep, int location) = await site.AddRepAsync();
         Guid product = Assert.Single(await site.AddProductsAsync("Invalid balm"));
         int category = await AddCategoryAsync("Invalid shelf", product);
+        int range = await AddRangeAsync("Invalid range", product);
         using HttpClient api = site.Api(rep);
         object valid = Note("Text");
         object?[][] invalid =
@@ -214,7 +271,7 @@ public sealed partial class CompetitorNoteTests(StaffSite site) : IClassFixture<
             [null],
             [Note(" ")],
             [Note(new string('x', CallLimits.MaxCompetitorNoteLength + 1))],
-            [Note("Text", "Range")],
+            [Note("Text", "Shelf")],
             [Note("Text", "None", [product])],
             [Note("Text", "None", null, category)],
             [Note("Text", "Products")],
@@ -223,19 +280,41 @@ public sealed partial class CompetitorNoteTests(StaffSite site) : IClassFixture<
             [Note("Text", "Products", [.. Enumerable.Range(0, 11).Select(_ => Guid.NewGuid())])],
             [Note("Text", "Category")],
             [Note("Text", "Category", [product], category)],
+            [Note("Text", "Category", null, category, range)],
+            [Note("Text", "None", null, null, range)],
+            [Note("Text", "Range")],
+            [Note("Text", "Range", null, category)],
+            [Note("Text", "Range", [product], null, range)],
             [.. Enumerable.Repeat(valid, CallLimits.MaxCompetitorNotes + 1)]
         ];
         foreach (object?[] notes in invalid)
             await AssertStatusAsync(HttpStatusCode.BadRequest, SaveAsync(notes));
         await AssertStatusAsync(HttpStatusCode.UnprocessableEntity, SaveAsync([Note("Text", "Products", [Guid.NewGuid()])]));
         await AssertStatusAsync(HttpStatusCode.UnprocessableEntity, SaveAsync([Note("Text", "Category", null, int.MaxValue)]));
-        await AssertStatusAsync(HttpStatusCode.OK, SaveAsync([valid, valid]));
+        await AssertStatusAsync(
+            HttpStatusCode.UnprocessableEntity, SaveAsync([Note("Text", "Range", null, null, int.MaxValue)]));
+        await AssertStatusAsync(HttpStatusCode.OK, SaveAsync([valid, valid, Note("Text", "Range", null, null, range)]));
 
         Task<HttpResponseMessage> SaveAsync(object?[] competitorNotes) => api.PostAsJsonAsync(
             $"/api/v1/staff/rep/locations/{location}/calls",
             new { submissionId = Guid.NewGuid(), channel = "InPerson", competitorNotes });
-        static object Note(string text, string link = "None", Guid[]? productIds = null, int? categoryId = null) =>
-            new { text, link, productIds, categoryId };
+        static object Note(
+            string text, string link = "None", Guid[]? productIds = null, int? categoryId = null, int? rangeId = null) =>
+            new { text, link, productIds, categoryId, rangeId };
+    }
+
+    private async Task<int> AddRangeAsync(string name, Guid product)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        return (await scope.ServiceProvider.GetRequiredService<ProductRangeStore>()
+            .CreateAsync(name, new HashSet<Guid> { product })).Range!.Id;
+    }
+
+    private async Task ArchiveRangeAsync(int range)
+    {
+        await using AsyncServiceScope scope = site.ApiServices.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<OrderingDbContext>().ProductRanges.Where(r => r.Id == range)
+            .ExecuteUpdateAsync(r => r.SetProperty(row => row.IsArchived, true));
     }
 
     private async Task<int> AddCategoryAsync(string name, Guid product)

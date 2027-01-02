@@ -1,34 +1,21 @@
 using System.Net;
 using System.Text.Json;
-using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
-public sealed class OfflineCallTests : IAsyncLifetime
+public sealed class OfflineCallTests : TabletTestBase
 {
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
     private CallBook Calls => _app.Services.GetRequiredService<CallBook>();
 
-    public async ValueTask InitializeAsync()
+    public override async ValueTask InitializeAsync()
     {
-        Start();
+        await base.InitializeAsync();
         await ClickAsync("Sign in");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
     }
 
     [Fact]
@@ -43,6 +30,33 @@ public sealed class OfflineCallTests : IAsyncLifetime
         Assert.Equal(2, _screen.FindAll("[name=Channel][aria-invalid=true][aria-describedby=channel-error]").Count);
         await _screen.Find("#channel-phone").ChangeAsync("Phone");
         Assert.Empty(_screen.FindAll("[name=Channel][aria-invalid]"));
+    }
+
+    [Fact]
+    public async Task Should_LabelAProductAndStillCountIt_When_ItIsOutsideTheRepsRanges()
+    {
+        _tablet.Day = rep =>
+        {
+            RepSnapshot day = Days.Of(rep, _tablet.Clock.GetUtcNow());
+            return day with
+            {
+                Products = [.. day.Products.Select(product => product with { IsOutsideRanges = product.Id == Days.Gauze.Id })]
+            };
+        };
+        await SyncAsync();
+        _tablet.IsOnline = false;
+        await RecordAsync(1);
+        await _screen.Find("#channel-in-person").ChangeAsync("InPerson");
+        Assert.Empty(_screen.FindAll(".outside-ranges"));
+
+        await _screen.Find("#product-search").InputAsync("gau");
+        Assert.Equal("Outside your ranges", Assert.Single(_screen.FindAll(".outside-ranges")).TextContent.Trim());
+        await ClickAsync("Add count", "Add count: Gauze Roll");
+
+        // It says so where it is found and where it is counted.
+        Assert.Equal(2, _screen.FindAll(".outside-ranges").Count);
+        await _screen.Find("#product-search").InputAsync("cream");
+        Assert.Single(_screen.FindAll(".outside-ranges"));
     }
 
     [Fact]
@@ -89,6 +103,30 @@ public sealed class OfflineCallTests : IAsyncLifetime
         Assert.Equal(snapshot, call.GetProperty("captured").GetProperty("snapshotId").GetGuid());
         Assert.Equal([(5, "Remove"), (6, "Assign")], call.GetProperty("rangeChanges").EnumerateArray()
             .Select(change => (change.GetProperty("rangeId").GetInt32(), change.GetProperty("kind").GetString())));
+        await GoAsync(Assert.Single(Calls.All).Page);
+        Assert.Contains("Add Christmas Open on the website to see the Head Office decision.", Text(".summary"));
+
+        // A Sync brings what Head Office decided, also for a day on which there is no connection.
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).With(1, row => row with
+        {
+            RecentCalls =
+            [
+                new SnapshotCall(700, "InPerson", _tablet.Clock.GetUtcNow(), null, false, null, [], [])
+                {
+                    RangeReview = new SavedRangeReviewDto("PartlyConfirmed", _tablet.Clock.GetUtcNow().AddHours(1),
+                    [
+                        new SavedRangeChangeDto(6, "Christmas", "Assign", true, null),
+                        new SavedRangeChangeDto(5, "Everyday", "Remove", false, "Contracted until year end")
+                    ])
+                }
+            ]
+        });
+        await SyncAsync();
+        _tablet.IsOnline = false;
+        Assert.Contains("Partly Confirmed", Text(".summary"));
+        Assert.Contains("Christmas: Add: Confirmed", Text(".summary"));
+        Assert.Contains("Everyday: Remove: Rejected. Reason: Contracted until year end", Text(".summary"));
+        Assert.Contains("As at your last Sync. Head Office decided it on 28 Dec 2026, 09:00.", Text(".summary"));
     }
 
     [Fact]
@@ -176,6 +214,35 @@ public sealed class OfflineCallTests : IAsyncLifetime
 
         await SyncAsync();
         Assert.Single(_tablet.CallsSent);
+    }
+
+    [Fact]
+    public async Task Should_SendTheRangeOfANote_When_TheRepChoosesOneFromTheirDay()
+    {
+        await RecordAsync(1);
+        await _screen.Find("#channel-phone").ChangeAsync("Phone");
+        await ClickAsync("Add a competitor note");
+        await _screen.Find("#note-text-0").InputAsync("Cheaper crackers.");
+        await ClickAsync("Range");
+        await ClickAsync("Save Call");
+        Assert.Contains("Choose a Range, or link the note to None.", _screen.Find("#note-link-error-0").TextContent);
+
+        await _screen.Find("#note-range-0").ChangeAsync("8");
+        await ClickAsync("Category");
+        Assert.Contains("Changing the link to Category clears the Range on this note.", _screen.Markup);
+        await ClickAsync("Keep Range");
+
+        // The Range can leave the rep's day while the Call is in progress. The note keeps it.
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()) with { Ranges = [] };
+        await SyncAsync();
+        await GoAsync(Assert.Single(Calls.All).Page);
+        Assert.Contains("Christmas", _screen.Find("#note-range-0").TextContent);
+        await ClickAsync("Save Call");
+        await SyncAsync();
+
+        JsonElement note = Assert.Single(Assert.Single(_tablet.CallsSent).Item2.GetProperty("competitorNotes").EnumerateArray());
+        Assert.Equal(("Range", 8), (note.GetProperty("link").GetString(), note.GetProperty("rangeId").GetInt32()));
+        Assert.Equal(JsonValueKind.Null, note.GetProperty("categoryId").ValueKind);
     }
 
     [Fact]
@@ -571,7 +638,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
     {
         await SavePhoneCallsAsync(1);
         _tablet.Clock.Advance(TimeSpan.FromHours(25));
-        await RestartAsync(isOpen: false);
+        await RestartAsync(".card button");
         Assert.Contains("Still on this tablet and not sent: 1 Call.", _screen.WaitForElement("#left-here").TextContent);
 
         _tablet.Rep = "aoife";
@@ -582,7 +649,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
 
         _tablet.Clock.Advance(TimeSpan.FromHours(25));
         _tablet.Rep = "colm";
-        await RestartAsync(isOpen: false);
+        await RestartAsync(".card button");
         await ClickAsync("Sign in");
         Assert.Equal("Call 1", Assert.Single(_tablet.CallsSent).Call.GetProperty("pitchNotes").GetString());
     }
@@ -611,7 +678,7 @@ public sealed class OfflineCallTests : IAsyncLifetime
         _tablet.CallStatus = sent => sent == 2 ? HttpStatusCode.BadRequest : null;
         await SyncAsync();
         _tablet.Clock.Advance(TimeSpan.FromDays(8));
-        await RestartAsync(isOpen: false);
+        await RestartAsync(".card button");
         await ClickAsync("Sign in");
 
         Assert.Equal(WorkState.Refused, Assert.Single(Calls.All).State);
@@ -629,22 +696,6 @@ public sealed class OfflineCallTests : IAsyncLifetime
         Assert.Contains("1 saved Call on this tablet can't be read.", _screen.Markup);
         Assert.Single(_tablet.Files("calls"));
     }
-
-    private void Start()
-    {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-    }
-
-    private async Task RestartAsync(bool isOpen = true)
-    {
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement(isOpen ? "header button" : ".card button");
-    }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
 
     private Task SyncAsync() => _screen.Find("header button").ClickAsync();
 
@@ -669,16 +720,6 @@ public sealed class OfflineCallTests : IAsyncLifetime
 
     private Task CountAsync(Core.Day.SnapshotProduct product, string count) =>
         _screen.Find($"#count-{product.Id}").InputAsync(count);
-
-    private IElement Button(string text, string? label = null) =>
-        _screen.FindAll("button").First(button =>
-            button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label));
-
-    private Task ClickAsync(string text, string? label = null)
-    {
-        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
-        return Button(text, label).ClickAsync();
-    }
 
     private Task FollowAsync(string text) =>
         GoAsync(_screen.FindAll("a").Single(link => link.TextContent.Trim() == text).GetAttribute("href")!);

@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace IdentityServerProject.Admin.IntegrationTests.Infrastructure;
 
 [Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class DatabaseSchemaReadinessTests
 {
     private readonly Task02SqlServerFactory _factory;

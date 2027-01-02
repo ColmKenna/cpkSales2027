@@ -81,6 +81,52 @@ public abstract class StaffDataPageModel : PageModel
         return redirect(value);
     }
 
+    private protected async Task<IActionResult> ReloadAndExplainAsync(
+        Action explain, CancellationToken cancellationToken)
+    {
+        IActionResult page = await LoadAsync(cancellationToken);
+        if (page is PageResult)
+            explain();
+        return page;
+    }
+
+    private protected async Task<IActionResult> FinishPostAsync<T>(
+        Task<ApiCallResult<T>> call,
+        Func<T, Task<IActionResult>> onSuccess,
+        Action? onConflictLoaded = null,
+        Action? onBadRequestLoaded = null,
+        CancellationToken cancellationToken = default)
+    {
+        ApiCallResult<T> result = await ReadAccessAsync(call);
+        if (result.StatusCode == HttpStatusCode.Conflict && onConflictLoaded is not null)
+            return await ReloadAndExplainAsync(onConflictLoaded, cancellationToken);
+
+        if (result.StatusCode == HttpStatusCode.BadRequest && onBadRequestLoaded is not null)
+            return await ReloadAndExplainAsync(onBadRequestLoaded, cancellationToken);
+
+        return result.Value is { } value
+            ? await onSuccess(value)
+            : StaffAccessFilter.Failure(result.StatusCode);
+    }
+
+    private protected Task<IActionResult> FinishPostAsync<T>(
+        Task<ApiCallResult<T>> call,
+        Func<T, string> statusMessage,
+        Func<T, IActionResult> redirect,
+        Action? onConflictLoaded,
+        Action? onBadRequestLoaded,
+        CancellationToken cancellationToken = default) =>
+        FinishPostAsync(
+            call,
+            value =>
+            {
+                StatusMessage = statusMessage(value);
+                return Task.FromResult(redirect(value));
+            },
+            onConflictLoaded,
+            onBadRequestLoaded,
+            cancellationToken);
+
     private protected Task<IActionResult> FinishPostAsync<T>(
         Task<ApiCallResult<T>> call,
         string conflictField,

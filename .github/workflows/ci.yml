@@ -76,12 +76,16 @@ jobs:
       - name: Build solution
         run: dotnet build Sales.slnx --no-restore
 
+      - name: Run the unit and integration tests
+        run: dotnet test Sales.slnx --no-build --verbosity normal --filter "Category!=SqlServer"
+
       # SQL Server-backed tests (migration adoption, concurrency, secret-reveal instance
       # handoff) run for real here, not skipped — GitHub-hosted ubuntu runners ship Docker
       # already running, which Testcontainers needs. A silent skip would mean CI stops
       # proving the thing most likely to break: real schema migrations against real SQL Server.
-      - name: Run test suite
-        run: dotnet test Sales.slnx --no-build --verbosity normal
+      # They come last, so that a mistake which the faster tests find shows sooner.
+      - name: Run the SQL Server tests
+        run: dotnet test Sales.slnx --no-build --verbosity normal --filter "Category=SqlServer"
 
   admin-ui:
     name: Admin Console Tests

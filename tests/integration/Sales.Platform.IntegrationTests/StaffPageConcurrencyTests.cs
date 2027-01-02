@@ -175,7 +175,7 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
 
         string html = await ReadTogetherAsync(browser, $"{page}?step=products&search=Chain",
             order, $"{products}/categories", $"{products}/ranges",
-            $"{products}?locationId={master}&search=Chain&excludeUnavailable=false&separateAgreed=true");
+            $"{products}?locationId={master}&search=Chain&excludeUnavailable=false&separateAgreed=true&excludeOutside=false");
         Assert.Contains($"data-product=\"{product}\"", html);
         string detail = await ReadTogetherAsync(browser, $"{page}?productId={product}",
             order, $"{products}/named?id={product}&locationId={master}");
@@ -326,6 +326,96 @@ public sealed class StaffPageConcurrencyTests(StaffSite site, ITestOutputHelper 
 
         Assert.True(barrier.AllArrived, barrier.FailureMessage);
         Assert.Contains(townPrefix, html);
+    }
+
+    [Fact]
+    public async Task Should_LoadLocationDetailsTogether_AndReportTheFirstFailure()
+    {
+        var (_, master, _, _) = await AddChainAsync();
+        int customer = await site.WithDbAsync(db =>
+            db.Locations.Where(location => location.Id == master).Select(location => location.CustomerId).SingleAsync());
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        string page = $"/head-office/customers/{customer}/locations/{master}";
+        string api = $"/api/v1/staff/head-office/customers/{customer}/locations/{master}";
+
+        await ReadTogetherAsync(browser, page, api, $"{api}/overview", $"{api}/closure", $"{api}/permanent-closure");
+
+        // The location comes first, whatever else is wrong.
+        using (Intercept((request, _, _) => request.RequestUri!.AbsolutePath == api
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)) : UnreadableReply()))
+            await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync(page));
+    }
+
+    [Fact]
+    public async Task Should_ReadTheProductsOfAnOfferAtOnce_InTheOrderTheyWereChosen()
+    {
+        Guid[] products = await site.WithDbAsync(async db =>
+        {
+            var catalog = new CatalogStore(db, TimeProvider.System);
+            List<Guid> added = [];
+            foreach (string name in new[] { "Zinc", "Aloe", "Mint" })
+                added.Add((await catalog.TryAddAsync($"OFF-{Guid.NewGuid():N}"[..12], $"{name} offer", 5m)).Item!.Id);
+            return added.ToArray();
+        });
+        StaffSite.Account office = site.CreateAccount([StaffRoles.HeadOffice]);
+        using HttpClient browser = site.Browser(office);
+        const string mix = "/head-office/promotions/new-mix-and-match?Products=";
+        const string summaries = "/api/v1/staff/head-office/products/summaries";
+        ConcurrentQueue<string> reads = new();
+        using (Intercept((request, _, next) =>
+        {
+            reads.Enqueue(request.RequestUri!.AbsolutePath);
+            return next();
+        }))
+        {
+            string page = await ReadAsync(browser, $"{mix}{string.Join(',', products)}");
+            Assert.Equal([summaries], reads.Where(path => path.Contains("/products", StringComparison.Ordinal)));
+            int[] places = [.. new[] { "Zinc offer", "Aloe offer", "Mint offer" }
+                .Select(name => page.IndexOf(name, StringComparison.Ordinal))];
+            Assert.DoesNotContain(-1, places);
+            Assert.Equal(places.Order(), places);
+        }
+
+        await AssertStatusAsync(HttpStatusCode.NotFound, browser.GetAsync($"{mix}{products[0]},{Guid.NewGuid()}"));
+        using HttpClient api = site.Api(office);
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync(summaries));
+        await AssertStatusAsync(HttpStatusCode.BadRequest, api.GetAsync(
+            $"{summaries}?{string.Join('&', Enumerable.Range(0, 21).Select(_ => $"productId={Guid.NewGuid()}"))}"));
+        using HttpClient rep = site.Api(site.CreateAccount([StaffRoles.Rep]));
+        await AssertStatusAsync(HttpStatusCode.Forbidden, rep.GetAsync($"{summaries}?productId={products[0]}"));
+    }
+
+    [Fact]
+    public async Task Should_ReadOnlySummaries_When_APageOnlyNamesItsProducts()
+    {
+        string key = $"{Guid.NewGuid():N}"[..8];
+        Guid[] products = await site.AddProductsAsync($"Buy {key}", $"Get {key}");
+        using HttpClient browser = site.Browser(site.CreateAccount([StaffRoles.HeadOffice]));
+        int range = await site.WithDbAsync(async db =>
+            (await new ProductRangeStore(db).CreateAsync($"Summer {key}", products.ToHashSet())).Range!.Id);
+        string rangePage = $"/head-office/ranges/{range}", form = await ReadAsync(browser, rangePage);
+        ConcurrentQueue<string> reads = new();
+        using (Intercept((request, _, next) =>
+        {
+            if (request.Method == HttpMethod.Get)
+                reads.Enqueue(request.RequestUri!.AbsolutePath);
+            return next();
+        }))
+        {
+            const string summaries = "/api/v1/staff/head-office/products/summaries";
+            string promotion = $"/head-office/promotions/new?BuyProductId={products[0]}&GetProductId={products[1]}";
+            string offer = await ReadAsync(browser, promotion);
+            Assert.Contains($"Buy {key}", offer);
+            Assert.Contains($"Get {key}", offer);
+            Assert.Equal([summaries], reads.Where(path => path.Contains("/products", StringComparison.Ordinal)));
+
+            reads.Clear();
+            Assert.Equal(rangePage, await RedirectAsync(PostAsync(
+                browser, $"{rangePage}/products/{products[0]}/remove", form, ("confirmed", "true"))));
+            Assert.Equal([summaries], reads);
+        }
+
+        Assert.Contains($"Removed from Summer {key}. Buy {key} is now Unavailable.", await ReadAsync(browser, rangePage));
     }
 
     [Fact]

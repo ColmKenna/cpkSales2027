@@ -159,6 +159,19 @@ public sealed class HeadOfficeOrderStoreTests : OrderingTestBase
         Assert.Equal([watchA, watchZ], acceptedDetails.WarehouseReleases.Select(release => release.ProductId));
     }
 
+    [Fact]
+    public async Task Should_ShowTheAddressOfTheLocationNow_When_FindingOrder()
+    {
+        int order = await AddOrderAsync(LocationOrderState.Accepted, Morning, null, _product);
+        Assert.Null((await _store.FindAsync(order))!.Address);
+
+        await _db.Locations.Where(l => l.Id == _shop)
+            .ExecuteUpdateAsync(l => l.SetProperty(location => location.Address, "5 Ferrybank, Y14 X2R7"));
+
+        HeadOfficeOrderDetails details = (await _store.FindAsync(order))!;
+        Assert.Equal(("5 Ferrybank, Y14 X2R7", (OrderProspect?)null), (details.Address, details.Prospect));
+    }
+
     private async Task<int> AddOrderAsync(
         LocationOrderState state, DateTimeOffset? submittedAt, DateTimeOffset? heldAt, Guid productId)
     {

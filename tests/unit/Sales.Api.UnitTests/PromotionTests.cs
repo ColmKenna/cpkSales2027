@@ -115,6 +115,46 @@ public sealed class PromotionTests : OrderingTestBase
     }
 
     [Fact]
+    public async Task Should_FindTheOffersThatADraftWouldHave_When_TheOrderIsNotStored()
+    {
+        await AddAsync();
+        await AddMixAsync(products: [_spf30, _spf50]);
+        await AddThresholdAsync(200m, 15m);
+        await AddThresholdAsync(400m, 50m);
+        OrderEntry[] lines = [new(_spf30, 25m), new(_spf50, 2m)];
+
+        UnsavedOrderOffers unsaved = (await _store.FindUnsavedOffersAsync(_shop, Colm, lines))!;
+        Assert.Empty(await _db.LocationOrders.ToListAsync());
+        Assert.False(_db.ChangeTracker.HasChanges());
+        Assert.NotEmpty(unsaved.Offers);
+        Assert.NotEmpty(unsaved.WithinReach);
+
+        int order = await StartAsync(25m);
+        await SetAsync(order, _spf50, 2m);
+        DraftOrder draft = await ReadAsync(order);
+        Assert.Equivalent(draft.Offers, unsaved.Offers, strict: true);
+        Assert.Equivalent(draft.WithinReach, unsaved.WithinReach, strict: true);
+        Assert.Equal(
+            await ReadLineOffersAsync(order),
+            unsaved.Lines.OrderBy(line => line.ProductId != _spf30)
+                .SelectMany(line => line.Offers.Select(offer => (line.ProductId, offer.PromotionId, offer.Quantity))));
+    }
+
+    [Fact]
+    public async Task Should_FindNoOffersForAnOrderThatIsNotStored_When_TheRepMayNotSeeTheProductOrTheLocation()
+    {
+        await AddAsync();
+        OrderEntry[] lines = [new(_spf30, 10m)];
+        Assert.Null(await _store.FindUnsavedOffersAsync(_shop, "rep-other", lines));
+
+        await RestrictAsync(_spf30);
+        UnsavedOrderOffers hidden = (await _store.FindUnsavedOffersAsync(_shop, Colm, lines))!;
+        Assert.Empty(hidden.Offers);
+        Assert.Empty(hidden.WithinReach);
+        Assert.Empty(hidden.Lines);
+    }
+
+    [Fact]
     public async Task Should_StillSayThatALineIsInAnOffer_When_TheProductHasLeftTheRangeThatEarnedIt()
     {
         await AddAsync(range: await AddRangeAsync(_spf30, _spf50));

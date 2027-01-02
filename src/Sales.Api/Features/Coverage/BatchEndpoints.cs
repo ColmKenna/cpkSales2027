@@ -22,7 +22,10 @@ internal static class BatchEndpoints
 
     private sealed record SavedBatch(int Id, StaffMember To);
 
-    private sealed record NewReversal(string[]? Keys);
+    /// <param name="LeaveVisitsAt">
+    ///     The locations whose open visits stay with the rep who has them now, or null when nobody was asked.
+    /// </param>
+    private sealed record NewReversal(string[]? Keys, int[]? LeaveVisitsAt);
 
     public static void MapBatchEndpoints(this RouteGroupBuilder manager)
     {
@@ -97,7 +100,7 @@ internal static class BatchEndpoints
         // Someone who is no longer a rep can't make a visit any more.
         HashSet<int> leaveVisitsAt = [.. request.LeaveVisitsAt ?? []];
         if (leaveVisitsAt.Count > 0 && TransferEndpoints.Find(reps, fromRepId) is null)
-            return ValidationProblems.SingleField(nameof(request.LeaveVisitsAt), "Visits can only stay with a current rep.");
+            return ValidationProblems.SingleField(nameof(request.LeaveVisitsAt), TransferEndpoints.NotARepText);
 
         return await store.ReassignAsync(
             name, fromRepId, to, locationIds, context.User.FindFirstValue("sub")!, leaveVisitsAt, cancellationToken) is { } id
@@ -134,7 +137,12 @@ internal static class BatchEndpoints
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
         return await store.ReverseAsync(
-            id, IdsOf(reps), keys, context.User.FindFirstValue("sub")!, cancellationToken) is { } returned
+            id,
+            IdsOf(reps),
+            keys,
+            context.User.FindFirstValue("sub")!,
+            request.LeaveVisitsAt?.ToHashSet(),
+            cancellationToken) is { } returned
             ? Results.Ok(returned)
             : Results.Conflict();
     }

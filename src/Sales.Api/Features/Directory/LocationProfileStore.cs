@@ -21,7 +21,7 @@ internal sealed record LocationProfileThresholdDetails(LocationProfileSummary Pr
 /// <param name="Locations">How many locations have the profile.</param>
 /// <param name="Affected">
 ///     How many of those end up with another default. The others keep theirs, because another of their profiles is at
-///     least as demanding or because a Sales Manager set their visits.
+///     least as demanding or because their visits or this threshold are set for the location itself.
 /// </param>
 internal sealed record LocationProfileImpact(int Locations, int Affected);
 
@@ -251,18 +251,26 @@ internal sealed class LocationProfileStore(OrderingDbContext db)
         decimal? threshold,
         CancellationToken cancellationToken)
     {
-        List<decimal?> others = await db.LocationProfileLinks
+        // One row for each location that has the profile, with the most that its other profiles ask for and whether it
+        // has a threshold of its own, which no profile changes.
+        var others = await db.LocationProfileLinks
             .Where(link => link.ProfileId == profileId)
-            .Select(link => db.LocationProfileThresholds
-                .Where(other => other.ProductId == productId && other.Unit == unit && other.ProfileId != profileId)
-                .Where(other => db.LocationProfileLinks.Any(
-                    l => l.LocationId == link.LocationId && l.ProfileId == other.ProfileId))
-                .Max(other => (decimal?)other.Threshold))
+            .Select(link => new
+            {
+                Threshold = db.LocationProfileThresholds
+                    .Where(other => other.ProductId == productId && other.Unit == unit && other.ProfileId != profileId)
+                    .Where(other => db.LocationProfileLinks.Any(
+                        l => l.LocationId == link.LocationId && l.ProfileId == other.ProfileId))
+                    .Max(other => (decimal?)other.Threshold),
+                HasOwn = db.LocationThresholds.Any(
+                    own => own.LocationId == link.LocationId && own.ProductId == productId && own.Unit == unit)
+            })
             .ToListAsync(cancellationToken);
 
         decimal? applied = saved?.Unit == unit ? saved.Threshold : null;
         return new LocationProfileImpact(others.Count, others.Count(other =>
-            MostDemanding.Threshold(applied, other) != MostDemanding.Threshold(threshold, other)));
+            !other.HasOwn &&
+            MostDemanding.Threshold(applied, other.Threshold) != MostDemanding.Threshold(threshold, other.Threshold)));
     }
 
     private Task<LocationProfile?> FindTrackedAsync(int profileId, CancellationToken cancellationToken) =>

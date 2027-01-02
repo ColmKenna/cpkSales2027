@@ -1,0 +1,14 @@
+@* The path to a page about a Prospect. *@
+<nav class="path" aria-label="Breadcrumb">
+    <a href="">Home</a>
+    <a href="leads">Leads and Prospects</a>
+    @ChildContent
+    <span aria-current="page">@Current</span>
+</nav>
+
+@code {
+    [Parameter, EditorRequired] public string Current { get; set; } = "";
+
+    /// <summary>A link to what the page is about, when that has its own page.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

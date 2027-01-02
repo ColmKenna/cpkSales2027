@@ -62,7 +62,7 @@ public sealed class NewProspectModel(RepClient api) : CompetitorNotePageModel
 
     public override CompetitorNoteWording Wording { get; } = new(
         "What they sell",
-        "Write down which products they sell now. You can link a note to our products or to a category.",
+        "Write down which products they sell now. You can link a note to our products, to a Range or to a category.",
         "Add what they sell",
         $"A Prospect can have up to {CallLimits.MaxCompetitorNotes} notes about what they sell.",
         "Likely products");
@@ -131,7 +131,7 @@ public sealed class NewProspectModel(RepClient api) : CompetitorNotePageModel
                 break;
             case HttpStatusCode.UnprocessableEntity:
                 ErrorMessage = "The Prospect is not saved yet. Under What they sell, remove the products that are no longer " +
-                    "available to you, and check the categories.";
+                    "available to you, and check the categories and Ranges.";
                 break;
             default:
                 return StaffAccessFilter.Failure(result.StatusCode);
@@ -194,7 +194,9 @@ public sealed class NewProspectModel(RepClient api) : CompetitorNotePageModel
         // Without a lead or a town this is the only call that confirms the rep's role, so it is always made.
         if (await LoadCategoriesAsync(cancellationToken) is { } unread)
             return unread;
-        ClearMissingCategories();
+        if (await LoadNoteRangesAsync(cancellationToken) is { } unlisted)
+            return unlisted;
+        ClearMissingChoices();
         ForgetSentValues();
         return Page();
     }

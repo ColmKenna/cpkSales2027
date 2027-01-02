@@ -1,6 +1,6 @@
 @* The notes of a Call, or about what a Prospect sells, once the rep has written them. *@
 <ul class="counts">
-    @foreach (CapturedNote note in Notes)
+    @foreach (IWrittenNote note in Notes)
     {
         <li>
             <div class="typed">@note.Text?.Trim()</div>
@@ -13,5 +13,5 @@
 </ul>
 
 @code {
-    [Parameter, EditorRequired] public List<CapturedNote> Notes { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<IWrittenNote> Notes { get; set; } = [];
 }

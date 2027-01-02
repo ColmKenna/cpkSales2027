@@ -45,6 +45,8 @@ internal static class DraftOrderEndpoints
     // Lines leaves out the free rewards of offers, which Offers says.
     private sealed record SubmitOrder(ReviewedLine[]? Lines, ReviewedOffer[]? Offers = null);
 
+    private sealed record UnsavedOrder(OrderEntry[]? Lines);
+
     private sealed record ChangedOrder(int Id, IReadOnlyList<DraftOrderOffer> LostOffers);
 
     public static void MapDraftOrderEndpoints(this RouteGroupBuilder rep)
@@ -52,6 +54,7 @@ internal static class DraftOrderEndpoints
         RouteGroupBuilder orders = rep.MapGroup("/locations/{locationId:int}/orders");
         orders.MapGet("/{orderId:int?}", ReadAsync);
         orders.MapPost("/", StartAsync);
+        orders.MapPost("/offers", FindUnsavedOffersAsync);
         orders.MapPut("/{orderId:int}/lines/{productId:guid}", SetLineAsync);
         orders.MapDelete("/{orderId:int}/lines/{productId:guid}", RemoveLineAsync);
         orders.MapPut("/{orderId:int}/lines/{productId:guid}/override", OverridePriceAsync);
@@ -92,6 +95,24 @@ internal static class DraftOrderEndpoints
             ? await store.StartFreeAsync(locationId, repId, request.SubmissionId, line, cancellationToken)
             : await store.StartAsync(
                 locationId, repId, request.SubmissionId, line, request.Replaces, cancellationToken));
+    }
+
+    // A POST because of the number of lines. It stores nothing.
+    private static async Task<IResult> FindUnsavedOffersAsync(
+        int locationId,
+        UnsavedOrder request,
+        ClaimsPrincipal user,
+        DraftOrderStore store,
+        CancellationToken cancellationToken)
+    {
+        if (request.Lines is not { Length: > 0 and <= CallLimits.MaxOrderLines } lines)
+            return ValidationProblems.SingleField(nameof(UnsavedOrder.Lines), $"Send 1 to {CallLimits.MaxOrderLines} lines.");
+        if (OrderEntry.FindProblem(lines) is { } problem)
+            return ValidationProblems.SingleField(nameof(UnsavedOrder.Lines), problem);
+        return await store.FindUnsavedOffersAsync(
+            locationId, user.FindFirstValue("sub")!, lines, cancellationToken) is { } offers
+            ? Results.Ok(offers)
+            : Results.NotFound();
     }
 
     private static async Task<IResult> SetLineAsync(

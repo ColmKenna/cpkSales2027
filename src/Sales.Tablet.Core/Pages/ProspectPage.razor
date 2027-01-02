@@ -1,59 +1,187 @@
 @page "/prospects/{Id:guid}"
 @inherits DayView
+@inject NavigationManager Navigation
 
-@if (Day.Prospects.Find(Id) is not { } prospect)
+@{
+    CapturedProspect? captured = Day.Prospects.Find(Id);
+    bool isWriting = captured?.State == WorkState.InProgress;
+    OpenProspect? open = Day.OpenProspects.FirstOrDefault(prospect => prospect.SubmissionId == Id);
+    SettledProspect? settled = Day.SettledProspects.FirstOrDefault(settled => settled.Prospect.SubmissionId == Id);
+    OpenProspect? prospect = isWriting ? null : open ?? settled?.Prospect ?? captured?.ToOpen();
+    bool isCustomer = settled?.IsCustomer == true, canUpdate = open is not null || isCustomer && prospect?.ToCompleteText is not null;
+    string? title = !isWriting ? prospect?.Name : captured!.SavedAt is null ? "New Prospect" : "Edit Prospect";
+}
+@if (title is null)
 {
     <ScreenHeading Text="Prospect not on this tablet" />
-    <p>A Prospect stays here for a week after it was sent. <a href="leads">See your Leads and Prospects</a></p>
+    <p>The app has the Prospects that you can go on with, and the latest that became customers or that Head Office decided on. A Prospect from this tablet stays here for a week after it was sent. <a href="leads">See your Leads and Prospects</a></p>
 }
 else
 {
-    string title = prospect.State != WorkState.InProgress ? "Prospect" : prospect.SavedAt is null ? "New Prospect" : "Edit Prospect";
-    <nav class="path" aria-label="Breadcrumb">
-        <a href="">Home</a>
-        <a href="leads">Leads and Prospects</a>
-        <span aria-current="page">@title</span>
-    </nav>
+    <ProspectPath Current="@title" />
     <ScreenHeading @ref="_heading" Text="@title" />
-    @if (prospect.State == WorkState.InProgress)
+    @if (prospect is null)
     {
-        <ProspectForm @key="prospect.Id" Prospect="prospect" Saved="ShowSavedAsync" />
+        <ProspectForm @key="Id" Prospect="captured!" Saved="ShowSavedAsync" />
     }
     else
     {
-        <WorkActions @key="prospect.Id" Work="prospect">
-            <Outcome>
-                <p>Open it on the website to complete its details, or to record a Call or an Order there.</p>
-            </Outcome>
-        </WorkActions>
-        <SnapshotNotices Work="prospect" />
-        <section class="card">
+        <p>@prospect.Town.Name, @prospect.Town.County, @prospect.Town.Region · Saved @(captured is null ? VisitDueDto.Format(prospect.SavedOn) : WorkText.Format(captured.SavedAt!.Value))</p>
+        @if (captured is not null)
+        {
+            <WorkActions @key="captured.Id" Work="captured" />
+            <SnapshotNotices Work="captured" />
+        }
+        @if (settled?.Outcome is { } outcome)
+        {
+            <section class="card" id="outcome">
+                <h2>Decided by Head Office</h2>
+                <DecidedOutcome Outcome="outcome" MergedIntoId="settled.MergedIntoId" />
+            </section>
+        }
+        @if (isCustomer)
+        {
+            <section class="card" id="customer">
+                <h2>A customer since @VisitDueDto.Format(settled!.SettledOn)</h2>
+                <p>Its first Order was accepted then.</p>
+                @if (Day.Snapshot!.FindLocationOf(Id) is { } location)
+                {
+                    <p class="actions"><a class="btn btn-primary" href="@location.Page">Record a Call or take an Order</a></p>
+                }
+                else
+                {
+                    <p>Its Location is assigned to someone else now.</p>
+                }
+            </section>
+        }
+        <section class="card" id="details">
             <h2>Details</h2>
+            @if (settled?.Outcome is null && prospect.ToCompleteText is { } missing)
+            {
+                <p><strong>To complete:</strong> @missing. @(canUpdate ? "You can save some now and the rest later." : null)</p>
+            }
             <dl class="summary">
-                <dt>Name</dt>
-                <dd>@prospect.Name</dd>
-                <dt>Town</dt>
-                <dd>@prospect.Town!.Name, @prospect.Town.County, @prospect.Town.Region</dd>
-                @if (prospect.LeadText is { } lead)
+                <dt>Address</dt>
+                <dd class="typed">@(prospect.Details.Address ?? "None")</dd>
+                <dt>Main Contact</dt>
+                <dd>@(prospect.Details.MainContact ?? "None")</dd>
+                <dt>Location Type</dt>
+                <dd>@(Day.Snapshot!.DescribeLocationType(prospect.Details.LocationTypeId))</dd>
+            </dl>
+            @foreach (CapturedProspectUpdate update in Day.ProspectUpdates.Of(Id).Where(update => update.IsUnsent))
+            {
+                <p><a href="@update.Page">Your changes of @WorkText.Format(update.SavedAt ?? update.StartedAt)</a>: @update.StateText</p>
+            }
+            @if (open is null && settled is null)
+            {
+                <p>You can't change it in the app any more. Open it on the website to see what became of it.</p>
+            }
+            else if (canUpdate)
+            {
+                <div class="actions"><button type="button" class="btn btn-primary" @onclick="() => UpdateAsync(prospect)">@(prospect.ToCompleteText is null ? "Change details or Susceptibility" : "Complete details")</button></div>
+            }
+        </section>
+        @if (open is not null)
+        {
+            SnapshotLocation? location = Day.FindLocationOf(Id);
+            <section class="card" id="records">
+                <h2>Calls and Orders</h2>
+                @if (location is null)
+                {
+                    <p>Its Location is assigned to someone else now, so you can't record a Call or take an Order here.</p>
+                }
+                else if (location.Match.Id != 0)
+                {
+                    <p>It has a Location for its Calls and Orders.</p>
+                    <p class="actions"><a class="btn btn-primary" href="@location.Page">Record a Call or take an Order</a></p>
+                }
+                else
+                {
+                    <p>It becomes a customer when its first Order is accepted.</p>
+                    <RecordActions Location="location" />
+                }
+            </section>
+        }
+        <WorkList Title="Calls and Orders on this tablet" Items="[.. Day.FindRecordedAt(Id)]" />
+        <section class="card" id="susceptibility">
+            <h2>Susceptibility</h2>
+            @if (prospect.Ratings.Length == 0)
+            {
+                <p>You have not said how open they are to buying from us.</p>
+            }
+            <ol class="visits" role="list" aria-label="Susceptibility history, latest first">
+                @for (int i = 0; i < prospect.Ratings.Length; i++)
+                {
+                    ProspectRatingDto rating = prospect.Ratings[i];
+                    <li>
+                        <strong>@rating.Susceptibility</strong> · @(i == 0 ? "Since" : "From") @VisitDueDto.Format(rating.RatedOn)
+                        @if (rating.Notes is not null)
+                        {
+                            <div class="typed">@rating.Notes</div>
+                        }
+                    </li>
+                }
+            </ol>
+        </section>
+        <section class="card" id="visit">
+            <h2>From the visit</h2>
+            <dl class="summary">
+                @if (captured?.LeadText is { } lead)
                 {
                     <dt>From your Lead</dt>
                     <dd>@lead</dd>
                 }
-                <dt>Susceptibility</dt>
-                <dd class="typed">@prospect.Susceptibility@(string.IsNullOrWhiteSpace(prospect.SusceptibilityNotes) ? null : $". {prospect.SusceptibilityNotes.Trim()}")</dd>
-                @if (prospect.Sells.Count > 0)
-                {
-                    <dt>What they sell</dt>
-                    <dd><NoteList Notes="prospect.Sells" /></dd>
-                }
+                <dt>What they sell</dt>
+                <dd>
+                    @if (captured is { Sells.Count: > 0 })
+                    {
+                        <NoteList Notes="captured.Sells" />
+                    }
+                    else if (prospect.SellingNotes.Length > 0)
+                    {
+                        <NoteList Notes="prospect.SellingNotes" />
+                    }
+                    else
+                    {
+                        @:Nothing was written down.
+                    }
+                </dd>
                 <dt>Notes</dt>
-                <dd class="typed">@(string.IsNullOrWhiteSpace(prospect.Notes) ? "None" : prospect.Notes.Trim())</dd>
+                <dd class="typed">@(prospect.Notes ?? "None")</dd>
                 <dt>Position</dt>
                 <dd>@(prospect.Position?.Text ?? "None")</dd>
-                <dt>Recorded</dt>
-                <dd>@WorkText.Format(prospect.SavedAt!.Value)</dd>
             </dl>
         </section>
+        @if (prospect.Merged.Length > 0)
+        {
+            <section class="card" id="merged">
+                <h2>From other visits</h2>
+                <p>Head Office found that these Prospects are the same business, and merged them into this one.</p>
+                @foreach (MergedVisit visit in prospect.Merged)
+                {
+                    <div class="visit-notes">
+                        <strong>@visit.Text</strong>
+                        @if (visit.Rating is { } rating)
+                        {
+                            <p class="typed">Susceptibility: @rating.Susceptibility@(rating.Notes is null ? null : $". {rating.Notes}")</p>
+                        }
+                        @if (visit.Sells.Length > 0)
+                        {
+                            <p>What they sell:</p>
+                            <NoteList Notes="visit.Sells" />
+                        }
+                        @if (visit.Notes is not null)
+                        {
+                            <p class="typed">Notes: @visit.Notes</p>
+                        }
+                        @if (visit.Position is not null)
+                        {
+                            <p>Position: @visit.Position.Text</p>
+                        }
+                    </div>
+                }
+            </section>
+        }
         <p><a href="leads">See your Leads and Prospects</a></p>
     }
 }
@@ -64,4 +192,7 @@ else
     [Parameter] public Guid Id { get; set; }
 
     private Task ShowSavedAsync() => _heading.FocusAsync().AsTask();
+
+    private async Task UpdateAsync(OpenProspect prospect) =>
+        Navigation.NavigateTo((await Day.ProspectUpdates.OpenAsync(Day.Snapshot!, prospect)).Page);
 }

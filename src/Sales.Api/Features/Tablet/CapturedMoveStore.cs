@@ -163,7 +163,8 @@ internal sealed class CapturedMoveStore(
         else if (day is not null && state.Context.IsClosed)
             RaiseConflict(state, due, day, ScheduleConflictReason.Closed);
         else
-            (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber) = (day, state.CapturedAt, null);
+            (due.ScheduledOn, due.ScheduledAtUtc, due.SequenceNumber, due.SequencedAtUtc) =
+                (day, state.CapturedAt, null, null);
     }
 
     // Why the visit can't get the day, whichever day that is on the office's side.

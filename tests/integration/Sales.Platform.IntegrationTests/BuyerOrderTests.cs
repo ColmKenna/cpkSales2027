@@ -96,10 +96,21 @@ public sealed partial class BuyerOrderTests(StaffSite site) : IClassFixture<Staf
         Assert.Contains("Your order was not placed. The order, a price or an offer changed", repriced);
         Assert.Matches("2 at .1\\.25 each", repriced);
 
+        // Each problem is announced with the field or button that solves it.
+        string problem = $@"aria-describedby=""problem-{products[1]}""";
+        Assert.DoesNotContain(problem, repriced);
+        await db.CatalogItems.Where(i => i.Id == products[1])
+            .ExecuteUpdateAsync(i => i.SetProperty(p => p.MinimumQuantity, 5m));
+        string tooFew = await ReadAsync(buyer, Order(location));
+        Assert.Contains("Enter the quantity again.", tooFew);
+        Assert.Contains($@"id=""problem-{products[1]}""", tooFew);
+        Assert.Matches($@"<input[^>]* name=""quantity""[^>]* {problem} aria-invalid=""true""", tooFew);
+
         await db.CatalogItems.Where(i => i.Id == products[1])
             .ExecuteUpdateAsync(i => i.SetProperty(p => p.MarkedAs, ProductAvailability.Unavailable));
         await PlaceAsync(buyer, repriced, location);
         string blocked = await ReadAsync(buyer, Order(location));
+        Assert.Matches($@"<button[^>]* aria-label=""Remove {key} gel"" {problem}", blocked);
         Assert.Contains("Your order was not placed. A product can't be ordered now.", blocked);
         Assert.Contains("You can't order this now. Remove it to place your order.", blocked);
         Assert.DoesNotContain("Place order</button>", blocked);

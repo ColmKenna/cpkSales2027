@@ -50,9 +50,9 @@ public sealed class RemoveFromRangeModel(
         string name = "The product";
         if (!FromProduct)
         {
-            ApiCallResult<ProductDetailsDto> product = await ReadAccessAsync(
-                catalog.GetProductAsync(ProductId, cancellationToken));
-            name = product.Value?.Item.Name ?? name;
+            ApiCallResult<CatalogItemDto[]> product = await ReadAccessAsync(
+                catalog.GetProductsAsync([ProductId], cancellationToken));
+            name = product.Value?[0].Name ?? name;
         }
 
         StatusMessage = removed switch

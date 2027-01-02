@@ -24,6 +24,14 @@ internal static class ProductSearch
         return values;
     }
 
+    /// <summary>
+    ///     Says what a list leaves out until the rep narrows it, or returns null when nothing is outside the rep's Ranges.
+    /// </summary>
+    public static string? DescribeLeftOut(RepRangeDto[] ranges, bool isNarrowed) =>
+        !isNarrowed && ranges.Any(range => range.IsOutside)
+            ? "These are the products in your Ranges and those in no Range. Search, or choose a category or Range, to find any other."
+            : null;
+
     /// <summary>Says how many products a list has, or how many this page of it shows.</summary>
     public static string CountProducts(int count, string? next, bool hasCursor) =>
         hasCursor || next is not null ? $"Showing {count} products" : count == 1 ? "1 product" : $"{count} products";

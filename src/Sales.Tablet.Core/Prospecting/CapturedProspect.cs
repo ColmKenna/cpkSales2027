@@ -50,6 +50,22 @@ public sealed class CapturedProspect : CapturedWork
     [JsonIgnore] public override string Page => $"prospects/{Id}";
     [JsonIgnore] internal override string WebsitePage => $"rep/prospects/{ServerId}";
 
+    /// <summary>It goes after what the rep did with its Lead before they visited it.</summary>
+    [JsonIgnore] internal override object Queue => LeadId ?? Id;
+
+    /// <summary>The Prospect as the lists show it, once the rep has saved it.</summary>
+    internal OpenProspect ToOpen() => new(
+        Id, Name!.Trim(), Town!, DateOnly.FromDateTime(SavedAt!.Value.DateTime), new ProspectDetailsDto(null, null, null),
+        [
+            new ProspectRatingDto(
+                Susceptibility!, string.IsNullOrWhiteSpace(SusceptibilityNotes) ? null : SusceptibilityNotes.Trim(),
+                DateOnly.FromDateTime(SavedAt.Value.DateTime))
+        ],
+        [.. Sells.Select(note => note.Text!.Trim())], string.IsNullOrWhiteSpace(Notes) ? null : Notes.Trim(),
+        Position is { } read
+            ? new ProspectPositionDto(new PositionDto(read.Latitude, read.Longitude), read.AccuracyMetres)
+            : null);
+
     /// <summary>What keeps it from being saved, by the field that it is about. The rules are the website's.</summary>
     public Dictionary<string, string> FindProblems()
     {
@@ -118,6 +134,17 @@ public sealed class ProspectBook(WorkFiles<CapturedProspect> files, TimeProvider
             Notes = lead is null ? null : $"{lead.Description}\n{lead.Source}",
             Town = towns.Length == 1 ? towns[0] : null
         });
+    }
+
+    /// <summary>
+    ///     The Prospects that the rep can go on with, newest first: those in the snapshot, and those that they saved here
+    ///     since.
+    /// </summary>
+    internal IEnumerable<OpenProspect> FindOpen(RepSnapshot snapshot)
+    {
+        CapturedProspect[] added = [.. All.Where(prospect => prospect.IsAheadOf(snapshot))];
+        return added.Select(prospect => prospect.ToOpen())
+            .Concat(snapshot.Prospects.Where(prospect => !Array.Exists(added, own => own.Id == prospect.SubmissionId)));
     }
 
     /// <summary>The Prospect that a Lead became on this tablet, finished or not, or null.</summary>

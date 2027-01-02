@@ -73,25 +73,21 @@
         <input type="hidden" name="from" value="@PlannerModel.Iso(move.From)" />
         <input type="hidden" name="day" value="@PlannerModel.Iso(move.To)" />
         <fieldset class="choices">
-            <legend>Move your other visits in @move.Town.Name to @VisitDueDto.Name(move.To) too?</legend>
+            <legend>@move.Question</legend>
             <p>They are still on @VisitDueDto.Name(move.From).</p>
             <div class="options review">
                 @foreach (TownMoveVisit visit in move.Visits)
                 {
                     VisitStopDto id = visit.Location.Stop;
                     <label>
-                        <input type="checkbox" name="stops" value="@id" checked="@(visit.CanMove && visit.MissedDeadline is null)" disabled="@(!visit.CanMove)" />
+                        <input type="checkbox" name="stops" value="@id" checked="@visit.IsSuggested" disabled="@(!visit.CanMove)" />
                         <span>@visit.Location.Name@if (visit.Location.OneOff is { ReasonText: { } why })
                         {
                             <br /><small>@why</small>
                         }
-                        @if (visit.Problem is { } problem)
+                        @if (visit.DescribeNotice(planner.Today) is { } notice)
                         {
-                            <br /><small>@problem</small>
-                        }
-                        else if (visit.MissedDeadline is { } deadline)
-                        {
-                            <br /><small>@(deadline < planner.Today ? "Was due" : "Due") by @VisitDueDto.Format(deadline). The new day is after that.@(string.Concat(visit.LateFor.Select(campaign => $" {campaign.Name}{(campaign.ReasonText is { } reason ? $" ({reason})" : "")} is late then.")))</small>
+                            <br /><small>@notice</small>
                         }</span>
                     </label>
                     @if (visit is { CanMove: true, MissedDeadline: not null })
@@ -111,7 +107,7 @@
 <div class="planner" id="planner">
     <section class="card" aria-labelledby="week-heading">
         <h2 id="week-heading">@planner.WeekText</h2>
-        <p>Select a Location to choose its day<span id="drag-help" hidden>, or drag it onto a day</span>.@(planner.WorkingDay.TravelMinutes > 0 ? $" Each day's total has {DayLoad.Format(planner.WorkingDay.TravelMinutes)} of travel for every visit." : null)</p>
+        <p>Select a Location to choose its day<span id="drag-help" hidden>, or drag it onto a day</span>. @planner.WorkingDay.TravelText</p>
         <ol class="week" role="list">
             @foreach (DateOnly day in planner.Days)
             {
@@ -131,9 +127,9 @@
                     @if (planner.LoadOn(day) is { } load)
                     {
                         <p class="@(load.IsOver ? "notice" : null)">@load.Text</p>
-                        @if (load.WithoutDuration > 0)
+                        @if (load.WithoutDurationText is { } untimed)
                         {
-                            <p>@(load.WithoutDuration == 1 ? "1 visit has no duration, so only its travel counts." : $"{load.WithoutDuration} visits have no duration, so only their travel counts.")</p>
+                            <p>@untimed</p>
                         }
                     }
                     @if (planner.On(day).Any())

@@ -125,15 +125,33 @@ internal static class StockQuantityCalculator
         OrderingDbContext db,
         IReadOnlyCollection<int> orderIds,
         IReadOnlyCollection<Guid>? productIds,
+        CancellationToken cancellationToken) =>
+        orderIds.Count == 0
+            ? []
+            : await SumReleasedAsync(
+                db, db.AllocationReleaseLines.Where(line => orderIds.Contains(line.OrderId)), productIds, cancellationToken);
+
+    /// <summary>Does the same for the orders that a query finds.</summary>
+    public static Task<Dictionary<(int OrderId, Guid ProductId), decimal>> ReadReleasedAsync(
+        OrderingDbContext db,
+        IQueryable<LocationOrder> orders,
+        IReadOnlyCollection<Guid>? productIds,
+        CancellationToken cancellationToken) =>
+        SumReleasedAsync(
+            db,
+            db.AllocationReleaseLines.Where(line => orders.Any(order => order.Id == line.OrderId)),
+            productIds,
+            cancellationToken);
+
+    private static async Task<Dictionary<(int OrderId, Guid ProductId), decimal>> SumReleasedAsync(
+        OrderingDbContext db,
+        IQueryable<AllocationReleaseLine> lines,
+        IReadOnlyCollection<Guid>? productIds,
         CancellationToken cancellationToken)
     {
-        if (orderIds.Count == 0)
-            return [];
-
         var query =
-            from line in db.AllocationReleaseLines.AsNoTracking()
+            from line in lines.AsNoTracking()
             join release in db.AllocationReleases.AsNoTracking() on line.ReleaseId equals release.Id
-            where orderIds.Contains(line.OrderId)
             select new { line.OrderId, release.ProductId, line.ReleasedQuantity };
         if (productIds is { Count: > 0 })
             query = query.Where(x => productIds.Contains(x.ProductId));

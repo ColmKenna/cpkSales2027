@@ -26,18 +26,23 @@ internal sealed record SavedStockLine(
 /// <summary>
 ///     A competitor note on a saved call, or a note about what a prospect sells. Products has a null for each one that
 ///     the reader may not see. CategoryPath is from the top of the tree down, and null when Link is not a category or
-///     the reader may not see it.
+///     the reader may not see it. The same goes for Range.
 /// </summary>
 internal sealed record SavedCompetitorNote(
     int Number,
     string Text,
     CompetitorNoteLink Link,
     IReadOnlyList<SavedProduct?> Products,
-    IReadOnlyList<string>? CategoryPath);
+    IReadOnlyList<string>? CategoryPath,
+    SavedNoteRange? Range);
+
+/// <summary>A range that a saved note is linked to.</summary>
+/// <param name="IsArchived">Whether it is archived now. It was active when the rep chose it.</param>
+internal sealed record SavedNoteRange(string Name, bool IsArchived);
 
 /// <summary>A note as it is stored, before it is decided what the reader may see of its link.</summary>
 internal sealed record LinkedNote(
-    int Number, string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId);
+    int Number, string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId, int? RangeId);
 
 /// <summary>What a rep recorded on a call about a campaign.</summary>
 /// <param name="CompletedVisit">Whether the campaign's visit was made on this call. A correction keeps it that way.</param>
@@ -50,7 +55,45 @@ internal sealed record SavedOutcome(
 /// <param name="DecidedAt">When they decided it, in the reps' local time, or null.</param>
 /// <param name="Changes">The ranges to assign first, each group by name.</param>
 internal sealed record SavedRangeReview(
-    RangeProposalStatus Status, DateTimeOffset? DecidedAt, IReadOnlyList<SavedRangeChange> Changes);
+    RangeProposalStatus Status, DateTimeOffset? DecidedAt, IReadOnlyList<SavedRangeChange> Changes)
+{
+    /// <summary>Reads what each call asked for. A call that asked for nothing is left out.</summary>
+    /// <param name="nameable">The ranges that the reader may see.</param>
+    public static async Task<IReadOnlyDictionary<int, SavedRangeReview>> ReadByCallAsync(
+        OrderingDbContext db, IQueryable<ProductRange> nameable, int[] callIds, CancellationToken cancellationToken)
+    {
+        var proposals = await db.RangeProposals.AsNoTracking()
+            .Where(p => callIds.Contains(p.CallId))
+            .Select(p => new
+            {
+                p.CallId,
+                p.DecidedAtUtc,
+                Changes = p.Changes.Select(change => new
+                {
+                    change.RangeId,
+                    Name = nameable.Any(range => range.Id == change.RangeId) ? change.Range.Name : null,
+                    change.Kind,
+                    change.IsConfirmed,
+                    change.RejectionReason
+                }).ToList()
+            })
+            .ToListAsync(cancellationToken);
+        return proposals.ToDictionary(proposal => proposal.CallId, proposal => new SavedRangeReview(
+            RangeProposal.StatusOf([.. proposal.Changes.Select(change => change.IsConfirmed)]),
+            proposal.DecidedAtUtc is { } decidedAt ? BusinessCalendar.ToLocal(decidedAt) : null,
+            [
+                .. proposal.Changes
+                    .Select(change => new SavedRangeChange(change.RangeId, change.Name, change.Kind)
+                    {
+                        IsConfirmed = change.IsConfirmed,
+                        RejectionReason = change.Name is null ? null : change.RejectionReason
+                    })
+                    .OrderBy(change => change.Kind)
+                    .ThenBy(change => change.Name is null)
+                    .ThenBy(change => change.Name, StringComparer.OrdinalIgnoreCase)
+            ]));
+    }
+}
 
 /// <param name="Name">Null when the reader may not see the range.</param>
 internal sealed record SavedRangeChange(int RangeId, string? Name, RangeChangeKind Kind)
@@ -158,6 +201,11 @@ internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decim
     /// <summary>Reads an order's offers with their promotions, in the order in which those were created.</summary>
     public static Task<List<LocationOrderOffer>> ReadAsync(
         OrderingDbContext db, int orderId, CancellationToken cancellationToken) =>
+        ReadAsync(db, [orderId], cancellationToken);
+
+    /// <summary>The same for several orders together.</summary>
+    public static Task<List<LocationOrderOffer>> ReadAsync(
+        OrderingDbContext db, IReadOnlyCollection<int> orderIds, CancellationToken cancellationToken) =>
         db.LocationOrderOffers.AsNoTracking()
             .Include(offer => ((BuyXGetYPromotion)offer.Promotion).TriggerProduct)
             .Include(offer => ((BuyXGetYPromotion)offer.Promotion).TriggerRange)
@@ -168,7 +216,7 @@ internal sealed record SavedOffer(PromotionTerms? Terms, decimal Quantity, decim
             .Include(offer => ((MixAndMatchPromotion)offer.Promotion).Products).ThenInclude(product => product.Product)
             .Include(offer => offer.Matches)
             .AsSplitQuery()
-            .Where(offer => offer.OrderId == orderId)
+            .Where(offer => orderIds.Contains(offer.OrderId))
             .OrderBy(offer => offer.PromotionId)
             .ToListAsync(cancellationToken);
 }
@@ -326,7 +374,8 @@ internal sealed class SavedRecordStore(
                     note.Text,
                     note.Link,
                     note.Products.Select(product => product.ProductId).ToList(),
-                    note.CategoryId)).ToList()
+                    note.CategoryId,
+                    note.RangeId)).ToList()
             })
             .AsSplitQuery()
             .SingleOrDefaultAsync(cancellationToken);
@@ -352,7 +401,8 @@ internal sealed class SavedRecordStore(
             await products.DescribeNotesAsync(repId, call.Notes, cancellationToken),
             outcomes,
             await ReadOneOffAsync(call.OneOffVisitId, cancellationToken),
-            await ReadRangeReviewAsync(callId, repId, cancellationToken),
+            (await SavedRangeReview.ReadByCallAsync(db, products.NameableTo(repId), [callId], cancellationToken))
+                .GetValueOrDefault(callId),
             orders,
             call.FollowUpOfId is not null,
             Array.Find(links, link => link.Id == call.FollowUpOfId),
@@ -418,43 +468,6 @@ internal sealed class SavedRecordStore(
             .. linked.Select(c => new LinkedCall(
                 c.Id, c.Channel, BusinessCalendar.ToLocal(c.CapturedAtUtc), c.RepId == repId ? null : c.RepName))
         ];
-    }
-
-    private async Task<SavedRangeReview?> ReadRangeReviewAsync(
-        int callId, string repId, CancellationToken cancellationToken)
-    {
-        IQueryable<ProductRange> nameable = products.NameableTo(repId);
-        var proposal = await db.RangeProposals.AsNoTracking()
-            .Where(p => p.CallId == callId)
-            .Select(p => new
-            {
-                p.DecidedAtUtc,
-                Changes = p.Changes.Select(change => new
-                {
-                    change.RangeId,
-                    Name = nameable.Any(range => range.Id == change.RangeId) ? change.Range.Name : null,
-                    change.Kind,
-                    change.IsConfirmed,
-                    change.RejectionReason
-                }).ToList()
-            })
-            .SingleOrDefaultAsync(cancellationToken);
-        return proposal is null
-            ? null
-            : new SavedRangeReview(
-                RangeProposal.StatusOf([.. proposal.Changes.Select(change => change.IsConfirmed)]),
-                proposal.DecidedAtUtc is { } decidedAt ? BusinessCalendar.ToLocal(decidedAt) : null,
-                [
-                    .. proposal.Changes
-                        .Select(change => new SavedRangeChange(change.RangeId, change.Name, change.Kind)
-                        {
-                            IsConfirmed = change.IsConfirmed,
-                            RejectionReason = change.Name is null ? null : change.RejectionReason
-                        })
-                        .OrderBy(change => change.Kind)
-                        .ThenBy(change => change.Name is null)
-                        .ThenBy(change => change.Name, StringComparer.OrdinalIgnoreCase)
-                ]);
     }
 
     /// <summary>Reads a submitted order, or returns null when it is a draft or the rep may not see it.</summary>

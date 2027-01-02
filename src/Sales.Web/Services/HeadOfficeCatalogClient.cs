@@ -17,11 +17,18 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
         _sender.GetAfterAsync<CategoryPageDto>(
             categoryId is { } id ? CategoryPath(id) : CategoriesPath, afterSku, cancellationToken);
 
+    /// <param name="rangeId">The Range to put it in, or null for none. Answers 400 when that is not active any more.</param>
     public Task<ApiCallResult<CatalogItemDto>> AddProductAsync(
-        int categoryId, string sku, string name, decimal unitPrice, MeasureDto measure, CancellationToken cancellationToken) =>
+        int categoryId,
+        string sku,
+        string name,
+        decimal unitPrice,
+        MeasureDto measure,
+        int? rangeId,
+        CancellationToken cancellationToken) =>
         _sender.PostJsonAsync<CatalogItemDto>(
             $"{CategoryPath(categoryId)}/products",
-            new { sku, name, unitPrice, measure = new { measure.Unit, measure.Minimum, measure.Step } },
+            new { sku, name, unitPrice, measure = new { measure.Unit, measure.Minimum, measure.Step }, rangeId },
             cancellationToken);
 
     /// <param name="limit">The most products to list, or null for the usual page.</param>
@@ -46,6 +53,16 @@ public sealed class HeadOfficeCatalogClient(HttpClient httpClient, ILogger<HeadO
     public Task<ApiCallResult<ProductDetailsDto>> GetProductAsync(
         Guid productId, CancellationToken cancellationToken) =>
         _sender.GetAsync<ProductDetailsDto>($"{ProductsPath}/{productId}", cancellationToken);
+
+    /// <summary>Reads products in the order of their ids, without the details that only a product's own page shows.</summary>
+    /// <param name="productIds">1 to <see cref="PromotionRules.MaxMixProducts" />.</param>
+    internal Task<ApiCallResult<CatalogItemDto[]>> GetProductsAsync(
+        IEnumerable<Guid> productIds, CancellationToken cancellationToken) =>
+        _sender.GetAsync<CatalogItemDto[]>(
+            QueryHelpers.AddQueryString(
+                $"{ProductsPath}/summaries",
+                productIds.Select(id => KeyValuePair.Create("productId", (string?)id.ToString()))),
+            cancellationToken);
 
     public Task<ApiCallResult<CatalogItemDto>> ChangeBasePriceAsync(
         Guid productId, decimal price, decimal replacesPrice, CancellationToken cancellationToken) =>

@@ -2,12 +2,10 @@ using System.Net;
 using System.Text.Json;
 using AngleSharp.Dom;
 using Bunit;
-using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Sales.Tablet.Core.Day;
 using Sales.Tablet.Core.Visits;
 using Sales.Tablet.Core.Work;
-using App = Sales.Tablet.Core.App;
 
 namespace Sales.Tablet.UnitTests;
 
@@ -15,28 +13,11 @@ namespace Sales.Tablet.UnitTests;
 ///     Visits that a rep moves without a connection. It is Monday 28 December: Murphy's (1) is scheduled for today and due by
 ///     Saturday 2 January, and Harbour Chemist (2) has been overdue since Friday and needs a day.
 /// </summary>
-public sealed class OfflineVisitTests : IAsyncLifetime
+public sealed class OfflineVisitTests : TabletTestBase
 {
     private static readonly VisitStopDto Murphys = new(1), Harbour = new(2);
     private static readonly DateOnly Today = new(2026, 12, 28);
-    private readonly TestTablet _tablet = new();
-    private BunitContext _app = null!;
-    private IRenderedComponent<App> _screen = null!;
-
-    private TabletDay Day => _app.Services.GetRequiredService<TabletDay>();
     private MoveBook Moves => _app.Services.GetRequiredService<MoveBook>();
-
-    public ValueTask InitializeAsync()
-    {
-        Start();
-        return ValueTask.CompletedTask;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _app.DisposeAsync();
-        _tablet.Dispose();
-    }
 
     [Fact]
     public async Task Should_SendTheMoveAtTheNextSync_When_TheRepMovedAVisitOffline()
@@ -53,9 +34,7 @@ public sealed class OfflineVisitTests : IAsyncLifetime
         Assert.Contains("1 Visit move is not sent yet", _screen.Find("#unsent").TextContent);
 
         // It is still there after the app was closed.
-        await _app.DisposeAsync();
-        Start();
-        _screen.WaitForElement("#today");
+        await RestartAsync("#today");
         Assert.Equal([new DateOnly(2026, 12, 30)], DaysOf(Murphys));
         CapturedMove move = Assert.Single(Moves.Unsent);
 
@@ -158,7 +137,7 @@ public sealed class OfflineVisitTests : IAsyncLifetime
         Assert.Contains("has a day", _screen.Find("#no-day").TextContent);
         Assert.Equal((null, Today), (Moves.All.Single().From, Moves.All.Single().Day!.Value));
         await GoAsync("");
-        Assert.Contains("Harbour Chemist", _screen.Find("#added").TextContent);
+        Assert.Contains("Harbour Chemist", _screen.Find("#today").TextContent);
         Assert.Contains("Scheduled for Monday 28 December", _screen.Find("#upcoming").TextContent);
     }
 
@@ -310,23 +289,111 @@ public sealed class OfflineVisitTests : IAsyncLifetime
         Assert.Contains("Moved to Tuesday 29 December", _screen.Find("#today").TextContent);
     }
 
-    private DateOnly[] DaysOf(VisitStopDto stop) => [.. Day.Planner!.Locations.Single(row => row.Stop == stop).Days];
-
-    private void Start()
+    /// <summary>
+    ///     Three more visits are on today in Murphy's town: one that is overdue since Friday, one that is not on the tablet
+    ///     and one at a Location that is closed until Wednesday.
+    /// </summary>
+    [Fact]
+    public async Task Should_MoveTheRestOfTheTown_When_TheRepMovesOneOfItsVisits()
     {
-        _app = _tablet.Start();
-        _screen = _app.Render<App>();
-        _screen.WaitForState(() => Day.State != DayState.Starting);
+        VisitStopDto mill = new(3), closed = new(4), elsewhere = new(5);
+        _tablet.Day = rep =>
+        {
+            RepSnapshot day = Days.Of(rep, _tablet.Clock.GetUtcNow());
+            PlannedLocationDto murphys = day.Planner.Locations.Single(row => row.Stop == Murphys);
+            TownDto town = murphys.Location.Town;
+            return day.Plan(planner =>
+            [
+                murphys,
+                OnToday(Days.Stop(2, "Harbour Chemist", "Byrne Ltd", town, null), 62) with
+                {
+                    Visits = [murphys.Visits[0] with { Id = 62, StartsOn = new(2026, 12, 1), EndsOn = new(2026, 12, 25) }]
+                },
+                OnToday(Days.Stop(3, "Old Mill Stores", "Murphy Group", town, null), 63),
+                OnToday(Days.Stop(4, "Keogh's", "Murphy Group", town, null), 64) with
+                {
+                    Closure = new ClosedDaysDto(new(2026, 12, 28), new(2026, 12, 30))
+                },
+                OnToday(Days.Stop(5, "Gone Stores", "Murphy Group", town, null), 65)
+            ]) with { Locations = [.. day.Locations, day.Locations[0] with { Match = day.Locations[0].Match with { Id = 4, Name = "Keogh's" } }] };
+
+            PlannedLocationDto OnToday(PlannedLocationDto stop, int visit) =>
+                stop with { Visits = [murphys.Visits[0] with { Id = visit }] };
+        };
+        await GoOfflineAsync();
+        await GoAsync("planner");
+
+        // Only moving from one day to another offers it.
+        await ClickAsync("Take off this day", "Take off this day: Murphy's Pharmacy");
+        Assert.Empty(_screen.FindAll("#town-move"));
+        await MoveAsync(Murphys, "2026-12-28");
+        Assert.Empty(_screen.FindAll("#town-move"));
+
+        await MoveAsync(Murphys, "2026-12-29");
+        Assert.Contains("Move your other visits in Rathdrum to Tuesday 29 December too?", _screen.Find("#town-move legend").TextContent);
+        Assert.Contains("They are still on Monday 28 December.", _screen.Find("#town-move").TextContent);
+        Assert.Equal(
+            [("Harbour Chemist", false, false), ("Keogh's", false, true), ("Old Mill Stores", true, false)],
+            _screen.FindAll("#town-move label").Select(label =>
+            {
+                IElement tick = label.QuerySelector("input")!;
+                return (label.QuerySelector("span")!.FirstChild!.TextContent.Trim(), tick.HasAttribute("checked"), tick.HasAttribute("disabled"));
+            }).Order());
+        Assert.Contains("Was due by Fri 25 Dec 2026. The new day is after that.", _screen.Find("#town-move").TextContent);
+
+        // The offer goes when the rep leaves them, and comes again with the next move. The late one goes only once it is ticked.
+        await ClickAsync("Leave them");
+        Assert.Empty(_screen.FindAll("#town-move"));
+        Assert.Contains("Murphy's Pharmacy is on Tuesday 29 December now.", _screen.Find(".alert-success[role=status]").TextContent);
+        Assert.Single(Moves.All);
+        await MoveAsync(Murphys, "2026-12-28");
+        await MoveAsync(Murphys, "2026-12-29");
+        await _screen.FindAll("#town-move label").Single(label => label.TextContent.Contains("Harbour")).QuerySelector("input")!.ChangeAsync(true);
+        await _screen.Find("#town-move").SubmitAsync();
+
+        Assert.Contains("2 more visits are scheduled for Tuesday 29 December.", _screen.Find(".alert-success[role=status]").TextContent);
+        Assert.Empty(_screen.FindAll("#town-move"));
+        DateOnly tuesday = new(2026, 12, 29);
+        Assert.Equal(
+            [[tuesday], [tuesday], [tuesday], [Today], [Today]],
+            new[] { Murphys, Harbour, mill, closed, elsewhere }.Select(DaysOf));
+        Assert.Equal([61, 62, 63], Moves.Unsent.Select(move => move.Visits.Single().Id).Order());
+        Assert.All(Moves.Unsent, move => Assert.Equal((Today, tuesday), (move.From!.Value, move.Day!.Value)));
     }
+
+    [Fact]
+    public async Task Should_SayThatTheRestDidNotMove_When_TheTabletIsFull()
+    {
+        _tablet.Day = rep => Days.Of(rep, _tablet.Clock.GetUtcNow()).Plan(planner =>
+        [
+            planner.Locations[1],
+            planner.Locations[1] with
+            {
+                Location = new LocationDto(3, "Old Mill Stores", planner.Locations[1].Location.Town),
+                Visits = [planner.Locations[1].Visits[0] with { Id = 63 }]
+            }
+        ]);
+        await GoOfflineAsync();
+        await GoAsync("planner");
+        await MoveAsync(Murphys, "2026-12-29");
+        _tablet.FillUp("moves");
+
+        await _screen.Find("#town-move").SubmitAsync();
+
+        Assert.Equal(
+            "No other visits were moved. 1 could not be saved. The tablet may be full. Free some space and move the ticked visits again.",
+            _screen.Find("#town-move [role=alert]").TextContent);
+        Assert.Equal([Today], DaysOf(new VisitStopDto(3)));
+        Assert.True(_screen.Find("#town-move input").HasAttribute("checked"));
+    }
+
+    private DateOnly[] DaysOf(VisitStopDto stop) => [.. Day.Planner!.Locations.Single(row => row.Stop == stop).Days];
 
     private async Task GoOfflineAsync()
     {
         await ClickAsync("Sign in");
         _tablet.IsOnline = false;
     }
-
-    private Task GoAsync(string address) =>
-        _screen.InvokeAsync(() => _app.Services.GetRequiredService<NavigationManager>().NavigateTo(address));
 
     private IElement Form(VisitStopDto stop)
     {
@@ -340,11 +407,5 @@ public sealed class OfflineVisitTests : IAsyncLifetime
     {
         await Form(stop).QuerySelector("select")!.ChangeAsync(day);
         await Form(stop).SubmitAsync();
-    }
-
-    private Task ClickAsync(string text)
-    {
-        _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
-        return _screen.FindAll("button").First(button => button.TextContent.Trim() == text).ClickAsync();
     }
 }

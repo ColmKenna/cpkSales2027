@@ -146,7 +146,7 @@ public sealed class GapListsModel(HeadOfficeCustomerClient api, ManagerClient ma
 
         // It belongs to nobody, so one location moves from no rep. Anything else means that it has a rep by now.
         ApiCallResult<AssignedPlaceDto> result = await ReadAccessAsync(manager.AssignTerritoryAsync(
-            LocationLevel, locationId, RepId, [new ExpectedMoveDto(null, 1)], cancellationToken));
+            LocationLevel, locationId, RepId, [new ExpectedMoveDto(null, 1)], visits: null, cancellationToken));
         return result.StatusCode switch
         {
             HttpStatusCode.Conflict => await RefuseAsync(

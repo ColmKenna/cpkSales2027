@@ -61,38 +61,45 @@ internal sealed class ChainStore(
             return null;
 
         IReadOnlyList<ChainBranch> branches = await ReadBranchesAsync(masterLocationId, repId, cancellationToken);
+        int[] masterIds = [masterLocationId];
         return new Chain(
             calendar.Today,
             branches,
             count - branches.Count,
-            await ReadAgreedAsync(masterLocationId, repId, cancellationToken),
-            await ReadProposalsAsync(masterLocationId, repId, cancellationToken),
+            [.. (await ReadAgreedByMasterAsync(masterIds, repId, cancellationToken))[masterLocationId]],
+            [.. (await ReadProposalsByMasterAsync(masterIds, repId, cancellationToken))[masterLocationId]],
             await db.MultiBranchOrders.AnyAsync(
                 order => order.MasterLocationId == masterLocationId && order.RepId == repId, cancellationToken),
-            await ReadOrdersAsync(masterLocationId, repId, cancellationToken));
+            [.. (await ReadOrdersByMasterAsync(masterIds, repId, cancellationToken))[masterLocationId]]);
     }
 
-    private Task<List<ChainOrder>> ReadOrdersAsync(
-        int masterLocationId, string repId, CancellationToken cancellationToken)
+    /// <summary>Reads the <see cref="Chain.Orders" /> of each Master Location.</summary>
+    public async Task<ILookup<int, ChainOrder>> ReadOrdersByMasterAsync(
+        int[] masterIds, string repId, CancellationToken cancellationToken)
     {
         IQueryable<LocationOrder> draftable = db.LocationOrders.DraftableAt(coverage.AssignedTo(repId));
-        return db.LocationOrders.AsNoTracking()
-            .Where(order => order.OrderedById == masterLocationId && order.RepId == repId &&
+        var rows = await db.LocationOrders.AsNoTracking()
+            .Where(order => order.OrderedById != null && masterIds.Contains(order.OrderedById.Value) && order.RepId == repId &&
                 (order.State == LocationOrderState.Draft ||
                  order.State == LocationOrderState.Pending ||
                  order.State == LocationOrderState.Held))
             .OrderBy(order => order.State)
             .ThenBy(order => order.Location.NormalizedName)
             .ThenBy(order => order.Id)
-            .Select(order => new ChainOrder(
-                order.LocationId,
-                order.Location.Name,
-                order.Location.Town.Name,
-                new RecordedOrder(order.Id, order.State, order.Despatched)
-                {
-                    CanDraftForChain = draftable.Any(o => o.Id == order.Id)
-                }))
+            .Select(order => new
+            {
+                MasterId = order.OrderedById!.Value,
+                Order = new ChainOrder(
+                    order.LocationId,
+                    order.Location.Name,
+                    order.Location.Town.Name,
+                    new RecordedOrder(order.Id, order.State, order.Despatched)
+                    {
+                        CanDraftForChain = draftable.Any(o => o.Id == order.Id)
+                    })
+            })
             .ToListAsync(cancellationToken);
+        return rows.ToLookup(row => row.MasterId, row => row.Order);
     }
 
     /// <summary>
@@ -154,19 +161,21 @@ internal sealed class ChainStore(
         });
     }
 
-    private async Task<IReadOnlyList<ChainRange>> ReadAgreedAsync(
-        int masterLocationId, string repId, CancellationToken cancellationToken)
+    /// <summary>Reads the <see cref="Chain.AgreedRanges" /> of each Master Location.</summary>
+    public async Task<ILookup<int, ChainRange>> ReadAgreedByMasterAsync(
+        int[] masterIds, string repId, CancellationToken cancellationToken)
     {
         IQueryable<CatalogItem> visible = products.VisibleTo(repId);
         IQueryable<ProductRange> ranges = products.NameableTo(repId);
         var rows = await db.AgreedRanges.AsNoTracking()
-            .Where(agreed => agreed.MasterLocationId == masterLocationId &&
+            .Where(agreed => masterIds.Contains(agreed.MasterLocationId) &&
                 ranges.Any(range => range.Id == agreed.RangeId))
             .OrderBy(agreed => agreed.AgreedAtUtc)
             .ThenBy(agreed => agreed.Range.NormalizedName)
             .ThenBy(agreed => agreed.RangeId)
             .Select(agreed => new
             {
+                agreed.MasterLocationId,
                 agreed.RangeId,
                 agreed.Range.Name,
                 agreed.Range.IsArchived,
@@ -174,24 +183,23 @@ internal sealed class ChainStore(
                 agreed.AgreedAtUtc
             })
             .ToListAsync(cancellationToken);
-        return
-        [
-            .. rows.Select(row => new ChainRange(
-                row.RangeId, row.Name, row.IsArchived, row.ProductCount, BusinessCalendar.ToLocal(row.AgreedAtUtc)))
-        ];
+        return rows.ToLookup(row => row.MasterLocationId, row => new ChainRange(
+            row.RangeId, row.Name, row.IsArchived, row.ProductCount, BusinessCalendar.ToLocal(row.AgreedAtUtc)));
     }
 
-    private async Task<IReadOnlyList<OpenRangeProposal>> ReadProposalsAsync(
-        int masterLocationId, string repId, CancellationToken cancellationToken)
+    /// <summary>Reads the <see cref="Chain.Proposals" /> of each Master Location.</summary>
+    public async Task<ILookup<int, OpenRangeProposal>> ReadProposalsByMasterAsync(
+        int[] masterIds, string repId, CancellationToken cancellationToken)
     {
         IQueryable<ProductRange> ranges = products.NameableTo(repId);
         var rows = await db.RangeProposals.AsNoTracking()
-            .Where(proposal => proposal.Call.LocationId == masterLocationId && proposal.DecidedAtUtc == null)
+            .Where(proposal => masterIds.Contains(proposal.Call.LocationId) && proposal.DecidedAtUtc == null)
             .OrderBy(proposal => proposal.Call.CapturedAtUtc)
             .ThenBy(proposal => proposal.Id)
             .Select(proposal => new
             {
                 proposal.Id,
+                proposal.Call.LocationId,
                 proposal.Call.CapturedAtUtc,
                 proposal.Call.RepId,
                 RepName = proposal.Call.Rep.Name,
@@ -203,14 +211,11 @@ internal sealed class ChainStore(
                     .ToList()
             })
             .ToListAsync(cancellationToken);
-        return
-        [
-            .. rows.Where(row => row.Changes.Count > 0).Select(row => new OpenRangeProposal(
-                row.Id,
-                BusinessCalendar.ToLocal(row.CapturedAtUtc),
-                row.RepId == repId ? null : row.RepName,
-                [.. row.Changes.Where(change => change.Kind == RangeChangeKind.Assign).Select(change => change.Name)],
-                [.. row.Changes.Where(change => change.Kind == RangeChangeKind.Remove).Select(change => change.Name)]))
-        ];
+        return rows.Where(row => row.Changes.Count > 0).ToLookup(row => row.LocationId, row => new OpenRangeProposal(
+            row.Id,
+            BusinessCalendar.ToLocal(row.CapturedAtUtc),
+            row.RepId == repId ? null : row.RepName,
+            [.. row.Changes.Where(change => change.Kind == RangeChangeKind.Assign).Select(change => change.Name)],
+            [.. row.Changes.Where(change => change.Kind == RangeChangeKind.Remove).Select(change => change.Name)]));
     }
 }

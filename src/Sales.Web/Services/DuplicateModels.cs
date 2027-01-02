@@ -1,15 +1,4 @@
-using System.Globalization;
-
 namespace Sales.Web.Services;
-
-/// <summary>What Head Office can decide about a Prospect that is likely a duplicate.</summary>
-internal static class DuplicateOutcomes
-{
-    public const string KeptWithRep = "KeptWithRep";
-    public const string HandedOver = "HandedOver";
-    public const string Merged = "Merged";
-    public const string New = "New";
-}
 
 /// <summary>When a Location ordered.</summary>
 /// <param name="UsualGapDays">Null when it ordered too rarely to tell.</param>
@@ -20,7 +9,7 @@ public sealed record OrderingPatternDto(DateOnly? LastOrderedOn, int? UsualGapDa
         : $"Last order {Format(last)}" +
         (UsualGapDays is { } days ? $" · previously ordered roughly every {DescribeGap(days)}" : " · too few Orders to see a pattern");
 
-    internal static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+    internal static string Format(DateOnly day) => ProspectOutcomeDto.Format(day);
 
     private static string DescribeGap(int days)
     {
@@ -77,11 +66,12 @@ public sealed record ComparedProspectDto(
 }
 
 /// <summary>A Location that the Prospect is likely to be.</summary>
+/// <param name="Address">Null while Head Office has not entered it.</param>
 /// <param name="OwnerId">The rep who has it, or null when nobody does.</param>
 /// <param name="IsOwnedByProspectsRep">Whether that is who saved the Prospect.</param>
 public sealed record LocationMatchDto(
-    int MatchId, CustomerDto Customer, LocationDto Location, string? LocationType, string? MainContact, string? OwnerId,
-    string? OwnerName, bool IsOwnedByProspectsRep, OrderingPatternDto Orders, bool CanKeep, bool CanHandOver);
+    int MatchId, CustomerDto Customer, LocationDto Location, string? Address, string? LocationType, string? MainContact,
+    string? OwnerId, string? OwnerName, bool IsOwnedByProspectsRep, OrderingPatternDto Orders, bool CanKeep, bool CanHandOver);
 
 public sealed record ProspectMatchDto(int MatchId, ComparedProspectDto Prospect);
 
@@ -108,28 +98,3 @@ public sealed record DuplicateReviewDto(
 /// <param name="KeptProspectId">Which of two merged Prospects goes on.</param>
 public sealed record DuplicateDecisionDto(
     string Outcome, int[] SeenMatchIds, int? MatchId = null, string? OwnerId = null, int? KeptProspectId = null);
-
-/// <summary>How Head Office closed a Prospect as a duplicate.</summary>
-/// <param name="RepName">Who has the Location that was kept, or the Prospect that goes on.</param>
-/// <param name="IsOwn">Whether that is the rep who saved this Prospect.</param>
-/// <param name="Location">Null when the reader may not know which one it is.</param>
-/// <param name="LastOrderedOn">When a Location that was handed over last ordered before that.</param>
-public sealed record ProspectOutcomeDto(
-    string Outcome, DateOnly DecidedOn, string? RepName, bool IsOwn, CustomerDto? Customer, LocationDto? Location,
-    DateOnly? LastOrderedOn, ProspectDto? MergedInto)
-{
-    /// <summary>What the rep reads, such as "Already covered by Aoife Byrne".</summary>
-    public string Text => Outcome switch
-    {
-        DuplicateOutcomes.HandedOver => "Already a customer — now assigned to you" +
-            (LastOrderedOn is { } last ? $", last ordered {OrderingPatternDto.Format(last)}" : null),
-        DuplicateOutcomes.Merged => IsOwn
-            ? $"Merged into your other Prospect, {MergedInto?.Name}, which has these notes too"
-            : $"Merged into the Prospect of {RepName ?? "another rep"}, who has your notes too",
-        _ => IsOwn ? "Already your customer"
-            : RepName is null ? "Already a customer, without a rep"
-            : $"Already covered by {RepName}"
-    };
-
-    public string DecidedText => $"Decided by Head Office on {OrderingPatternDto.Format(DecidedOn)}";
-}

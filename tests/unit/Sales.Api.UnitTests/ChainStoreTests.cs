@@ -205,6 +205,49 @@ public sealed class ChainStoreTests : OrderingTestBase
             });
     }
 
+    [Fact]
+    public async Task Should_KeepTheChainsApart_When_SeveralAreReadAtOnce()
+    {
+        int other = await AddLocationAsync("Other head office", null);
+        int[] masters = [_master, other];
+        ProductRange everyday = Range("Everyday", false), summer = Range("Summer", false);
+        await _db.SaveChangesAsync();
+        var products = new RepProductStore(_db, _clock);
+        var chains = new ChainStore(_db, _coverage, products, new BusinessCalendar(_clock));
+        foreach ((int master, ProductRange agreed, ProductRange proposed) in
+                 new[] { (_master, everyday, summer), (other, summer, everyday) })
+        {
+            int branch = await AddLocationAsync($"Branch of {master}", master);
+            _db.AgreedRanges.Add(new AgreedRange { MasterLocationId = master, RangeId = agreed.Id, AgreedAtUtc = Now });
+            _db.RangeProposals.Add(new RangeProposal
+            {
+                CallId = 0,
+                Call = new Call
+                {
+                    SubmissionId = Guid.NewGuid(), LocationId = master, RepId = Colm, Channel = CallChannel.Phone, CapturedAtUtc = Now
+                },
+                Changes = [new ProposedRangeChange { RangeId = proposed.Id, Kind = RangeChangeKind.Assign }]
+            });
+            foreach (LocationOrderState state in new[] { LocationOrderState.Draft, LocationOrderState.Accepted })
+                _db.LocationOrders.Add(new LocationOrder
+                {
+                    SubmissionId = Guid.NewGuid(), LocationId = branch, RepId = Colm, OrderedById = master, State = state,
+                    CapturedAtUtc = Now
+                });
+        }
+        await _db.SaveChangesAsync();
+
+        var agreedOf = await chains.ReadAgreedByMasterAsync(masters, Colm, TestContext.Current.CancellationToken);
+        var proposalsOf = await chains.ReadProposalsByMasterAsync(masters, Colm, TestContext.Current.CancellationToken);
+        var ordersOf = await chains.ReadOrdersByMasterAsync(masters, Colm, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["Everyday", "Summer"], masters.Select(master => Assert.Single(agreedOf[master]).Name));
+        Assert.Equal(["Summer", "Everyday"], masters.Select(master => Assert.Single(Assert.Single(proposalsOf[master]).Assign)));
+        Assert.Equal(
+            masters.Select(master => ($"Branch of {master}", LocationOrderState.Draft)),
+            masters.Select(master => Assert.Single(ordersOf[master])).Select(row => (row.Branch, row.Order.State)));
+    }
+
     private async Task<Chain> ReadChainAsync() => (await _locations.FindAsync(_master, Colm))!.Chain!;
 
     private ProductRange Range(string name, bool isArchived, params Guid[] products)

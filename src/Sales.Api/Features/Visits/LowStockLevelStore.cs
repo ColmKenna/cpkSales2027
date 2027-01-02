@@ -33,7 +33,7 @@ internal sealed class LowStockLevelStore(
         return
         [
             .. (await setups.ReadThresholdsAsync(locationId, visible, cancellationToken))
-                .Select(applied => new LowStockLevel(applied.ProductId, applied.Threshold.Value, applied.Unit))
+                .Select(applied => new LowStockLevel(applied.ProductId, applied.Threshold, applied.Unit))
         ];
     }
 }

@@ -34,6 +34,11 @@
     </form>
     @if (Model.Towns is { Items.Length: 0 })
     {
+        @* The town that was chosen can be gone from the search by now, and the form that shows its problem with it. *@
+        @if (ViewData.ModelState[nameof(Model.TownId)]?.Errors is [var problem, ..])
+        {
+            <div class="alert alert-error" role="alert">@problem.ErrorMessage</div>
+        }
         <p role="status">
             No active town starts with “@Model.Town”. Check the spelling, or
             <a asp-page="./Geography">add or un-archive the town</a> first.
@@ -79,7 +84,7 @@
     }
     else
     {
-        <p>Open a location to manage its type, Location Profiles, Master Location and contacts.</p>
+        <p>Open a location to manage its address, type, Location Profiles, Master Location and contacts.</p>
         <partial name="_DataTable" model='new DataTableModel(
             "Locations",
             ["Location", "Town", "County", "Region"],

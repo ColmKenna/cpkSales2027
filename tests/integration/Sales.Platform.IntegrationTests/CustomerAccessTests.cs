@@ -33,6 +33,9 @@ public sealed class CustomerAccessTests(StaffSite site) : IClassFixture<StaffSit
         using var outsider = site.Api(site.CreateAccount([StaffRoles.Rep]));
         await AssertStatusAsync(direct ? HttpStatusCode.Forbidden : HttpStatusCode.NotFound,
             outsider.PostAsJsonAsync("/api/v1/staff" + path, new { contactId = id, email }));
+        string refused = await PostPageAsync(browser, path, form, ("contactId", id.ToString()), ("email", "mary"));
+        Assert.Contains(@"id=""setup-problem"">Enter one valid email address.", refused);
+        Assert.Matches($@"<input id=""email-{id}""[^>]* aria-describedby=""setup-problem"" aria-invalid=""true""", refused);
         await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, path, form,
             ("contactId", id.ToString()), ("email", email)));
         Assert.True(site.Mail.Messages.TryDequeue(out var message));

@@ -60,6 +60,26 @@ internal sealed class DuplicateMatch
 internal static class DuplicateMatches
 {
     /// <summary>
+    ///     Asks about the open prospects in a location's town that have its new address, unless they were compared with it
+    ///     before.
+    /// </summary>
+    public static async Task AddSameAddressAsync(
+        this OrderingDbContext db, Location location, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (location.Address is not { } address)
+            return;
+
+        var prospects = await db.Prospects
+            .Where(p => p.TownId == location.TownId && p.Outcome == null && p.ConvertedAtUtc == null && p.Address != null &&
+                !db.DuplicateMatches.Any(match => match.ProspectId == p.Id && match.LocationId == location.Id))
+            .Select(p => new { p.Id, Address = p.Address!, Town = p.Town.Name, County = p.Town.County.Name })
+            .ToListAsync(cancellationToken);
+        db.DuplicateMatches.AddRange(prospects
+            .Where(p => BusinessAddresses.AreAlike(address, p.Address, p.Town, p.County))
+            .Select(p => new DuplicateMatch { ProspectId = p.Id, LocationId = location.Id, FoundAtUtc = now }));
+    }
+
+    /// <summary>
     ///     Asks what was still to decide about a prospect that was closed or became a customer about what goes on instead,
     ///     which is a prospect or a location. A question that was asked about those two before is not asked again. Whether a
     ///     prospect that became a customer is another location stays a question about that prospect.

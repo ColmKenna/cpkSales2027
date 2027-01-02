@@ -1,0 +1,121 @@
+@* What belongs to a Master Location: the Orders that the rep took there for its branches, the branches, and what the chain agreed to stock. As on the website's Location page. It shows nothing at any other Location. *@
+@inherits DayView
+
+@if (Day.FindChain(Location) is { } chain)
+{
+    CapturedCall[] proposing = [.. Day.Calls.All.Where(call => call.ProposedRangeIds.Count > 0 && call.IsAt(Location) && call.IsAheadOf(Day.Snapshot!)).Reverse()];
+    @if (chain.Orders.Length > 0)
+    {
+        <section class="card" id="branch-orders">
+            <h2>Your Orders for branches (@chain.Orders.Length)</h2>
+            <p>As at your last Sync. They leave this list when they are accepted at the order cut-off. Change, submit or delete them on the website.</p>
+            <ul class="products" role="list">
+                @foreach (ChainOrderDto row in chain.Orders)
+                {
+                    string? action = row.Order.DescribeAction(canDraft: false);
+                    string text = $"{action ?? "View"} on website";
+                    <li @key="row.Order.Id">
+                        <div>
+                            <h3>@row.Branch, @row.Town</h3>
+                            <p>Order @row.Order.Id: <strong>@row.Order.StateName</strong></p>
+                        </div>
+                        <div class="actions">
+                            <WebsiteButton Text="@text" Label="@($"{text}: Order {row.Order.Id} for {row.Branch}")"
+                                           Page="@($"rep/locations/{row.BranchId}/orders/{row.Order.Id}{(action is null ? "/details" : "?tab=review")}")" />
+                        </div>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+    <section class="card" id="branches">
+        <h2>Branches (@chain.Branches.Length)</h2>
+        @if (chain.Branches.Length > 0)
+        {
+            <ul class="listed" role="list">
+                @foreach (ChainBranchDto branch in chain.Branches)
+                {
+                    <li @key="branch.Id">
+                        <strong><LocationLink Id="branch.Id" Name="@($"{branch.Name}, {branch.Town}")" /></strong>
+                        <span>@branch.RepText</span>
+                        @if (branch.DescribeClosure(Day.Today) is { } closed)
+                        {
+                            <span class="notice">@closed</span>
+                        }
+                    </li>
+                }
+            </ul>
+            @if (chain.Branches.Any(branch => Day.Snapshot!.FindLocation(branch.Id) is null))
+            {
+                <p>You can open only the branches that you work at.</p>
+            }
+        }
+        @if (ChainBranchDto.DescribeClosed(chain.ClosedBranches) is { } left)
+        {
+            <p>@left</p>
+        }
+    </section>
+    @if (chain.AllAgreedRanges is { } agreed)
+    {
+        <section class="card" id="agreed-ranges">
+            <h2>Agreed Ranges</h2>
+            @if (agreed.Length == 0)
+            {
+                <p>No Ranges are agreed for this chain yet.</p>
+            }
+            else
+            {
+                <ul class="listed" role="list">
+                    @foreach (ChainRangeDto range in agreed)
+                    {
+                        <li>
+                            <strong>@range.Name@(range.IsArchived ? " (archived)" : null)</strong>
+                            <span>@range.Text</span>
+                        </li>
+                    }
+                </ul>
+            }
+            @if (chain.Proposals.Length + proposing.Length > 0)
+            {
+                <h3>Waiting for Head Office</h3>
+                <ul class="listed" role="list">
+                    @foreach (OpenRangeProposalDto proposal in chain.Proposals)
+                    {
+                        <li>@Changes(proposal)</li>
+                    }
+                    @foreach (CapturedCall call in proposing)
+                    {
+                        <li>
+                            @Changes(Propose(call))
+                            <span>On your <a href="@call.Page">@call.Title</a>: @call.StateText</span>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public SnapshotLocation Location { get; set; } = null!;
+
+    private static RenderFragment Changes(OpenRangeProposalDto proposal) =>
+        @<text>
+            <strong>@proposal.ProposedText</strong>
+            @if (proposal.Assign.Length > 0)
+            {
+                <span>Add: @string.Join(", ", proposal.Assign)</span>
+            }
+            @if (proposal.Remove.Length > 0)
+            {
+                <span>Remove: @string.Join(", ", proposal.Remove)</span>
+            }
+        </text>;
+
+    private static OpenRangeProposalDto Propose(CapturedCall call) => new(
+        0,
+        call.SavedAt!.Value,
+        null,
+        [.. call.ProposedRanges.Where(range => !range.IsAgreed).Select(range => range.Name)],
+        [.. call.ProposedRanges.Where(range => range.IsAgreed).Select(range => range.Name)]);
+}

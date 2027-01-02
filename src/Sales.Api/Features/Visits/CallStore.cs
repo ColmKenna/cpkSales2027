@@ -13,25 +13,36 @@ internal sealed record StockEntry(
     Guid ProductId, decimal? Count, bool IsLow, UnitOfMeasure Unit = UnitOfMeasure.Each);
 
 /// <summary>How much of a product the location orders. Unit is what the rep saw the product in.</summary>
-internal sealed record OrderEntry(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each);
+internal sealed record OrderEntry(Guid ProductId, decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each)
+{
+    /// <summary>Says what is wrong with the lines that a request has for one order, or null when nothing is.</summary>
+    public static string? FindProblem(IReadOnlyList<OrderEntry> lines) =>
+        lines.Any(line => line is null) ? "Leave out empty lines."
+        : lines.DistinctBy(line => line.ProductId).Count() != lines.Count ? "Enter each product once."
+        : lines.Any(line => !Enum.IsDefined(line.Unit) || !ProductMeasure.AnyIn(line.Unit).Allows(line.Quantity))
+            ? $"Enter a quantity up to {CallLimits.MaxOrderQuantity}, in whole numbers for Each."
+        : null;
+}
 
 /// <summary>Says that the location orders one product instead of another. See <see cref="OrderReplacement" />.</summary>
 internal readonly record struct ReplacedProduct(Guid ProductId, Guid ReplacementId);
 
 /// <summary>
 ///     A competitor note on a submitted call. ProductIds has products only when Link says so, and the same goes for
-///     CategoryId.
+///     CategoryId and RangeId.
 /// </summary>
 internal sealed record CompetitorNoteEntry(
-    string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId)
+    string Text, CompetitorNoteLink Link, IReadOnlyList<Guid> ProductIds, int? CategoryId, int? RangeId = null)
 {
     /// <summary>Whether a saved note says the same.</summary>
     public bool IsSavedAs(CompetitorNote note) =>
-        IsSavedAs(note.Text, note.Link, note.Products.Select(product => product.ProductId), note.CategoryId);
+        IsSavedAs(note.Text, note.Link, note.Products.Select(product => product.ProductId), note.CategoryId, note.RangeId);
 
     /// <summary>Whether a saved note with these values says the same.</summary>
-    public bool IsSavedAs(string text, CompetitorNoteLink link, IEnumerable<Guid> productIds, int? categoryId) =>
-        (Text, Link, CategoryId) == (text, link, categoryId) && productIds.ToHashSet().SetEquals(ProductIds);
+    public bool IsSavedAs(
+        string text, CompetitorNoteLink link, IEnumerable<Guid> productIds, int? categoryId, int? rangeId) =>
+        (Text, Link, CategoryId, RangeId) == (text, link, categoryId, rangeId) &&
+        productIds.ToHashSet().SetEquals(ProductIds);
 }
 
 /// <summary>
@@ -66,6 +77,12 @@ internal sealed record CallSubmission(
     ///     recorded it.
     /// </summary>
     public OfflineCapture? Captured { get; init; }
+
+    /// <summary>
+    ///     The submission id of the prospect that the rep recorded the call at with a tablet, which need not have known a
+    ///     location for it. Null for a call at a location.
+    /// </summary>
+    public Guid? ProspectId { get; init; }
 }
 
 /// <summary>When a rep recorded something on a tablet, by its own clock, and what the tablet knew.</summary>
@@ -96,7 +113,7 @@ internal enum CaptureChange
 
     /// <summary>
     ///     The prospect does not come from the lead that the rep visited, because that was closed or converted already, or
-    ///     never arrived.
+    ///     never arrived. Or the rep followed up or closed a lead that was closed or converted already.
     /// </summary>
     LeadSettled,
 
@@ -112,13 +129,54 @@ internal enum CaptureChange
     /// <summary>Some of the branches that a multi-branch order is for are closed for good or left the chain.</summary>
     BranchesLeft,
 
-    /// <summary>The customer's request for another invitation was answered already, so none was sent for this.</summary>
+    /// <summary>
+    ///     The customer's request for another invitation was answered already, so none was sent for this. Or the contact had an
+    ///     account or a request for one already.
+    /// </summary>
     RequestSettled,
 
     /// <summary>
-    ///     No invitation was sent, because the location is not the rep's or is closed for good, or the contact left it.
+    ///     No invitation was sent, because the location is not the rep's or is closed for good, or the contact left it. Or no
+    ///     account was requested, because the location is closed for good or the contact can't order there.
     /// </summary>
-    CannotInvite
+    CannotInvite,
+
+    /// <summary>The rep chose another sequence for the day on the website after this one, so that one counts.</summary>
+    SequencedLater,
+
+    /// <summary>The day that the rep put in sequence is not today any more, so there is nothing to change.</summary>
+    DayPassed,
+
+    /// <summary>The rep followed up the lead on the website after they closed it here, so it stays open.</summary>
+    LeadFollowedUp,
+
+    /// <summary>
+    ///     Head Office had closed the prospect as a duplicate, so nothing about it changed. A call or an order there was
+    ///     saved for what the prospect turned out to be.
+    /// </summary>
+    ProspectClosed,
+
+    /// <summary>The prospect had become a customer, so only details that were missing were added.</summary>
+    ProspectConverted,
+
+    /// <summary>Some of the prospect's details were changed since the rep saw them, and those stay.</summary>
+    DetailsKept,
+
+    /// <summary>The rep chose another susceptibility on the website after this one, and that one is current.</summary>
+    RatedLater,
+
+    /// <summary>
+    ///     The rep said on the website that they told the customer what was not supplied, after they took that back here.
+    /// </summary>
+    ToldLater,
+
+    /// <summary>
+    ///     Someone changed or ended the location's temporary closure since the rep's tablet knew of it, and that counts.
+    /// </summary>
+    ClosureChanged,
+
+    /// <summary>The visit got other minutes since the rep's tablet knew of it, and those count.</summary>
+    MinutesChanged
 }
 
 /// <summary>A whole range that a rep asks Head Office to assign to a chain or to remove from it.</summary>
@@ -175,8 +233,8 @@ internal enum SaveCallStatus
     SavedDifferently,
 
     /// <summary>
-    ///     A product or a category does not exist, or the rep may not see it now, or a product on the order is not on
-    ///     sale now.
+    ///     A product, a category or a range does not exist, or the rep may not see it now, or a product on the order is
+    ///     not on sale now, or a range is archived.
     /// </summary>
     ProductUnavailable,
 
@@ -244,7 +302,7 @@ internal sealed class CallStore(
         {
             SnapshotEntry? snapshot = await (snapshots?.ReadAsync(db, captured.SnapshotId, repId, cancellationToken)
                 ?? SnapshotReader.LoadAsync(db, captured.SnapshotId, repId, cancellationToken, SnapshotFacts.Unpack));
-            if (snapshot is null || !snapshot.ContainsLocation(locationId))
+            if (snapshot is null || (submission.ProspectId is null && !snapshot.ContainsLocation(locationId)))
                 return (new SaveCallResult(SaveCallStatus.NotInSnapshot), now);
             if (submission.RangeChanges.Count > 0 &&
                 !CouldPropose(snapshot.Facts, locationId, submission.RangeChanges))
@@ -395,7 +453,8 @@ internal sealed class CallStore(
                 Text = note.Text,
                 Link = note.Link,
                 Products = [.. note.ProductIds.Select(id => new CompetitorNoteProduct { ProductId = id })],
-                CategoryId = note.CategoryId
+                CategoryId = note.CategoryId,
+                RangeId = note.RangeId
             })
         ],
         Outcomes =
@@ -466,7 +525,7 @@ internal sealed class CallStore(
             .ToDictionary(product => product.Id);
         return visible.Count == productIds.Length &&
             submission.Order.All(line => visible[line.ProductId].IsOrderable) &&
-            await products.CanSeeCategoriesAsync(repId, submission.CompetitorNotes, cancellationToken);
+            await products.CanLinkNotesAsync(repId, submission.CompetitorNotes, cancellationToken);
     }
 
     /// <summary>Says what changed between recording a saved call on a tablet and now, so that the rep can be told.</summary>

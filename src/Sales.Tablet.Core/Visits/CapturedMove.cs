@@ -10,6 +10,12 @@ namespace Sales.Tablet.Core.Visits;
 /// <param name="EndsOn">Its deadline.</param>
 public sealed record MovedVisit(int Id, DateOnly StartsOn, DateOnly EndsOn);
 
+/// <summary>What has just become of a visit that the rep moved.</summary>
+/// <param name="Text">Such as "Murphy's Pharmacy is on Tuesday 29 December now."</param>
+/// <param name="From">The day that it was on, or null when it had none.</param>
+/// <param name="To">The day that it is on, or null when it has none.</param>
+public sealed record VisitMoved(string Text, int TownId, DateOnly? From, DateOnly? To);
+
 /// <summary>A visit that the rep put on another day, or took off its day, with this tablet.</summary>
 public sealed class CapturedMove : LocationWork
 {
@@ -38,6 +44,8 @@ public sealed class CapturedMove : LocationWork
     [JsonIgnore] public override string Kind => "Visit move";
     [JsonIgnore] public override string Page => $"moves/{Id}";
     [JsonIgnore] internal override string WebsitePage => $"rep/planner?selected={LocationId}";
+
+    [JsonIgnore] internal override object Queue => CapturedClosure.PlanQueueOf(LocationId);
 
     /// <summary>The rep moves the visit again instead.</summary>
     [JsonIgnore] public override bool CanEdit => false;

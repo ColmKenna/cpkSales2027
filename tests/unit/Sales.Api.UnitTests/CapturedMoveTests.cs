@@ -282,6 +282,63 @@ public sealed class CapturedMoveTests(ITestOutputHelper output) : OrderingTestBa
     }
 
     [Fact]
+    public async Task Should_KeepTheConflictOfACancelledVisitOpen_UntilTheChosenDayIsOver()
+    {
+        await ChangeAsync("cancel");
+        await SendAsync();
+
+        _clock.SetUtcNow(At(12).AddDays(2));
+        Assert.Equal(Oct(10), Assert.Single((await ListAsync()).Open).Day);
+
+        _clock.Advance(TimeSpan.FromDays(1));
+        await AssertResolvedAsync(ScheduleConflictEnd.DayPassed, null, null);
+    }
+
+    [Theory]
+    [InlineData(CallChannel.InPerson)]
+    [InlineData(CallChannel.Phone)]
+    internal async Task Should_ResolveTheConflictOfACancelledVisit_OnlyWhen_SomebodyWentThere(CallChannel channel)
+    {
+        await ChangeAsync("cancel");
+        await SendAsync();
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        _db.Calls.Add(new Call
+        {
+            SubmissionId = Guid.NewGuid(), LocationId = _shop, RepId = Colm.Id, Channel = channel, CapturedAtUtc = _clock.GetUtcNow()
+        });
+        await _db.SaveChangesAsync();
+
+        if (channel == CallChannel.InPerson)
+            await AssertResolvedAsync(ScheduleConflictEnd.VisitPlanned, null, null);
+        else
+            Assert.Single((await ListAsync()).Open);
+    }
+
+    [Fact]
+    public async Task Should_NameWhoChoseTheDay_When_TheVisitGotANewRepAndANewDay()
+    {
+        await ChangeAsync("closure");
+        await SendAsync();
+
+        await AssignAsync(Aoife, Colm.Id);
+        await _db.VisitDues.ExecuteUpdateAsync(due => due.SetProperty(d => d.ScheduledOn, Oct(11)));
+
+        await AssertResolvedAsync(ScheduleConflictEnd.DayChosen, Oct(11), "Aoife");
+    }
+
+    [Fact]
+    public async Task Should_ResolveTheConflict_When_TheRepIsOffForOnlyAPartOfTheDayNow()
+    {
+        await ChangeAsync("day off");
+        await SendAsync();
+
+        await _db.PlannedAbsences.ExecuteUpdateAsync(absence => absence.SetProperty(a => a.MinutesOff, 120));
+
+        await AssertResolvedAsync(ScheduleConflictEnd.DayFree, null, null);
+    }
+
+    [Fact]
     public async Task Should_KeepOneOpenConflict_When_TheRepMovesTheVisitOfflineAgain()
     {
         await ChangeAsync("closure");

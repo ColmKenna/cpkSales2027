@@ -1,0 +1,172 @@
+@* Where the visits of a week are, on the website's plain map. It has no streets, so it needs no connection. *@
+@inherits DayView
+
+@{
+    DateOnly[] weeks = [.. new[] { Planner.WeekStartsOn, Planner.WeekStartsOn.AddDays(7) }.Where(start => start.AddDays(7) > Planner.Today)];
+    DateOnly week = weeks.Contains(_week) ? _week : weeks[0];
+    Place[] places = [.. FindPlaces(week)];
+    Place[] pinned = [.. places.Where(place => place.Position is not null)], missing = [.. places.Where(place => place.Position is null)];
+    Place? chosen = Array.Find(pinned, place => place.Location.Id == _chosen);
+}
+<section class="card" id="visit-map">
+    <h2>Map</h2>
+    <details>
+        <summary>See where the visits are</summary>
+        @if (weeks.Length > 1)
+        {
+            <div class="field">
+                <label for="map-week">Week</label>
+                <select id="map-week" @bind:get="week" @bind:set="ShowWeek" @bind:format="yyyy-MM-dd">
+                    @foreach (DateOnly start in weeks)
+                    {
+                        <option value="@start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@(start <= Planner.Today ? "This week" : "Next week"): @VisitDueDto.Format(start) to @VisitDueDto.Format(start.AddDays(6))</option>
+                    }
+                </select>
+            </div>
+        }
+        @if (places.Length == 0)
+        {
+            <p>No visits to show on the map this week.</p>
+        }
+        @if (pinned.Length > 0)
+        {
+            PlannedLocationDto[] towns = [.. pinned.Select(place => place.Stops[0]).Where(stop => stop.TownPosition is not null).DistinctBy(stop => stop.Location.Town.Id)];
+            var map = new PlannerMap([.. pinned.Select(place => place.Position!), .. towns.Select(town => town.TownPosition!)]);
+            <p>Pins show the day of the visit. A hollow pin <span class="day-mark day-none" aria-hidden="true"></span> has no day yet. The map has no roads. Zoom in where pins overlap.</p>
+            <div class="actions">
+                <button type="button" class="btn btn-secondary" aria-disabled="@(_zoom < MaxZoom ? null : "true")" @onclick="() => Zoom(_zoom * 2)">Zoom in</button>
+                <button type="button" class="btn btn-secondary" aria-disabled="@(_zoom > 1 ? null : "true")" @onclick="() => Zoom(_zoom / 2)">Zoom out</button>
+            </div>
+            <div class="map-frame" tabindex="0" role="region" aria-label="Map">
+                <div class="map" style="width: @(_zoom * 100)%">
+                    @foreach (PlannedLocationDto town in towns)
+                    {
+                        <span class="map-town" style="@map.Place(town.TownPosition!)" aria-hidden="true">@town.Location.Town.Name</span>
+                    }
+                    @foreach (Place place in pinned)
+                    {
+                        <button type="button" @key="place.Location.Id" class="day-mark pin @(place.Days.Length == 0 ? "day-none" : PlannerDto.Style(place.Days[0]))" style="@map.Place(place.Position!)"
+                                aria-label="@place.Describe()" aria-controls="pin-details" aria-expanded="@(place == chosen ? "true" : "false")" aria-current="@(place == chosen ? "true" : null)"
+                                @onclick="click => Choose(place == chosen ? null : place, click)">@(place.Days.Length == 0 ? null : PlannerDto.Mark(place.Days[0]))</button>
+                    }
+                    <span class="map-scale" style="@map.ScaleStyle">@map.ScaleText</span>
+                </div>
+            </div>
+            <p class="sr-only" role="status">@(chosen is null ? null : $"Showing the visits at {chosen.Location.Name}.")</p>
+            <div id="pin-details" tabindex="-1" @ref="_details">
+                @if (chosen is null)
+                {
+                    <p>Choose a pin to see its Location.</p>
+                }
+                else
+                {
+                    <h3>@chosen.Location.Name, @chosen.Location.Town.Name</h3>
+                    @if (chosen.Unscheduled.Length > 0)
+                    {
+                        <h4>Needs a day</h4>
+                        <ul class="visits" role="list">
+                            @foreach (PlannedLocationDto stop in chosen.Unscheduled)
+                            {
+                                <PlannedStop @key="stop.Stop" Planner="Planner" Stop="stop" Moved="Moved" />
+                            }
+                        </ul>
+                    }
+                    @foreach (DateOnly day in chosen.Days)
+                    {
+                        <h4>@VisitDueDto.Name(day)</h4>
+                        <ul class="visits" role="list">
+                            @foreach (PlannedLocationDto stop in chosen.Stops.Where(stop => stop.Days.Contains(day)))
+                            {
+                                <PlannedStop @key="(stop.Stop, day)" Planner="Planner" Stop="stop" On="day" Moved="Moved" />
+                            }
+                        </ul>
+                    }
+                }
+            </div>
+        }
+        @if (missing.Length > 0)
+        {
+            <h3>Not on the map</h3>
+            <p>These Locations have no position yet. Take it on the Location's page while you are there.</p>
+            <ul class="visits" role="list" id="not-on-map">
+                @foreach (Place place in missing)
+                {
+                    <li @key="place.Location.Id">
+                        <LocationLink Id="place.Location.Id" Name="@place.Location.Name" />
+                        <div>@place.Location.Town.Name, @place.Location.Town.County</div>
+                    </li>
+                }
+            </ul>
+        }
+    </details>
+</section>
+
+@code {
+    private const int MaxZoom = 32;
+
+    private DateOnly _week;
+    private int _zoom = 1;
+
+    /// <summary>The id of the Location whose pin the rep chose, or null.</summary>
+    private int? _chosen;
+
+    private ElementReference _details;
+    private bool _isToFocusDetails;
+
+    /// <summary>A Location, which has one pin however many stops it is.</summary>
+    /// <param name="Position">Where it is, or null when nobody has said.</param>
+    /// <param name="Days">The days of the week that it has a visit on, first day first.</param>
+    private sealed record Place(PlannedLocationDto[] Stops, PositionDto? Position, DateOnly[] Days)
+    {
+        public LocationDto Location => Stops[0].Location;
+
+        public PlannedLocationDto[] Unscheduled => [.. Stops.Where(stop => stop.Unscheduled.Any())];
+
+        public string Describe() =>
+            $"{Location.Name}, {Location.Town.Name}: {(Days.Length == 0 ? "no day yet" : string.Join(" and ", Days.Select(VisitDueDto.Name)))}";
+    }
+
+    [Parameter, EditorRequired] public PlannerDto Planner { get; set; } = null!;
+
+    /// <summary>See <see cref="MoveVisit.Moved" />.</summary>
+    [Parameter, EditorRequired] public EventCallback<VisitMoved> Moved { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_isToFocusDetails)
+            return;
+
+        _isToFocusDetails = false;
+        await _details.FocusAsync();
+    }
+
+    /// <param name="place">Null when the rep chose the same pin again, which hides its visits.</param>
+    private void Choose(Place? place, MouseEventArgs click)
+    {
+        _chosen = place?.Location.Id;
+
+        // A click that wasn't counted came from a keyboard or a screen reader. For those, every later pin stands between this one
+        // and its visits.
+        _isToFocusDetails = place is not null && click.Detail == 0;
+    }
+
+    /// <summary>The Locations with a visit in a week, and those with one that needs a day.</summary>
+    private IEnumerable<Place> FindPlaces(DateOnly week) =>
+        Planner.Locations.Where(stop => stop.Unscheduled.Any() || DaysIn(week, stop).Any())
+            .GroupBy(stop => stop.Location.Id)
+            .Select(stops => new Place(
+                [.. stops], FindPosition(stops.First()), [.. stops.SelectMany(stop => DaysIn(week, stop)).Distinct().Order()]));
+
+    private static IEnumerable<DateOnly> DaysIn(DateOnly week, PlannedLocationDto stop) =>
+        stop.Days.Where(day => day >= week && day < week.AddDays(7));
+
+    /// <summary>A position that the rep took or took back here counts before it is sent.</summary>
+    private PositionDto? FindPosition(PlannedLocationDto stop) =>
+        Day.Snapshot?.FindLocation(stop.Location.Id) is not { } location ? stop.Position
+        : Day.FindPosition(location).Current is { } current ? new PositionDto(current.Latitude, current.Longitude)
+        : null;
+
+    private void ShowWeek(DateOnly week) => (_week, _zoom) = (week, 1);
+
+    private void Zoom(int zoom) => _zoom = Math.Clamp(zoom, 1, MaxZoom);
+}

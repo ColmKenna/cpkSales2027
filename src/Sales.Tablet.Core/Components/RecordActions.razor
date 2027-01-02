@@ -1,0 +1,42 @@
+@* What the rep can record at a Location, or at a Prospect that has none yet. *@
+@inherits DayView
+@inject NavigationManager Navigation
+
+@{
+    CapturedCall? unfinished = Day.Calls.All.FirstOrDefault(call => call.State == WorkState.InProgress && call.IsAt(Location));
+    CapturedOrder? draft = Day.Orders.All.FirstOrDefault(order => order.State == WorkState.InProgress && order.IsAt(Location));
+    CapturedBranchOrder? started = Day.BranchOrders.FindStarted(Location);
+
+    // A chain is ordered for as a whole, so that comes first at its Master Location.
+    bool isForChain = Location.Chain is { Branches.Length: > 0 };
+    string first = isForChain ? "btn-secondary" : "btn-primary";
+}
+<p class="actions">
+    @if (isForChain && started is not null)
+    {
+        <a class="btn btn-primary" href="@started.Page">Continue multi-branch order</a>
+    }
+    else if (isForChain)
+    {
+        <button type="button" class="btn btn-primary" @onclick="OrderForBranches">Start multi-branch order</button>
+    }
+    @if (unfinished is not null)
+    {
+        <a class="btn @first" href="@unfinished.Page">Continue Call</a>
+    }
+    <button type="button" class="btn @(unfinished is null ? first : "btn-secondary")" @onclick="Record">Record @(unfinished is null ? "a" : "another") Call</button>
+    @if (draft is not null)
+    {
+        <a class="btn @first" href="@draft.Page">Continue Order</a>
+    }
+    <button type="button" class="btn btn-secondary" @onclick="TakeOrder">Take @(draft is null ? "an" : "another") Order@(isForChain ? " for this Location" : null)</button>
+    <a class="btn btn-secondary" href="@($"{Location.Page}/prices")">Prices and offers</a>
+</p>
+
+@code {
+    [Parameter, EditorRequired] public SnapshotLocation Location { get; set; } = null!;
+
+    private void Record() => Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, Location).Page);
+    private void OrderForBranches() => Navigation.NavigateTo(Day.BranchOrders.Start(Day.Snapshot!, Location).Page);
+    private void TakeOrder() => Navigation.NavigateTo(Day.Orders.Start(Day.Snapshot!, Location).Page);
+}

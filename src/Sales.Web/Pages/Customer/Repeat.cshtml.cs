@@ -50,8 +50,8 @@ public sealed class RepeatModel(BuyerClient api) : BuyerPageModel(api)
         ShownLine[] chosen = [.. lines.Where(line => all || line.IsTicked)];
         if (chosen.Length == 0)
         {
-            ErrorMessage = "Nothing was added. Tick the products that you want to order again.";
-            return Again();
+            ModelState.AddModelError(nameof(lines), "Nothing was added. Tick the products that you want to order again.");
+            return await OnGetAsync();
         }
 
         var added = chosen.Select(line => new { line.ProductId, Quantity = Units.Read(line.Quantity), Unit = line.Unit ?? Units.Each })

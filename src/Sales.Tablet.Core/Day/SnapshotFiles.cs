@@ -43,7 +43,8 @@ public sealed class SnapshotFiles(TabletSettings settings)
     /// <summary>Replaces the rep's snapshot. If the tablet stops halfway, the earlier one is still there.</summary>
     public async Task SaveAsync(string repId, byte[] content, CancellationToken cancellationToken = default)
     {
-        await DeviceFile.WriteAsync(PathOf(repId), content, cancellationToken);
+        // Flushing a whole day to the disk blocks its thread, which must not be the one that draws the page.
+        await Task.Run(() => DeviceFile.WriteAsync(PathOf(repId), content, cancellationToken), cancellationToken);
         for (int earlier = 1; earlier < Format; earlier++)
             File.Delete(PathOf(repId, earlier));
     }

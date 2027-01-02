@@ -34,6 +34,20 @@ internal static class DespatchProgressNames
     };
 }
 
+/// <summary>A rep's part as a Specialist at a location.</summary>
+/// <param name="Brands">The brands that the rep is there for. Those can be none.</param>
+/// <param name="PrimaryRep">Who owns the location, or null when nobody does.</param>
+/// <param name="IsPrimaryRep">Whether the rep owns it as well.</param>
+public sealed record SpecialistRoleDto(RepBrandDto[] Brands, string? PrimaryRep, bool IsPrimaryRep)
+{
+    public string Text => Brands.Length == 0
+        ? "You are a Specialist here"
+        : $"You are a Specialist here for {string.Join(", ", Brands.Select(brand => brand.Name))}";
+
+    /// <summary>Such as "Primary Rep: Aoife."</summary>
+    public string OwnerText => IsPrimaryRep ? "You are also its Primary Rep." : $"Primary Rep: {PrimaryRep ?? "nobody yet"}.";
+}
+
 /// <summary>A rep's part at a location where they cover visits for the owner, who is off.</summary>
 /// <param name="EndsOn">The last day on which the rep can work there.</param>
 public sealed record RepCoverDto(string ForRepName, DateOnly EndsOn)
@@ -43,6 +57,9 @@ public sealed record RepCoverDto(string ForRepName, DateOnly EndsOn)
 
     /// <summary>Such as "Covering for Colm until Fri 16 Oct 2026".</summary>
     public string FullText => $"{Text} until {VisitDueDto.Format(EndsOn)}";
+
+    /// <summary>What that means for the rep.</summary>
+    public const string Help = "Finish Draft Orders by then. The Location stays theirs.";
 
     public static string Describe(string forRepName) => $"Covering for {forRepName}";
 }
@@ -56,6 +73,12 @@ public sealed record RepHandoverDto(string? OwnerName, bool IsVisitOpen)
 
     /// <summary>Such as "This Location is Aoife's now."</summary>
     public string OwnerText => DescribeOwner(OwnerName);
+
+    /// <summary>What is left for the rep to do there.</summary>
+    public string HelpText => IsVisitOpen ? "You can work here until you have made the visit." : "Finish Draft Orders today.";
+
+    /// <summary>What to say first: what the rep has to do there, or that they did it.</summary>
+    public string Text => IsVisitOpen ? FinishVisit : "You have made your last visit here";
 
     public static string DescribeOwner(string? ownerName) =>
         ownerName is null ? "This Location has no rep now." : $"This Location is {ownerName}'s now.";
@@ -154,27 +177,30 @@ public sealed record TodaysVisitDto(
 
 /// <summary>Visits in the same town that the rep makes one after the other.</summary>
 /// <param name="FirstNumber">The place of the first one in the day, from 1.</param>
-public sealed record TownStop(TownDto Town, int FirstNumber, IReadOnlyList<TodaysVisitDto> Visits);
+public sealed record TownStop<T>(TownDto Town, int FirstNumber, IReadOnlyList<T> Visits);
+
+internal static class TownStops
+{
+    /// <summary>The towns as the rep drives through them. One that they come back to is there again.</summary>
+    /// <param name="visits">The visits of a day, in the rep's sequence.</param>
+    public static IEnumerable<TownStop<T>> Of<T>(T[] visits, Func<T, TownDto> townOf)
+    {
+        for (int first = 0, next; first < visits.Length; first = next)
+        {
+            TownDto town = townOf(visits[first]);
+            next = first + 1;
+            while (next < visits.Length && townOf(visits[next]).Id == town.Id)
+                next++;
+            yield return new TownStop<T>(town, first + 1, visits[first..next]);
+        }
+    }
+}
 
 /// <param name="Visits">The visits that are scheduled for the day, in the rep's sequence.</param>
 /// <param name="Activities">What else the rep has recorded on the day, earliest first.</param>
 public sealed record RepDayDto(DateOnly Date, TodaysVisitDto[] Visits, RecordedActivityDto[] Activities)
 {
-    /// <summary>The towns as the rep drives through them. One that they come back to is there again.</summary>
-    public IEnumerable<TownStop> Towns
-    {
-        get
-        {
-            for (int first = 0, next; first < Visits.Length; first = next)
-            {
-                TownDto town = Visits[first].Town;
-                next = first + 1;
-                while (next < Visits.Length && Visits[next].Town.Id == town.Id)
-                    next++;
-                yield return new TownStop(town, first + 1, Visits[first..next]);
-            }
-        }
-    }
+    public IEnumerable<TownStop<TodaysVisitDto>> Towns => TownStops.Of(Visits, visit => visit.Town);
 }
 
 /// <summary>

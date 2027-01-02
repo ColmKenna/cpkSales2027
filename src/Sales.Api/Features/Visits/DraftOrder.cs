@@ -170,6 +170,15 @@ internal sealed record DraftOrder(
     public IReadOnlyList<DraftOfferWithinReach> WithinReach { get; init; } = [];
 }
 
+/// <summary>The offers on an order that is not stored yet, as <see cref="DraftOrder" /> would have them.</summary>
+/// <param name="Lines">The products that the offers use, with the offers that use each.</param>
+internal sealed record UnsavedOrderOffers(
+    IReadOnlyList<DraftOrderOffer> Offers,
+    IReadOnlyList<DraftOfferWithinReach> WithinReach,
+    IReadOnlyList<UnsavedLineOffers> Lines);
+
+internal sealed record UnsavedLineOffers(Guid ProductId, IReadOnlyList<LineOffer> Offers);
+
 /// <param name="CanOpen">Whether the rep may work there now, and so can go on to the orders for its other branches.</param>
 internal sealed record OrderingMaster(int Id, string Name, string Town, bool CanOpen);
 

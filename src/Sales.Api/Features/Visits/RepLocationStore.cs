@@ -80,6 +80,9 @@ internal sealed record RepLocation(
     /// <summary>The prospect that the reader saved and that this is the location of, or null. It stays after it became a customer.</summary>
     public int? ProspectId { get; init; }
 
+    /// <summary>The address, if known. Withheld from former owners.</summary>
+    public string? Address { get; init; }
+
     /// <summary>Its contacts and how far each is with ordering online. Empty for a former owner and for a prospect.</summary>
     public IReadOnlyList<ContactAccount> Contacts { get; init; } = [];
 }
@@ -159,21 +162,19 @@ internal sealed class RepLocationStore(
     /// </summary>
     private IQueryable<Location> AssignedTo(string repId, IQueryable<Location> owned, AssignmentKinds kinds)
     {
-        IQueryable<Location> assigned = owned;
+        if (kinds == AssignmentKinds.OnlyOwned)
+            return owned;
+
+        // A location can match several assignments. Test membership by id so SQL needn't compare
+        // whole rows, including the street address, to return each location once.
+        IQueryable<int> ids = owned.Select(l => l.Id);
         if (kinds.HasSpecialist)
-            assigned = assigned.Union(db.SpecialistLocations(repId));
+            ids = ids.Concat(db.SpecialistLocations(repId).Select(l => l.Id));
         if (kinds.HasCover)
-            assigned = assigned.Union(
-                from cover in db.CoversNow(calendar.Today)
-                where cover.RepId == repId
-                join location in db.Locations.AsNoTracking() on cover.LocationId equals location.Id
-                select location);
+            ids = ids.Concat(db.CoversNow(calendar.Today).Where(c => c.RepId == repId).Select(c => c.LocationId));
         if (kinds.HasElsewhere)
-            assigned = assigned.Union(
-                from due in db.VisitsElsewhere(repId, calendar.Today)
-                join location in db.Locations.AsNoTracking() on due.LocationId equals location.Id
-                select location);
-        return assigned;
+            ids = ids.Concat(db.VisitsElsewhere(repId, calendar.Today).Select(due => due.LocationId));
+        return db.Locations.AsNoTracking().Where(l => ids.Contains(l.Id));
     }
 
     /// <summary>Says of the locations on a page why the rep has them, where it is not that they own them.</summary>
@@ -347,6 +348,9 @@ internal sealed class RepLocationStore(
                 recent)
             {
                 IsProspect = l.Customer.IsProspect,
+                Address = !isAssigned ? null : l.Customer.IsProspect
+                    ? db.Prospects.Where(p => p.LocationId == l.Id).Select(p => p.Address).FirstOrDefault()
+                    : l.Address,
                 ProspectId = db.Prospects.Where(p => p.LocationId == l.Id && p.RepId == repId)
                     .Select(p => (int?)p.Id)
                     .FirstOrDefault(),

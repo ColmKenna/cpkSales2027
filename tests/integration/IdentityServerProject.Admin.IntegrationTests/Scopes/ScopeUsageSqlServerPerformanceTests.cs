@@ -13,8 +13,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityServerProject.Admin.IntegrationTests.Scopes;
 
-[Collection(Task02SqlServerCollection.Name)]
-public sealed class ScopeUsageSqlServerPerformanceTests(Task02SqlServerFactory factory, ITestOutputHelper output)
+[Trait("Category", "SqlServer")]
+public sealed class ScopeUsageSqlServerPerformanceTests(AdminSqlServer sqlServer, ITestOutputHelper output)
 {
     private const string BaselineMigrationId = "20260812232901_InitialDuendeConfiguration";
     private const string ScopeIndexName = "IX_ClientScopes_Scope";
@@ -27,7 +27,7 @@ public sealed class ScopeUsageSqlServerPerformanceTests(Task02SqlServerFactory f
     public async Task Should_UseIndexSeekWithoutClientsJoinAndReduceLogicalReads_When_GetClientReferenceCountsAfterScopeIndexMigration()
     {
         string databaseName = $"ScopeUsageIndexPerf_{Guid.NewGuid():N}";
-        string connectionString = factory.BuildConnectionString(databaseName);
+        string connectionString = await sqlServer.BuildConnectionStringAsync(databaseName);
 
         using ServiceProvider configurationProvider = new ServiceCollection()
             .AddSingleton(new ConfigurationStoreOptions())

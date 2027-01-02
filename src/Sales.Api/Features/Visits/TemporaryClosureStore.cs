@@ -38,6 +38,10 @@ internal enum SetClosureStatus
 /// <param name="Problem">Why the days can't be saved, when that is so.</param>
 internal readonly record struct SetClosureResult(SetClosureStatus Status, string? Problem = null);
 
+/// <param name="Changes">What was not so any more when the days from a tablet arrived.</param>
+/// <param name="Problem">Why the tablet can't have let the rep enter these days. Nothing is saved then.</param>
+internal readonly record struct CapturedClosureResult(CaptureChange[] Changes, string? Problem = null);
+
 /// <summary>Records, extends, shortens and ends the temporary closures of locations, for their rep and Head Office.</summary>
 internal sealed class TemporaryClosureStore(OrderingDbContext db, CoverageStore coverage, TimeProvider timeProvider)
 {
@@ -130,8 +134,60 @@ internal sealed class TemporaryClosureStore(OrderingDbContext db, CoverageStore 
             ClosureRules.FindProblem(days.StartsOn, days.EndsOn, today, saved?.StartsOn) is { } problem)
             return new SetClosureResult(SetClosureStatus.NotAllowed, problem);
 
-        // One that began before today did happen, so it ends yesterday. Any other never closed the location.
-        if (days is null && closure!.StartsOn >= today)
+        await ApplyAsync(closure, locationId, days, today, timeProvider.GetUtcNow(), userId, repId, cancellationToken);
+        return new SetClosureResult(SetClosureStatus.Saved);
+    }
+
+    /// <summary>
+    ///     Saves the days that a rep entered on a tablet, as of when they did. Nothing changes when the location has another
+    ///     closure than the tablet knew of, or is closed for good.
+    /// </summary>
+    /// <param name="days">Null when the location was open again from that day, or would not close after all.</param>
+    /// <param name="seen">The closure that the tablet showed, or null for none.</param>
+    public Task<CapturedClosureResult> SaveCapturedAsync(
+        int locationId,
+        string repId,
+        ClosedDays? days,
+        ClosedDays? seen,
+        DateTimeOffset capturedAt,
+        CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync(async cancellation =>
+        {
+            DateOnly capturedOn = BusinessCalendar.DayOf(capturedAt);
+            if (days is not null &&
+                ClosureRules.FindProblem(days.StartsOn, days.EndsOn, capturedOn, seen?.StartsOn) is { } problem)
+                return new CapturedClosureResult([], problem);
+            if (await db.IsClosedForGoodAsync(locationId, cancellation))
+                return new CapturedClosureResult([CaptureChange.LocationClosed]);
+
+            // One that has ended since was still there when the rep entered the days.
+            List<TemporaryClosure> closures = await NotEnded(locationId, capturedOn).ToListAsync(cancellation);
+            ClosedDays? saved = closures is [var first, ..] ? new ClosedDays(first.StartsOn, first.EndsOn) : null;
+            if (closures.Count > 1 || (saved != days && saved != seen))
+                return new CapturedClosureResult([CaptureChange.ClosureChanged]);
+
+            if (saved != days)
+                await ApplyAsync(
+                    closures.SingleOrDefault(), locationId, days, capturedOn, capturedAt, repId, repId, cancellation);
+            return new CapturedClosureResult(
+                await coverage.IsAssignedAsync(locationId, repId, cancellation) ? [] : [CaptureChange.LocationReassigned]);
+        }, cancellationToken);
+
+    /// <summary>Puts other days in place of a closure.</summary>
+    /// <param name="closure">The one that has not ended, or null for none. Then there are days.</param>
+    /// <param name="on">The day on which that was decided.</param>
+    private async Task ApplyAsync(
+        TemporaryClosure? closure,
+        int locationId,
+        ClosedDays? days,
+        DateOnly on,
+        DateTimeOffset at,
+        string userId,
+        string? repId,
+        CancellationToken cancellationToken)
+    {
+        // One that began before that day did happen, so it ended the day before. Any other never closed the location.
+        if (days is null && closure!.StartsOn >= on)
         {
             db.TemporaryClosures.Remove(closure);
         }
@@ -144,19 +200,20 @@ internal sealed class TemporaryClosureStore(OrderingDbContext db, CoverageStore 
                 EndsOn = days.EndsOn,
                 ChangedById = userId,
                 RepId = repId,
-                ChangedAtUtc = timeProvider.GetUtcNow()
+                ChangedAtUtc = at
             });
         }
         else
         {
             (closure.StartsOn, closure.EndsOn) = days is null
-                ? (closure.StartsOn, today.AddDays(-1))
+                ? (closure.StartsOn, on.AddDays(-1))
                 : (days.StartsOn, days.EndsOn);
             (closure.ChangedById, closure.RepId) = (userId, repId);
-            closure.ChangedAtUtc = timeProvider.GetUtcNow();
+            closure.ChangedAtUtc = at;
         }
 
         // Nobody can visit on a day that is closed now, so the rep has to choose another.
+        DateOnly today = _calendar.Today;
         if (days is not null)
             await db.VisitDues
                 .Where(due => due.LocationId == locationId && due.State == VisitDueState.Open &&
@@ -165,7 +222,6 @@ internal sealed class TemporaryClosureStore(OrderingDbContext db, CoverageStore 
                     due => due.SetProperty(d => d.ScheduledOn, (DateOnly?)null), cancellationToken);
 
         await db.SaveChangesAsync(cancellationToken);
-        return new SetClosureResult(SetClosureStatus.Saved);
     }
 
     private Task<bool> BelongsToAsync(int customerId, int locationId, CancellationToken cancellationToken) =>

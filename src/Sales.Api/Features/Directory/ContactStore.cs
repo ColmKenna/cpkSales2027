@@ -21,7 +21,7 @@ internal sealed record LocationDetails(
     IReadOnlyList<ContactSummary> OtherContacts,
     IReadOnlyList<TypeChoice> ContactTypes)
 {
-    /// <summary>What a rep wrote down while it was a prospect, or null.</summary>
+    /// <summary>The location's current address, if known.</summary>
     public string? Address { get; init; }
 }
 
@@ -110,7 +110,7 @@ internal sealed class ContactStore(OrderingDbContext db)
                     new TownSummary(l.TownId, l.Town.Name, l.Town.County.Name, l.Town.County.Region.Name),
                     l.PermanentClosures.Any(c => c.ReopenedAtUtc == null)),
                 l.MainContactId,
-                Address = db.Prospects.Where(p => p.LocationId == l.Id).Select(p => p.Address).FirstOrDefault()
+                l.Address
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (found is null)

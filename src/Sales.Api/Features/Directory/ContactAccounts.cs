@@ -51,28 +51,34 @@ internal sealed record ContactAccount(
 /// <summary>Reads what a rep who works at a location sees of its contacts' online ordering accounts.</summary>
 internal static class ContactAccounts
 {
+    /// <summary>Lists the contacts of one location. See <see cref="ReadContactAccountsByLocationAsync" />.</summary>
+    public static async Task<IReadOnlyList<ContactAccount>> ReadContactAccountsAsync(
+        this OrderingDbContext db, int locationId, string repId, DateTimeOffset now, CancellationToken cancellationToken) =>
+        [.. (await db.ReadContactAccountsByLocationAsync([locationId], repId, now, cancellationToken))[locationId]];
+
     /// <summary>
-    ///     Lists the location's active contacts by name, and the inactive ones whose account is suspended. A prospect has
+    ///     Lists each location's active contacts by name, and the inactive ones whose account is suspended. A prospect has
     ///     none, because it can't order online yet. An account covers every location of the contact, so it can have been
     ///     requested at another one.
     /// </summary>
-    public static async Task<IReadOnlyList<ContactAccount>> ReadContactAccountsAsync(
-        this OrderingDbContext db, int locationId, string repId, DateTimeOffset now, CancellationToken cancellationToken)
+    public static async Task<ILookup<int, ContactAccount>> ReadContactAccountsByLocationAsync(
+        this OrderingDbContext db, int[] locationIds, string repId, DateTimeOffset now, CancellationToken cancellationToken)
     {
         IQueryable<int> renewable = CustomerAccessEndpoints.RenewalLocations(db, manager: false, repId);
-        IQueryable<LocationContact> eligible = CustomerAccessEndpoints.Eligible(db, locationId);
+        IQueryable<LocationContact> eligible = CustomerAccessEndpoints.Eligible(db);
         var rows = await (
                 from link in db.LocationContacts.AsNoTracking()
-                where link.LocationId == locationId && !link.Location.Customer.IsProspect
+                where locationIds.Contains(link.LocationId) && !link.Location.Customer.IsProspect
                 join access in db.CustomerAccesses.AsNoTracking() on link.ContactId equals access.ContactId into accesses
                 from access in accesses.DefaultIfEmpty()
                 orderby link.Contact.Name, link.ContactId
                 select new
                 {
+                    link.LocationId,
                     link.ContactId,
                     link.Contact.Name,
                     link.Contact.IsActive,
-                    CanOrder = eligible.Any(e => e.ContactId == link.ContactId),
+                    CanOrder = eligible.Any(e => e.ContactId == link.ContactId && e.LocationId == link.LocationId),
                     State = (AccessState?)access!.State,
                     access.DecisionReason,
                     access.ExpiresAtUtc,
@@ -85,9 +91,8 @@ internal static class ContactAccounts
                 })
             .ToListAsync(cancellationToken);
 
-        return
-        [
-            .. from row in rows
+        return (
+            from row in rows
             let status = row.State switch
             {
                 null => ContactAccountStatus.None,
@@ -103,7 +108,7 @@ internal static class ContactAccounts
                 _ => row.ExpiresAtUtc > now ? ContactAccountStatus.Invited : ContactAccountStatus.Expired
             }
             where row.IsActive || status == ContactAccountStatus.Suspended
-            select new ContactAccount(
+            select (row.LocationId, Account: new ContactAccount(
                 row.ContactId,
                 row.Name,
                 status,
@@ -112,7 +117,7 @@ internal static class ContactAccounts
                     ? BusinessCalendar.DayOf(expires)
                     : null,
                 row.CanOrder && status is (ContactAccountStatus.None or ContactAccountStatus.Declined),
-                status == ContactAccountStatus.RenewalRequested && row.CanRenew)
-        ];
+                status == ContactAccountStatus.RenewalRequested && row.CanRenew)))
+            .ToLookup(row => row.LocationId, row => row.Account);
     }
 }

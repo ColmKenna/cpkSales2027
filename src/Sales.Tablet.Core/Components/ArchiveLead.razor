@@ -1,0 +1,40 @@
+@* Closes a Lead with a reason, as on the website's My Leads. *@
+@inject TabletDay Day
+
+<details class="revert">
+    <summary aria-label="Archive @Lead.Description">Archive</summary>
+    <div class="field">
+        <label for="@_id">Reason</label>
+        <input id="@_id" autocomplete="off" maxlength="@LeadRules.MaxTextLength" aria-describedby="@_id-hint @_id-error" aria-invalid="@(_problem is null ? null : "true")"
+               @bind="_reason" @bind:event="oninput" />
+        <small id="@_id-hint">Such as "Unit never opened". The Lead becomes Dead at your next Sync. Until then you can take it back under Unsent work.</small>
+        <FieldProblem Id="@($"{_id}-error")" Text="@_problem" />
+    </div>
+    <button type="button" class="btn btn-secondary" aria-label="Mark as Dead: @Lead.Description" @onclick="ArchiveAsync">Mark as Dead</button>
+</details>
+
+@code {
+    private string? _reason;
+    private string? _problem;
+    private string _id = "";
+
+    [Parameter, EditorRequired] public OpenLead Lead { get; set; } = null!;
+
+    /// <summary>Raised with what to say once it is archived.</summary>
+    [Parameter, EditorRequired] public EventCallback<string> Archived { get; set; }
+
+    protected override void OnParametersSet() => _id = $"reason-{Lead.SubmissionId}";
+
+    private async Task ArchiveAsync()
+    {
+        string reason = _reason?.Trim() ?? "";
+        _problem = reason.Length switch
+        {
+            0 => "Enter why you are closing this Lead.",
+            > LeadRules.MaxTextLength => $"Use at most {LeadRules.MaxTextLength} characters.",
+            _ => null
+        };
+        if (_problem is null && await Day.LeadUpdates.SaveAsync(Day.Snapshot!, Lead, reason))
+            await Archived.InvokeAsync($"Marked as Dead: {Lead.Description}.");
+    }
+}

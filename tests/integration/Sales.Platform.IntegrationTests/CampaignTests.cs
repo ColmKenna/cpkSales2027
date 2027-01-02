@@ -288,6 +288,8 @@ public sealed partial class CampaignTests(StaffSite site) : IClassFixture<StaffS
         Assert.Contains("This Call completed the visit.", await ReadAsync(rep, saved));
         Assert.Contains("It stays done, whatever you choose here.", await ReadAsync(rep, $"{saved}/edit"));
         Assert.Contains("1 of 1 done", await ReadAsync(browser, address));
+        var recorded = Assert.Single(Assert.Single((await site.DownloadAsync(area.Colm)).FindLocation(area.Owned)!.RecentCalls).Outcomes);
+        Assert.Equal(("Autumn range launch", "Accepted", true), (recorded.Campaign, recorded.Outcome, recorded.CompletedVisit));
 
         string refused = await PostPageAsync(
             rep, page, summary, [.. Call(ids[1], "InPerson", $"{accepted}"), ("confirmed", "true"), ("PitchNotes", "Pitched")]);

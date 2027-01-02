@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Security.Claims;
+using Sales.Api.Auth;
 using Sales.Api.Features.Catalog;
+using Sales.Api.Features.Prospecting;
 
 namespace Sales.Api.Features.Visits;
 
@@ -19,11 +21,16 @@ internal static class CallEndpoints
     private sealed record SavedCall(int Id, CallChannel Channel);
 
     /// <param name="Changes">What had changed by the time that it was sent. The call was saved all the same.</param>
-    private sealed record SentCall(int Id, CallChannel Channel, IReadOnlyList<CaptureChange> Changes);
+    private sealed record SentCall(int Id, CallChannel Channel, IReadOnlyList<CaptureChange> Changes)
+    {
+        /// <summary>See <see cref="ProspectPlace.OwnLocationId" />. Null for a call that was not sent for a prospect.</summary>
+        public int? LocationId { get; init; }
+    }
 
     public static void MapCallEndpoints(this RouteGroupBuilder rep)
     {
         rep.MapPost("/locations/{locationId:int}/calls", SaveAsync);
+        rep.MapPost("/prospects/{prospectId:guid}/calls", SaveAtProspectAsync);
         rep.MapPut("/locations/{locationId:int}/calls/{callId:int}", CorrectAsync);
         rep.MapGet("/locations/{locationId:int}/campaigns", ReadCampaignsAsync);
         rep.MapGet("/locations/{locationId:int}/one-offs", ReadOneOffsAsync);
@@ -40,10 +47,58 @@ internal static class CallEndpoints
     private static async Task<IResult> SaveAsync(
         int locationId, SaveCall request, ClaimsPrincipal user, CallStore store, CancellationToken cancellationToken)
     {
-        if (CompetitorNoteRequest.Read(request.CompetitorNotes, out CompetitorNoteEntry[] notes) is { } noteProblem)
-            return ValidationProblems.SingleField(nameof(SaveCall.CompetitorNotes), noteProblem);
+        if (ReadSubmission(request, out CallSubmission submission) is { } problem)
+            return problem;
 
-        var submission = new CallSubmission(
+        string repId = user.FindFirstValue("sub")!;
+        SaveCallResult result = await store.SaveAsync(locationId, repId, submission, cancellationToken);
+        return result.CallId is not { } callId ? DescribeFailure(result.Status)
+            : Results.Ok(submission.Captured is null
+                ? new SavedCall(callId, submission.Channel)
+                : new SentCall(
+                    callId, submission.Channel, await store.ReadChangesAsync(callId, repId, cancellationToken)));
+    }
+
+    /// <summary>
+    ///     Takes a call that a rep recorded at their prospect with a tablet, whatever happened to the prospect since. The
+    ///     tablet can have saved the prospect itself, and need not know a location for it.
+    /// </summary>
+    /// <param name="prospectId">See <see cref="Prospect.SubmissionId" />.</param>
+    private static async Task<IResult> SaveAtProspectAsync(
+        Guid prospectId,
+        SaveCall request,
+        HttpContext context,
+        CallStore store,
+        ProspectLocationStore prospects,
+        CancellationToken cancellationToken)
+    {
+        if (ReadSubmission(request, out CallSubmission submission) is { } problem)
+            return problem;
+        if (submission.Captured is null)
+            return ValidationProblems.SingleField(
+                nameof(SaveCall.Captured), "Say when the call was recorded, and with which snapshot.");
+
+        StaffMember rep = context.GetStaffMember();
+        if (await prospects.FindPlaceAsync(rep, prospectId, cancellationToken) is not { } place)
+            return Results.NotFound();
+
+        SaveCallResult result = await store.SaveAsync(
+            place.LocationId, rep.Id, submission with { ProspectId = prospectId }, cancellationToken);
+        return result.CallId is not { } callId ? DescribeFailure(result.Status)
+            : Results.Ok(new SentCall(
+                callId,
+                submission.Channel,
+                place.AddTo(await store.ReadChangesAsync(callId, rep.Id, cancellationToken)))
+            {
+                LocationId = place.OwnLocationId
+            });
+    }
+
+    /// <summary>Returns the problem to send back when the request is not a call that could be saved.</summary>
+    private static IResult? ReadSubmission(SaveCall request, out CallSubmission submission)
+    {
+        string? noteProblem = CompetitorNoteRequest.Read(request.CompetitorNotes, out CompetitorNoteEntry[] notes);
+        submission = new CallSubmission(
             request.SubmissionId,
             request.Channel,
             CompetitorNoteRequest.CleanText(request.PitchNotes),
@@ -58,12 +113,13 @@ internal static class CallEndpoints
             RangeChanges = request.RangeChanges ?? [],
             Captured = request.Captured
         };
-        if (FindProblem(submission) is { } problem)
-            return ValidationProblems.SingleField(problem.Field, problem.Message);
+        return noteProblem is not null ? ValidationProblems.SingleField(nameof(SaveCall.CompetitorNotes), noteProblem)
+            : FindProblem(submission) is { } problem ? ValidationProblems.SingleField(problem.Field, problem.Message)
+            : null;
+    }
 
-        SaveCallResult result = await store.SaveAsync(
-            locationId, user.FindFirstValue("sub")!, submission, cancellationToken);
-        return result.Status switch
+    private static IResult DescribeFailure(SaveCallStatus status) =>
+        status switch
         {
             SaveCallStatus.NotAssigned => Results.NotFound(),
             SaveCallStatus.LocationClosed => Results.StatusCode(StatusCodes.Status410Gone),
@@ -75,16 +131,8 @@ internal static class CallEndpoints
                 Results.StatusCode(StatusCodes.Status412PreconditionFailed),
             SaveCallStatus.NotInSnapshot => ValidationProblems.SingleField(
                 nameof(SaveCall.Captured), "Name a snapshot of yours that has the location."),
-            SaveCallStatus.Saved => Results.Ok(submission.Captured is null
-                ? new SavedCall(result.CallId!.Value, submission.Channel)
-                : new SentCall(
-                    result.CallId!.Value,
-                    submission.Channel,
-                    await store.ReadChangesAsync(
-                        result.CallId.Value, user.FindFirstValue("sub")!, cancellationToken))),
-            _ => throw new UnreachableException($"Unexpected {nameof(SaveCallStatus)}: {result.Status}.")
+            _ => throw new UnreachableException($"Unexpected {nameof(SaveCallStatus)}: {status}.")
         };
-    }
 
     private static async Task<IResult> CorrectAsync(
         int locationId,
@@ -148,14 +196,8 @@ internal static class CallEndpoints
             return problem;
         if (call.Captured is not null && call.Order.Count > 0)
             return (nameof(SaveCall.Captured), "Send tablet orders separately from calls.");
-        if (call.Order.Any(line => line is null))
-            return (nameof(SaveCall.Order), "Leave out empty lines.");
-        if (call.Order.DistinctBy(line => line.ProductId).Count() != call.Order.Count)
-            return (nameof(SaveCall.Order), "Enter each product once.");
-        if (call.Order.Any(line =>
-                !Enum.IsDefined(line.Unit) || !ProductMeasure.AnyIn(line.Unit).Allows(line.Quantity)))
-            return (nameof(SaveCall.Order),
-                $"Enter a quantity up to {CallLimits.MaxOrderQuantity}, in whole numbers for Each.");
+        if (OrderEntry.FindProblem(call.Order) is { } orderProblem)
+            return (nameof(SaveCall.Order), orderProblem);
         if (call.Stock.Select(line => line.ProductId).Union(call.Order.Select(line => line.ProductId)).Count() >
             CallLimits.MaxProducts)
             return (nameof(SaveCall.Stock), $"Enter up to {CallLimits.MaxProducts} products.");
@@ -271,6 +313,7 @@ internal static class CallEndpoints
 
     /// <param name="locationId">The location to show prices for. The answer has base prices without one.</param>
     /// <param name="separateAgreed">Whether to list the products of the Agreed Ranges of the location's chain by range.</param>
+    /// <param name="excludeOutside">Whether to leave out what is outside the rep's ranges, except in those Agreed Ranges.</param>
     private static async Task<IResult> SearchProductsAsync(
         int? locationId,
         string? search,
@@ -283,14 +326,15 @@ internal static class CallEndpoints
         DraftOrderStore orders,
         CancellationToken cancellationToken,
         bool excludeUnavailable = false,
-        bool separateAgreed = false) =>
+        bool separateAgreed = false,
+        bool excludeOutside = false) =>
         search?.Length > CatalogLimits.MaxNameLength ||
         (cursor is not null && !RepProductStore.TryParseCursor(cursor, out _))
             ? Results.BadRequest()
             : Results.Ok(await store.SearchAsync(
                 user.FindFirstValue("sub")!, search, categoryId, rangeId, brandId, cursor, excludeUnavailable,
                 await FindPricedLocationAsync(locationId, user, orders, cancellationToken), separateAgreed,
-                cancellationToken: cancellationToken));
+                excludeOutside: excludeOutside, cancellationToken: cancellationToken));
 
     private static async Task<IResult> ReadCategoriesAsync(
         ClaimsPrincipal user, RepProductStore store, CancellationToken cancellationToken) =>

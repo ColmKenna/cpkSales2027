@@ -19,6 +19,7 @@ namespace IdentityServerProject.Admin.IntegrationTests.Scopes;
 ///     so only these tests show what happens to a name that differs from an existing one by case alone.
 /// </summary>
 [Collection(Task02SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
 public sealed class NameCaseSqlServerTests(Task02SqlServerFactory factory)
 {
     private const string ApiResourceOwner = "ApiResource";

@@ -9,6 +9,7 @@ public enum NoteLink
 {
     None,
     Products,
+    Range,
     Category
 }
 
@@ -24,7 +25,7 @@ public sealed class CapturedCall : LocationWork
     /// <summary>The Call on the server that it adds to, or null when it stands alone.</summary>
     public int? FollowUpOf { get; init; }
 
-    /// <summary>What that Call was, such as "In-person Call on 28 Dec 2026, 10:05".</summary>
+    /// <summary>What that Call was, such as "In-person Call on 28 Dec 2026, 10:05", and who recorded it if that was someone else.</summary>
     public string? FollowUpText { get; init; }
 
     /// <summary>InPerson or Phone, or null until the rep has said.</summary>
@@ -65,7 +66,7 @@ public sealed class CapturedCall : LocationWork
 
     [JsonIgnore] public override string Kind => "Call";
     [JsonIgnore] public override string Page => $"calls/{Id}";
-    [JsonIgnore] internal override string WebsitePage => $"rep/locations/{LocationId}/calls/{ServerId}";
+    [JsonIgnore] internal override string WebsitePage => WebsitePathTo($"calls/{ServerId}");
 
     [JsonIgnore] public CallOneOffDto? OneOff => Array.Find(OneOffs, item => $"{item.OneOff.Id}" == VisitFor);
 
@@ -79,8 +80,21 @@ public sealed class CapturedCall : LocationWork
             ? Array.Find(campaign.Outcomes, outcome => outcome.Id == id)
             : null;
 
+    /// <summary>
+    ///     Whether it makes a visit that was waiting, as the server decides once it is sent: a single one-off that it was for,
+    ///     one of a campaign that it has such an outcome for, or the usual visits.
+    /// </summary>
+    /// <param name="startsOn">The first day on which the visit can be made. Null when that has passed.</param>
+    internal bool Completes(int locationId, DateOnly? startsOn, CampaignDto? campaign, OneOffDto? oneOff) =>
+        IsVisit && LocationId == locationId &&
+        SavedAt is { } at && !(startsOn > DateOnly.FromDateTime(at.DateTime)) &&
+        (oneOff is not null ? OneOff?.OneOff.Id == oneOff.Id
+            : campaign is not null ? Array.Exists(
+                Campaigns, item => item.Campaign.Id == campaign.Id && FindOutcome(item)?.CompletesVisit == true)
+            : OneOff is null);
+
     internal override (string Path, JsonContent Content) ToRequest() =>
-        ($"locations/{LocationId}/calls", JsonContent.Create(CallUpload.Of(this), TabletJson.Default.CallUpload));
+        (ApiPathTo("calls"), JsonContent.Create(CallUpload.Of(this), TabletJson.Default.CallUpload));
 
     /// <summary>Puts a product on the Call, unless it is full.</summary>
     public bool TryAdd(SnapshotProduct product, bool isLow, string? count)
@@ -184,10 +198,19 @@ public sealed class CountedProduct
     };
 }
 
+/// <summary>A note as the app shows it, whether the rep wrote it on this tablet or the server had it.</summary>
+public interface IWrittenNote
+{
+    string? Text { get; }
+
+    /// <summary>What it is linked to, such as "Category: Health > First Aid". Null when that is nothing.</summary>
+    string? LinkText { get; }
+}
+
 /// <summary>
 ///     What the rep noticed about competitors on a Call, or what a Prospect sells. It is linked to one kind of thing at most.
 /// </summary>
-public sealed class CapturedNote
+public sealed class CapturedNote : IWrittenNote
 {
     public string? Text { get; set; }
     public NoteLink Link { get; set; }
@@ -197,14 +220,27 @@ public sealed class CapturedNote
     /// <summary>The category with those that it is in, or null.</summary>
     public string? CategoryName { get; set; }
 
+    public int? RangeId { get; set; }
+    public string? RangeName { get; set; }
+
     /// <summary>Whether it is linked to something, which another kind of link would clear.</summary>
-    [JsonIgnore] public bool HasLinked => Products.Count > 0 || CategoryId is not null;
+    [JsonIgnore] public bool HasLinked => Products.Count > 0 || CategoryId is not null || RangeId is not null;
+
+    /// <summary>What another kind of link would clear, such as "the 2 products".</summary>
+    [JsonIgnore]
+    public string LinkedText => Link switch
+    {
+        NoteLink.Category => "the category",
+        NoteLink.Range => "the Range",
+        _ => Products.Count == 1 ? "the product" : $"the {Products.Count} products"
+    };
 
     [JsonIgnore]
     public string? LinkText => Link switch
     {
         NoteLink.Products => "Products: " + string.Join(", ", Products.Select(product => product.Name)),
         NoteLink.Category => $"Category: {CategoryName}",
+        NoteLink.Range => $"Range: {RangeName}",
         _ => null
     };
 
@@ -213,6 +249,7 @@ public sealed class CapturedNote
         Link = link;
         Products.Clear();
         (CategoryId, CategoryName) = (null, null);
+        (RangeId, RangeName) = (null, null);
     }
 
     /// <summary>Adds what keeps notes from being saved, by the field that it is about. The rules are the website's.</summary>
@@ -228,6 +265,8 @@ public sealed class CapturedNote
                 problems[LinkField(i)] = "Add a product, or link the note to None.";
             if (note is { Link: NoteLink.Category, CategoryId: null })
                 problems[LinkField(i)] = "Choose a category, or link the note to None.";
+            if (note is { Link: NoteLink.Range, RangeId: null })
+                problems[LinkField(i)] = "Choose a Range, or link the note to None.";
         }
     }
 
@@ -236,3 +275,33 @@ public sealed class CapturedNote
 }
 
 public sealed record LinkedProduct(Guid Id, string Name);
+
+/// <summary>A note that the server had at the last Sync. Its texts are the website's.</summary>
+/// <param name="Products">Has a null for each product that the rep may not see.</param>
+/// <param name="CategoryPath">Null when it is not linked to a category, or the rep may not see that.</param>
+/// <param name="Range">Null when it is not linked to a Range, or the rep may not see that.</param>
+public sealed record SavedNote(
+    string Text, NoteLink Link, SavedProductDto?[] Products, string[]? CategoryPath, SavedNoteRange? Range) : IWrittenNote
+{
+    private const string Hidden = "Not available to you";
+
+    [JsonIgnore]
+    public string? LinkText => Link switch
+    {
+        NoteLink.Products =>
+            "Products: " + string.Join(", ", Products.Select(product => product?.Name ?? "Unavailable product")),
+        NoteLink.Category => $"Category: {(CategoryPath is null ? Hidden : string.Join(" > ", CategoryPath))}",
+        NoteLink.Range => $"Range: {Range?.FullName ?? Hidden}",
+        _ => null
+    };
+
+    /// <summary>Notes of which a day that an older app saved has only the text.</summary>
+    internal static SavedNote[] FromTexts(string[] texts) =>
+        Array.ConvertAll(texts, text => new SavedNote(text, NoteLink.None, [], null, null));
+}
+
+/// <param name="IsArchived">Whether it was archived after the note was linked to it.</param>
+public sealed record SavedNoteRange(string Name, bool IsArchived)
+{
+    [JsonIgnore] public string FullName => IsArchived ? $"{Name} (archived)" : Name;
+}

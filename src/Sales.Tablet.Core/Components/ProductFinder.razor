@@ -1,18 +1,20 @@
-@* Finds products in the snapshot, and offers what the page wants to do with each. *@
+@* Finds products in the snapshot, and offers what the page wants to do with each. For an Order, it starts with the Order Pad. *@
 @inject TabletDay Day
 
+@{
+    ProductFilter filter = Filter;
+}
 <div class="form-row">
     <div class="field">
         <label for="@($"{Id}-search")">Product name or code</label>
         <input id="@($"{Id}-search")" type="search" maxlength="@CatalogLimits.MaxNameLength" autocomplete="off"
-               @bind:event="oninput" @bind:get="_search" @bind:set="value => Find(value, _categoryId)" />
+               @bind:event="oninput" @bind:get="filter.Words" @bind:set="value => Find(filter with { Words = value })" />
     </div>
     @if (Day.Snapshot!.Categories.Length > 0)
     {
         <div class="field">
             <label for="@($"{Id}-category")">Category</label>
-            <select id="@($"{Id}-category")" value="@_categoryId"
-                    @onchange="change => Find(_search, int.TryParse(change.Value as string, out int id) ? id : null)">
+            <select id="@($"{Id}-category")" value="@filter.CategoryId" @onchange="change => Find(filter with { CategoryId = IdOf(change) })">
                 <option value="">All categories</option>
                 @foreach (RepCategoryDto category in Day.Snapshot.Categories)
                 {
@@ -21,45 +23,88 @@
             </select>
         </div>
     }
-</div>
-@if (!string.IsNullOrWhiteSpace(_search) || _categoryId is not null)
-{
-    SnapshotProduct[] found = [.. Day.Snapshot!.SearchProducts(_search, _categoryId)];
-    <p role="status">@(found.Length == 0
-            ? string.IsNullOrWhiteSpace(_search) ? "No products in this category" : $"No products match '{_search}'"
-        : found.Length > _shown ? $"Showing {_shown} of {found.Length} products"
-        : found.Length == 1 ? "1 product" : $"{found.Length} products")</p>
-    <ul class="products" role="list">
-        @foreach (SnapshotProduct product in found.Take(_shown))
-        {
-            <li @key="product.Id">
-                <div>
-                    <strong>@product.Name</strong> @product.Sku
-                    @if (Details is not null)
-                    {
-                        @Details(product)
-                    }
-                    else if (product.NoticeText is { } notice)
-                    {
-                        <div class="source">@notice</div>
-                    }
-                </div>
-                @ChildContent(product)
-            </li>
-        }
-    </ul>
-    @if (found.Length > _shown)
+    @if (Ranges.Length > 0)
     {
-        <button type="button" class="btn btn-secondary" @onclick="() => _shown += Step">Show more products</button>
+        ILookup<bool, RepRangeDto> ranges = Ranges.ToLookup(range => range.IsOutside);
+        <div class="field">
+            <label for="@($"{Id}-range")">Range</label>
+            <select id="@($"{Id}-range")" value="@filter.RangeId" @onchange="change => Find(filter with { RangeId = IdOf(change) })">
+                @if (!ranges.Contains(true))
+                {
+                    <option value="">All products</option>
+                    @List(ranges[false])
+                }
+                else
+                {
+                    <option value="">Choose a Range</option>
+                    @if (ranges.Contains(false))
+                    {
+                        <optgroup label="Your Ranges">@List(ranges[false])</optgroup>
+                    }
+                    <optgroup label="@RepRangeDto.OutsideText">@List(ranges[true])</optgroup>
+                }
+            </select>
+        </div>
     }
+    @if (Brands.Length > 0)
+    {
+        <div class="field">
+            <label for="@($"{Id}-brand")">Your Specialist brands</label>
+            <select id="@($"{Id}-brand")" value="@filter.BrandId" @onchange="change => Find(filter with { BrandId = IdOf(change) })">
+                <option value="">All products</option>
+                @foreach (RepBrandDto brand in Brands)
+                {
+                    <option value="@brand.Id">@brand.Name</option>
+                }
+            </select>
+        </div>
+    }
+</div>
+@if (OrderFor is not null)
+{
+    OrderPad pad = OrderPad.List(Day.Snapshot!, OrderFor, filter);
+    HashSet<int> closed = filter.IsNarrowed ? _closedMatches : _closed;
+    @if (pad.LeavesOut)
+    {
+        <p>These are the products in your Ranges and those in no Range. Search, or choose a category or Range, to find any other.</p>
+    }
+    @foreach ((SnapshotRange range, SnapshotProduct[] items) in pad.Agreed)
+    {
+        bool isOpen = !closed.Contains(range.Id);
+        <details class="agreed-products" id="@($"agreed-{range.Id}")" @key="range.Id" open="@isOpen">
+            <summary @onclick="() => Toggle(closed, range.Id)" @onclick:preventDefault>
+                <h3>@range.Name</h3>
+                <span>Agreed Range · @ProductList.Count(items.Length)</span>
+            </summary>
+            @if (items.Length == 0)
+            {
+                <p>Its products are listed above or can't be ordered now.</p>
+            }
+            else if (isOpen)
+            {
+                <ProductList Filter="filter" Items="items" Details="Details" ChildContent="ChildContent" Of="@range.Name" />
+            }
+        </details>
+    }
+    @if (pad.Agreed.Length > 0)
+    {
+        <h3>Other products</h3>
+    }
+    <ProductList Filter="filter" Items="pad.Others" Details="Details" ChildContent="ChildContent"
+                 EmptyText="@(pad.Agreed.Length == 0 ? DescribeNone(filter) : filter.IsNarrowed ? "No other products match" : "There are no other products")" />
+}
+else if (filter.IsNarrowed)
+{
+    <ProductList Filter="filter" Items="[.. filter.Find(Day.Snapshot!)]" Details="Details" ChildContent="ChildContent"
+                 EmptyText="@DescribeNone(filter)" />
 }
 
 @code {
-    internal const int Step = 20;
+    // The Agreed Ranges that the rep closed, and those that they closed among the matches of this search.
+    private readonly HashSet<int> _closed = [];
+    private readonly HashSet<int> _closedMatches = [];
 
-    private string? _search;
-    private int? _categoryId;
-    private int _shown = Step;
+    private ProductFilter _filter = new();
 
     /// <summary>What the ids of its fields begin with.</summary>
     [Parameter, EditorRequired] public string Id { get; set; } = "";
@@ -69,5 +114,49 @@
     /// <summary>What to say beneath a product's name, instead of whether it can be counted.</summary>
     [Parameter] public RenderFragment<SnapshotProduct>? Details { get; set; }
 
-    private void Find(string? search, int? categoryId) => (_search, _categoryId, _shown) = (search, categoryId, Step);
+    /// <summary>
+    ///     The Location to list the Order Pad of, which can also be narrowed to a Range or to a brand that the rep is a
+    ///     Specialist for there. Without one, nothing is listed until the rep searches.
+    /// </summary>
+    [Parameter] public SnapshotLocation? OrderFor { get; set; }
+
+    /// <summary>
+    ///     Whether the order is for the branches of that Location. The rep's Specialist brands there then say nothing
+    ///     about the branches, so they are left out.
+    /// </summary>
+    [Parameter] public bool IsForBranches { get; set; }
+
+    private RepRangeDto[] Ranges => OrderFor is null ? [] : Day.Snapshot!.RangesToLookIn;
+    private RepBrandDto[] Brands => OrderFor is null || IsForBranches ? [] : [.. Day.Snapshot!.FindSpecialistBrands(OrderFor)];
+
+    /// <summary>What the rep chose, without a Range or brand that is gone since a Sync.</summary>
+    private ProductFilter Filter => _filter with
+    {
+        RangeId = Array.Exists(Ranges, range => range.Id == _filter.RangeId) ? _filter.RangeId : null,
+        BrandId = Array.Exists(Brands, brand => brand.Id == _filter.BrandId) ? _filter.BrandId : null
+    };
+
+    private static string DescribeNone(ProductFilter filter) => filter.HasWords ? $"No products match '{filter.Words}'"
+        : filter is { CategoryId: not null, RangeId: null, BrandId: null } ? "No products in this category"
+        : "There are no products here";
+
+    private static int? IdOf(ChangeEventArgs change) => int.TryParse(change.Value as string, out int id) ? id : null;
+
+    private void Find(ProductFilter filter)
+    {
+        _filter = filter;
+        _closedMatches.Clear();
+    }
+
+    private static RenderFragment List(IEnumerable<RepRangeDto> ranges) =>
+        @<text>@foreach (RepRangeDto range in ranges)
+        {
+            <option value="@range.Id">@range.Name</option>
+        }</text>;
+
+    private static void Toggle(HashSet<int> closed, int rangeId)
+    {
+        if (!closed.Remove(rangeId))
+            closed.Add(rangeId);
+    }
 }

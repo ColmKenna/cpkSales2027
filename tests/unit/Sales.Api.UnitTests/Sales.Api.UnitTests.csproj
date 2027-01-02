@@ -21,6 +21,7 @@
         <Using Include="Xunit" />
         <Using Include="Tests.Shared" />
         <Compile Include="..\..\shared\BeforeSaveInterceptor.cs" Link="Shared\BeforeSaveInterceptor.cs" />
+        <Compile Include="..\..\shared\OrderingSqliteTemplate.cs" Link="Shared\OrderingSqliteTemplate.cs" />
     </ItemGroup>
 
     <ItemGroup>

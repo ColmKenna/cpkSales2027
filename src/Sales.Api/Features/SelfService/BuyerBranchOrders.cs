@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Visits;
+using static Sales.Api.Features.Visits.MultiBranchOrderRequests;
 
 namespace Sales.Api.Features.SelfService;
 
@@ -84,12 +85,6 @@ internal static class BuyerBranchOrders
     /// <summary>What asks for all products instead of a range.</summary>
     public const int AllProducts = 0;
 
-    private sealed record SetBranches(int[]? BranchIds);
-
-    // Unit is the one that the buyer saw, so that a quantity never ends up in another unit than they meant.
-    private sealed record SetQuantities(
-        decimal Quantity, UnitOfMeasure Unit = UnitOfMeasure.Each, BranchQuantity[]? Adjustments = null);
-
     private sealed record ProductQuantity(Guid ProductId, decimal Quantity);
 
     private sealed record SetBranchQuantities(ProductQuantity[]? Lines);
@@ -97,8 +92,6 @@ internal static class BuyerBranchOrders
     private sealed record PlaceOrder(string? Seen);
 
     private sealed record StartWith(int? RangeId);
-
-    private sealed record ChangedBranchOrder(int LocationId);
 
     public static void MapBuyerBranchOrders(this RouteGroupBuilder customer)
     {
@@ -134,9 +127,7 @@ internal static class BuyerBranchOrders
     {
         if (await CustomerAuthentication.CurrentAsync(http, db, clock, token) is not { } account)
             return Results.Unauthorized();
-        return request.BranchIds is not { Length: > 0 } branchIds
-            ? ValidationProblems.SingleField(nameof(SetBranches.BranchIds), "Choose at least one branch.")
-            : Describe(masterId, await store.SetBranchesAsync(masterId, OrderTaker.From(account), branchIds, token));
+        return await store.SetBranchesAsync(masterId, OrderTaker.From(account), request, token);
     }
 
     private static async Task<IResult> SetBranchQuantitiesAsync(HttpContext http, int masterId, int branchId,
@@ -162,12 +153,7 @@ internal static class BuyerBranchOrders
     {
         if (await CustomerAuthentication.CurrentAsync(http, db, clock, token) is not { } account)
             return Results.Unauthorized();
-        BranchQuantity[] adjustments = request.Adjustments ?? [];
-        if (adjustments.Any(adjustment => adjustment is null) ||
-            adjustments.DistinctBy(adjustment => adjustment.BranchId).Count() != adjustments.Length)
-            return ValidationProblems.SingleField(nameof(SetQuantities.Adjustments), "Adjust each branch once.");
-        return Describe(masterId, await store.SetLineAsync(
-            masterId, OrderTaker.From(account), productId, request.Quantity, request.Unit, adjustments, token));
+        return await store.SetLineAsync(masterId, OrderTaker.From(account), productId, request, token);
     }
 
     private static async Task<IResult> RemoveLineAsync(HttpContext http, int masterId, Guid productId,
@@ -290,19 +276,4 @@ internal static class BuyerBranchOrders
 
         Task<int> UpdateAsync() => own.ExecuteUpdateAsync(s => s.SetProperty(x => x.RangeId, rangeId), token);
     }
-
-    private static IResult Describe(int masterId, MultiBranchStatus status) => status switch
-    {
-        MultiBranchStatus.Done => Results.Ok(new ChangedBranchOrder(masterId)),
-        MultiBranchStatus.NotFound => Results.NotFound(),
-        MultiBranchStatus.Closed => Results.Conflict(),
-        MultiBranchStatus.BranchesChanged or MultiBranchStatus.Changed =>
-            Results.StatusCode(StatusCodes.Status412PreconditionFailed),
-        MultiBranchStatus.QuantityNotAllowed => ValidationProblems.SingleField(
-            nameof(SetQuantities.Quantity),
-            $"Enter quantities up to {CallLimits.MaxOrderQuantity} that fit the product's minimum and step, for at least one branch."),
-        MultiBranchStatus.Full => ValidationProblems.SingleField(
-            "Lines", $"An order can have up to {CallLimits.MaxOrderLines} products."),
-        _ => Results.UnprocessableEntity()
-    };
 }

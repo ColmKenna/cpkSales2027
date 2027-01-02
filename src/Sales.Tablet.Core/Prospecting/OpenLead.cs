@@ -21,10 +21,10 @@ public sealed record OpenLead(
     /// <summary>Whether the rep has to wait before they can visit it.</summary>
     public bool IsScheduledOn(DateOnly today) => ActionableFrom > today;
 
-    /// <summary>Such as "No activity for 9 weeks". Null unless it is Stale.</summary>
+    /// <summary>Such as "No activity for 9 weeks — follow up or archive". Null unless it is Stale.</summary>
     [JsonIgnore]
     public string? StaleText =>
-        WeeksQuiet is { } weeks ? $"No activity for {weeks} {(weeks == 1 ? "week" : "weeks")}" : null;
+        WeeksQuiet is { } weeks ? $"No activity for {weeks} {(weeks == 1 ? "week" : "weeks")} — follow up or archive" : null;
 
     /// <summary>Such as "Actionable from Mon 1 Feb 2027 · Added Sat 26 Dec 2026".</summary>
     [JsonIgnore]
@@ -35,3 +35,20 @@ public sealed record OpenLead(
         FollowedUpOn is { } day ? $"Followed up {VisitDueDto.Format(day)}" : null
     }.OfType<string>());
 }
+
+/// <summary>A Lead that is Dead or Converted.</summary>
+/// <param name="SettledOn">The day on which the rep archived it or saved the Prospect.</param>
+/// <param name="ClosedReason">Why the rep archived it. Null when it was Converted.</param>
+/// <param name="Prospect">What it became. Null when it is Dead.</param>
+public sealed record SettledLead(OpenLead Lead, DateOnly SettledOn, string? ClosedReason, LeadProspect? Prospect);
+
+/// <summary>The Prospect that a Lead became.</summary>
+public sealed record LeadProspect(Guid SubmissionId, string Name, TownDto Town)
+{
+    /// <summary>Such as "Main Street Pharmacy in Arklow, Wicklow".</summary>
+    [JsonIgnore] public string Text => $"{Name} in {Town.Name}, {Town.County}";
+}
+
+/// <param name="Latest">Latest first.</param>
+/// <param name="HasEarlier">Whether the website has more than those.</param>
+public sealed record SettledLeads(SettledLead[] Latest, bool HasEarlier);

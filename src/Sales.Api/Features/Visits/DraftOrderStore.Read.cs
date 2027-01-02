@@ -6,6 +6,15 @@ using Sales.Api.Features.Pricing;
 
 namespace Sales.Api.Features.Visits;
 
+/// <summary>A draft that a rep has not submitted, as their tablet names it.</summary>
+/// <param name="At">When it was started, in the reps' local time.</param>
+/// <param name="Products">How many products are on it.</param>
+/// <param name="OrderedBy">The Master Location that ordered it for this branch, or null when the location did.</param>
+/// <param name="CanContinue">Whether the rep can still change and submit it. Otherwise they can only delete it.</param>
+internal sealed record WaitingDraft(
+    int Id, int LocationId, string Location, string Customer, string Town, DateTimeOffset At, int Products, string? OrderedBy,
+    bool CanContinue);
+
 internal sealed partial class DraftOrderStore
 {
     private sealed class CallStockSnapshot
@@ -42,6 +51,28 @@ internal sealed partial class DraftOrderStore
         return order is null && !canDraft
             ? (DraftOrderStatus.Closed, null)
             : (DraftOrderStatus.Done, await DescribeAsync(locationId, taker, order, isAssigned, canDraft, cancellationToken));
+    }
+
+    /// <summary>Lists every draft of a rep, wherever it is for, latest first.</summary>
+    public async Task<IReadOnlyList<WaitingDraft>> ReadDraftsAsync(string repId, CancellationToken cancellationToken = default)
+    {
+        IQueryable<LocationOrder> draftable = db.LocationOrders.DraftableAt(coverage.AssignedTo(repId));
+        List<WaitingDraft> drafts = await db.LocationOrders.AsNoTracking()
+            .Where(order => order.RepId == repId && order.State == LocationOrderState.Draft)
+            .OrderByDescending(order => order.CapturedAtUtc)
+            .ThenByDescending(order => order.Id)
+            .Select(order => new WaitingDraft(
+                order.Id,
+                order.LocationId,
+                order.Location.Name,
+                order.Location.Customer.Name,
+                order.Location.Town.Name,
+                order.CapturedAtUtc,
+                order.Lines.Select(line => line.ProductId).Distinct().Count(),
+                order.OrderedBy!.Name,
+                draftable.Any(open => open.Id == order.Id)))
+            .ToListAsync(cancellationToken);
+        return drafts.ConvertAll(draft => draft with { At = BusinessCalendar.ToLocal(draft.At) });
     }
 
     private async Task<(DraftOrderStatus Status, LocationOrder? Order)> LoadOpenOrderAsync(

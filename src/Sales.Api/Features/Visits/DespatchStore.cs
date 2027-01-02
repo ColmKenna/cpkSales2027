@@ -161,17 +161,23 @@ internal sealed class DespatchStore(OrderingDbContext db, BusinessCalendar calen
 
     /// <summary>Reads what was despatched of each product on an order, earliest first, with one entry for each day.</summary>
     public static async Task<ILookup<Guid, LineDespatch>> ReadAsync(
-        OrderingDbContext db, int orderId, CancellationToken cancellationToken)
+        OrderingDbContext db, int orderId, CancellationToken cancellationToken) =>
+        (await ReadByOrderAsync(db, [orderId], cancellationToken))[orderId];
+
+    /// <summary>Does what <see cref="ReadAsync" /> does for several orders, and has an entry for each of them.</summary>
+    public static async Task<IReadOnlyDictionary<int, ILookup<Guid, LineDespatch>>> ReadByOrderAsync(
+        OrderingDbContext db, int[] orderIds, CancellationToken cancellationToken)
     {
-        var lines = await db.Despatches.AsNoTracking()
-            .Where(despatch => despatch.OrderId == orderId)
-            .SelectMany(despatch => despatch.Lines, (despatch, line) =>
-                new { line.ProductId, despatch.DespatchedOn, line.Quantity })
-            .ToListAsync(cancellationToken);
-        return lines
+        var lines = (await db.Despatches.AsNoTracking()
+                .Where(despatch => orderIds.Contains(despatch.OrderId))
+                .SelectMany(despatch => despatch.Lines, (despatch, line) =>
+                    new { despatch.OrderId, line.ProductId, despatch.DespatchedOn, line.Quantity })
+                .ToListAsync(cancellationToken))
+            .ToLookup(line => line.OrderId);
+        return orderIds.ToDictionary(orderId => orderId, orderId => lines[orderId]
             .GroupBy(line => (line.ProductId, line.DespatchedOn), line => line.Quantity)
             .OrderBy(day => day.Key.DespatchedOn)
-            .ToLookup(day => day.Key.ProductId, day => new LineDespatch(day.Key.DespatchedOn, day.Sum()));
+            .ToLookup(day => day.Key.ProductId, day => new LineDespatch(day.Key.DespatchedOn, day.Sum())));
     }
 
     /// <summary>

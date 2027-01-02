@@ -1,12 +1,5 @@
 namespace Sales.Web.Services;
 
-/// <summary>A business that a rep visited and that is not a customer.</summary>
-public sealed record ProspectDto(int Id, string Name, TownDto Town)
-{
-    /// <summary>Such as "Main Street Pharmacy in Arklow, Wicklow".</summary>
-    public string Text => $"{Name} in {Town.Name}, {Town.County}";
-}
-
 /// <summary>A prospect in the rep's own list.</summary>
 /// <param name="Susceptibility">"High", "Medium" or "Low", or null when the rep was not asked.</param>
 /// <param name="ToComplete">What is still missing: "Address", "ContactDetails" or "LocationType".</param>
@@ -36,13 +29,6 @@ public sealed record ProspectProgressDto(string[] ToComplete)
         _ => detail
     }));
 }
-
-/// <summary>What the rep adds to a prospect after the visit. Each is null until then.</summary>
-public sealed record ProspectDetailsDto(string? Address, string? MainContact, int? LocationTypeId);
-
-/// <param name="Susceptibility">"High", "Medium" or "Low".</param>
-/// <param name="Notes">Why the rep chose it, or null.</param>
-public sealed record ProspectRatingDto(string Susceptibility, string? Notes, DateOnly RatedOn);
 
 /// <summary>All that the rep saved about a prospect.</summary>
 /// <param name="Revision">Which version of the details this is.</param>
@@ -76,12 +62,6 @@ public sealed record ProspectLocationDto(int LocationId);
 internal static class ProspectOrders
 {
     public const string Annotation = "Prospect — accepting converts to customer";
-}
-
-public sealed record ProspectPositionDto(PositionDto Position, double AccuracyMetres)
-{
-    /// <summary>Such as "52.79410, -6.16490, to within about 12 m".</summary>
-    public string Text => new ReadPositionDto(Position.Latitude, Position.Longitude, AccuracyMetres).Text;
 }
 
 /// <param name="Towns">The towns that the lead's text ends with.</param>

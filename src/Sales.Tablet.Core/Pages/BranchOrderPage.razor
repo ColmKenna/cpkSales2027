@@ -10,7 +10,7 @@
 else
 {
     SnapshotLocation? location = Day.Snapshot!.FindLocation(order.LocationId);
-    SnapshotChain? chain = location?.Chain;
+    SnapshotChain? chain = location is null ? null : Day.FindChain(location);
     <nav class="path" aria-label="Breadcrumb">
         <a href="">Home</a>
         <a href="locations">Find a Location</a>
@@ -121,7 +121,7 @@ else
                                     <strong>@line.Name</strong> @line.Sku
                                     @if (product is null)
                                     {
-                                        <div class="field-validation-error">No longer available to you. Remove it.</div>
+                                        <div class="field-validation-error" id="@($"error-{line.ProductId}")">No longer available to you. Remove it.</div>
                                     }
                                     else
                                     {
@@ -138,7 +138,8 @@ else
                                     }
                                 </div>
                                 <div class="actions">
-                                    <button type="button" class="btn btn-secondary" aria-label="@($"Remove for every branch: {line.Name}")" @onclick="() => RemoveAsync(order, line)">Remove</button>
+                                    <button type="button" class="btn btn-secondary" aria-label="@($"Remove for every branch: {line.Name}")"
+                                            aria-describedby="@(product is null ? $"error-{line.ProductId}" : null)" @onclick="() => RemoveAsync(order, line)">Remove</button>
                                 </div>
                             </li>
                         }
@@ -152,28 +153,7 @@ else
                 {
                     <p class="field-validation-error" role="alert">An order can have up to @CallLimits.MaxOrderLines products.</p>
                 }
-                @foreach ((SnapshotRange range, SnapshotProduct[] items) in ListAgreed(chain))
-                {
-                    <details class="agreed-products" id="agreed-@range.Id" @key="range.Id">
-                        <summary>
-                            <h3>@range.Name</h3>
-                            <span>Agreed Range · @(items.Length == 1 ? "1 product" : $"{items.Length} products")</span>
-                        </summary>
-                        <ul class="products" role="list">
-                            @foreach (SnapshotProduct product in items)
-                            {
-                                <li @key="product.Id">
-                                    <div>
-                                        <strong>@product.Name</strong> @product.Sku
-                                        @Describe((prices, product.Id))
-                                    </div>
-                                    @Offer((order, prices, product))
-                                </li>
-                            }
-                        </ul>
-                    </details>
-                }
-                <ProductFinder Id="product">
+                <ProductFinder Id="product" OrderFor="location" IsForBranches="true">
                     <Details Context="product">
                         @Describe((prices, product.Id))
                     </Details>
@@ -273,22 +253,6 @@ else
                 <button type="button" class="btn btn-secondary" aria-label="@($"Add for all branches: {found.Product.Name}")" @onclick="() => AddAsync(found.Order, found.Product)">Add for all</button>
             }
         </div>;
-
-    /// <summary>A product that is in several Agreed Ranges is only in the one that was agreed first, as on the website.</summary>
-    private IEnumerable<(SnapshotRange, SnapshotProduct[])> ListAgreed(SnapshotChain? chain)
-    {
-        HashSet<Guid> listed = [];
-        foreach (SnapshotRange range in chain?.AgreedRanges ?? [])
-        {
-            SnapshotProduct[] items =
-            [
-                .. range.ProductIds.Where(listed.Add).Select(Day.Snapshot!.FindProduct).OfType<SnapshotProduct>()
-                    .OrderBy(product => product.Name, StringComparer.OrdinalIgnoreCase)
-            ];
-            if (items.Length > 0)
-                yield return (range, items);
-        }
-    }
 
     /// <summary>The product as it is sold now, or null when the rep may not see it any more.</summary>
     private SnapshotProduct? Follow(BranchOrderLine line)

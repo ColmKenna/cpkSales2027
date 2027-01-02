@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.NotSupplied;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
@@ -42,11 +44,20 @@ public sealed class TabletDay(
     CallBook calls,
     OrderBook orders,
     LeadBook leads,
+    LeadUpdateBook leadUpdates,
     ProspectBook prospects,
+    ProspectUpdateBook prospectUpdates,
     PositionBook positions,
+    PositionCorrectionBook positionCorrections,
+    ClosureBook closures,
+    DurationBook durations,
+    DecisionBook decisions,
     MoveBook moves,
+    SequenceBook sequences,
     BranchOrderBook branchOrders,
     InvitationBook invitations,
+    AccountRequestBook accountRequests,
+    AnswerBook answers,
     RequestLists requests,
     TimeProvider timeProvider)
 {
@@ -56,13 +67,23 @@ public sealed class TabletDay(
 
     // Everything that the rep records here.
     private readonly WorkBook[] _books =
-        [moves, calls, orders, branchOrders, leads, prospects, positions, invitations];
+    [
+        moves, closures, durations, decisions, sequences, calls, orders, branchOrders, leads, leadUpdates, prospects,
+        prospectUpdates, positions, positionCorrections, invitations, accountRequests, answers
+    ];
 
     // The same in the stages in which it is sent, each once the one before it has arrived: the server has to know the Call
     // that an Order was taken on, and the Lead that a Prospect comes from. A visit is on its day before the Call that
-    // completes it.
+    // completes it, and before the sequence of that day. A Prospect goes before the Calls and Orders there. Within a stage,
+    // what shares a queue goes in the order in which the rep saved it: what they did with a Lead before the Prospect that it
+    // became, and a Location's closures among what they planned there.
     private readonly WorkBook[][] _stages =
-        [[moves, leads], [calls, prospects], [orders, branchOrders, positions, invitations]];
+    [
+        [moves, closures, durations, decisions, leads],
+        [leadUpdates, prospects],
+        [sequences, calls, prospectUpdates],
+        [orders, branchOrders, positions, positionCorrections, invitations, accountRequests, answers]
+    ];
 
     // The same refresh token works once, so only one thing at a time may talk to the servers for the rep.
     private readonly SemaphoreSlim _connection = new(1, 1);
@@ -73,7 +94,7 @@ public sealed class TabletDay(
     private PriceCache? _prices;
 
     private sealed record PriceCache(
-        RepSnapshot Snapshot, int LocationId, DateOnly Day, CapturedOrder? Excluded, long Version,
+        RepSnapshot Snapshot, int LocationId, Guid? ProspectId, DateOnly Day, CapturedOrder? Excluded, long Version,
         decimal Given, (Guid ProductId, decimal Quantity)[] Taken, LocationPrices Prices);
 
     private static readonly DayMessage WindowPassed = new(
@@ -121,14 +142,185 @@ public sealed class TabletDay(
     /// <summary>The Leads that the rep captured here. It is empty while the day is closed.</summary>
     public LeadBook Leads => leads;
 
+    /// <summary>What the rep did with their Leads here. It is empty while the day is closed.</summary>
+    public LeadUpdateBook LeadUpdates => leadUpdates;
+
+    /// <summary>
+    ///     The Leads that the rep can work, newest first: those of the last Sync and those that they captured here since, as
+    ///     they are after what the rep did with them here.
+    /// </summary>
+    public IEnumerable<OpenLead> OpenLeads =>
+        Snapshot is { } snapshot ? leadUpdates.Apply(leads.FindOpen(snapshot), snapshot) : [];
+
+    /// <summary>The Leads that are Dead or Converted, latest first: those that the rep archived here since the last Sync, and its own.</summary>
+    public IEnumerable<SettledLead> SettledLeads => Snapshot is { } snapshot
+        ? leadUpdates.FindArchived(leads.FindOpen(snapshot), snapshot).Concat(snapshot.SettledLeads?.Latest ?? [])
+        : [];
+
     /// <summary>The Prospects that the rep saved here. It is empty while the day is closed.</summary>
     public ProspectBook Prospects => prospects;
+
+    /// <summary>What the rep changed about Prospects here. It is empty while the day is closed.</summary>
+    public ProspectUpdateBook ProspectUpdates => prospectUpdates;
+
+    /// <summary>
+    ///     The Prospects that the rep can go on with, newest first: those of the last Sync and those that they saved here
+    ///     since, as they are after what the rep changed here.
+    /// </summary>
+    public IEnumerable<OpenProspect> OpenProspects => Snapshot is { } snapshot
+        ? prospects.FindOpen(snapshot).Select(prospect => prospectUpdates.Apply(prospect, snapshot))
+        : [];
+
+    /// <summary>
+    ///     The Prospects that became customers or that Head Office decided on, latest first. Customers are as they are after
+    ///     what the rep added here.
+    /// </summary>
+    public IEnumerable<SettledProspect> SettledProspects => Snapshot is { SettledProspects.Latest: { } latest } snapshot
+        ? latest.Select(settled => settled.IsCustomer
+            ? settled with { Prospect = prospectUpdates.ApplyMissing(settled.Prospect, snapshot) }
+            : settled)
+        : [];
 
     /// <summary>The positions that the rep took here. It is empty while the day is closed.</summary>
     public PositionBook Positions => positions;
 
+    /// <summary>The positions that the rep took back here. It is empty while the day is closed.</summary>
+    public PositionCorrectionBook PositionCorrections => positionCorrections;
+
+    /// <summary>Where a Location is, with what the rep took and took back here since the last Sync.</summary>
+    internal StandingPosition FindPosition(SnapshotLocation location) =>
+        StandingPosition.Of(Snapshot!, location, positions, positionCorrections);
+
     /// <summary>The visits that the rep moved here. It is empty while the day is closed.</summary>
     public MoveBook Moves => moves;
+
+    /// <summary>How long visits take, as the rep entered it here. It is empty while the day is closed.</summary>
+    public DurationBook Durations => durations;
+
+    /// <summary>What the rep decided here about visits that nobody made in time. It is empty while the day is closed.</summary>
+    public DecisionBook Decisions => decisions;
+
+    /// <summary>
+    ///     The Cycle End Digest of the last Sync, as it is after what the rep decided and moved here since. A Call that they
+    ///     recorded here takes the visits that it makes out of it. Null while the day is closed, and in one that an older app
+    ///     saved.
+    /// </summary>
+    public CycleEndDigestDto? CycleEnd
+    {
+        get
+        {
+            if (Snapshot is not { CycleEnd: { } digest } snapshot)
+                return null;
+
+            CapturedCall[] made = [.. calls.FindVisits(snapshot)];
+            ILookup<int, PlannedVisitDto> planned =
+                Planner!.Locations.SelectMany(stop => stop.Visits).ToLookup(visit => visit.Id);
+            EndedVisitDto[] visits =
+            [
+                .. digest.Waiting.Concat(digest.Decided)
+                    .Where(visit => !Array.Exists(
+                        made, call => call.Completes(visit.Location.Id, null, visit.Campaign, visit.OneOff)))
+                    .OrderBy(visit => visit.EndsOn)
+                    .Select(visit => decisions.Apply(visit, snapshot) is var decided && decided.IsMissed
+                        ? decided with { ScheduledOn = null }
+                        : decided with { ScheduledOn = FindDay(decided) })
+            ];
+            return new CycleEndDigestDto(
+                Today,
+                digest.Day,
+                [.. visits.Where(visit => visit.Decision is null)],
+                [.. visits.Where(visit => visit.Decision is not null)]);
+
+            // The planner has every visit but those that are on a later day than it goes to.
+            DateOnly? FindDay(EndedVisitDto visit) =>
+                planned[visit.Id].FirstOrDefault() is { } found
+                    ? found.ScheduledOn >= Today ? found.ScheduledOn : null
+                    : visit.ScheduledOn;
+        }
+    }
+
+    /// <summary>Whether the rep made a visit or marked it as missed here, so that the lists leave it out.</summary>
+    internal bool IsSettled(int locationId, VisitDueDto due) =>
+        decisions.IsMissed(Snapshot!, locationId, due) ||
+        calls.FindVisits(Snapshot!).Any(call => call.Completes(locationId, due.StartsOn, due.Campaign, due.OneOff));
+
+    /// <summary>
+    ///     One of the visits that the last Sync said were scheduled for its day, as it is after the Calls that the rep recorded
+    ///     here since. It is done once nothing there waits on that day any more, as on the website.
+    /// </summary>
+    internal TodaysVisitDto Update(TodaysVisitDto visit, PlannerDto planner)
+    {
+        CapturedCall[] made = visit.MadeAt is not null ? [] :
+        [
+            .. calls.FindVisits(Snapshot!).Where(call => Completes(call, visit.Due.Campaign) ||
+                Array.Exists(visit.Campaigns, campaign => Completes(call, campaign)))
+        ];
+        if (made.Length == 0)
+            return visit;
+
+        PlannedVisitDto? open = planner.Locations.FirstOrDefault(stop => stop.Stop == visit.Stop)?.Visits
+            .FirstOrDefault(planned => planned.State == "Open" && planned.ScheduledOn == Snapshot!.Today.Date);
+        return open is null
+            ? visit with { MadeAt = made[0].SavedAt, Campaigns = [] }
+            : visit with
+            {
+                Due = visit.Due with
+                {
+                    StartsOn = open.StartsOn, EndsOn = open.EndsOn, IsOverdue = open.IsOverdue, Campaign = open.Campaign
+                },
+                Campaigns = [.. visit.Campaigns.Where(campaign => !Array.Exists(made, call => Completes(call, campaign)))]
+            };
+
+        bool Completes(CapturedCall call, CampaignDto? campaign) =>
+            call.Completes(visit.LocationId, null, campaign, visit.Due.OneOff);
+    }
+
+    /// <summary>The temporary closures that the rep entered here. It is empty while the day is closed.</summary>
+    public ClosureBook Closures => closures;
+
+    /// <summary>
+    ///     Finds when a Location is closed for a while, now or later, with what the rep entered here since the last Sync. Null
+    ///     when it isn't.
+    /// </summary>
+    public ClosedDaysDto? FindClosure(SnapshotLocation location) =>
+        closures.Find(Snapshot!, Today, location.Match.Id, location.Closure);
+
+    /// <summary>The rep's part at a Location that went to somebody else, after the visits that they made here. Null at any other.</summary>
+    internal RepHandoverDto? FindHandover(SnapshotLocation location)
+    {
+        if (location.Handover is not { IsVisitOpen: true } handover)
+            return location.Handover;
+
+        PlannedVisitDto[] left =
+        [
+            .. Planner!.Locations.Where(stop => stop.Location.Id == location.Match.Id)
+                .SelectMany(stop => stop.Visits).Where(visit => visit.IsLeft)
+        ];
+        return handover with { IsVisitOpen = left.Length == 0 || Array.Exists(left, visit => visit.State == "Open") };
+    }
+
+    /// <summary>Finds the chain of a Master Location, with the closures that the rep entered here. Null at any other.</summary>
+    internal SnapshotChain? FindChain(SnapshotLocation location) => location.Chain is { } chain
+        ? chain with
+        {
+            Branches =
+            [
+                .. chain.Branches.Select(branch => branch with
+                {
+                    Closure = closures.Find(Snapshot!, Today, branch.Id, branch.Closure)
+                })
+            ]
+        }
+        : null;
+
+    /// <summary>Saves when a Location is closed. See <see cref="ClosureBook.SaveAsync" />.</summary>
+    /// <param name="days">Null when it is open again, or won't close after all.</param>
+    internal Task<bool> SetClosureAsync(SnapshotLocation location, ClosedDaysDto? days) => closures.SaveAsync(
+        Snapshot!, Today, location, days,
+        moves.Unsent.Where(move => move.LocationId == location.Match.Id).Max(move => move.SavedAt));
+
+    /// <summary>The sequences that the rep chose here. It is empty while the day is closed.</summary>
+    public SequenceBook Sequences => sequences;
 
     /// <summary>The multi-branch orders that the rep built here. It is empty while the day is closed.</summary>
     public BranchOrderBook BranchOrders => branchOrders;
@@ -136,14 +328,75 @@ public sealed class TabletDay(
     /// <summary>The invitations that the rep approved here. It is empty while the day is closed.</summary>
     public InvitationBook Invitations => invitations;
 
+    /// <summary>The accounts to order online that the rep asked for here. It is empty while the day is closed.</summary>
+    public AccountRequestBook AccountRequests => accountRequests;
+
+    /// <summary>See <see cref="AccountRequestBook.Update" />.</summary>
+    internal ContactAccountDto[]? FindContacts(SnapshotLocation location) =>
+        accountRequests.Update(location, Snapshot!, Requests);
+
+    /// <summary>What the rep said about Orders that lost products. It is empty while the day is closed.</summary>
+    public AnswerBook Answers => answers;
+
+    /// <summary>
+    ///     The Orders that lost products at their cut-off, latest cut-off first: those that the rep has not told the customer
+    ///     about, and those that they told them about today. A Call that they recorded here at the Location since clears its
+    ///     Orders, as on the website.
+    /// </summary>
+    public IEnumerable<NotSuppliedOrderDto> NotSupplied => Snapshot is { } snapshot
+        ? snapshot.NotSupplied.Select(order => answers.Apply(order, snapshot))
+            .Where(order => !(order.ToldAt is { } toldAt && DateOnly.FromDateTime(toldAt.DateTime) < Today) &&
+                FindSettling(snapshot, order.LocationId, order.RemovedAt) is null)
+        : [];
+
+    /// <summary>
+    ///     Says whether the customer knows what was taken off an Order at its cut-off, as the website does. Null when nothing
+    ///     was, or when an older app saved the day.
+    /// </summary>
+    public string? DescribeTelling(SnapshotOrder order, int locationId)
+    {
+        if (Snapshot is not { } snapshot || order.Telling is not { } telling)
+            return null;
+
+        string? who = telling.IsReadersToTell ? "You" : telling.IsOnline ? "The location's rep" : order.TakenBy;
+        return answers.FindToldAt(order.Id, telling.ToldAt, snapshot) is { } toldAt
+                ? $"{who} told the customer: {WorkText.Format(toldAt)}"
+            : (telling.SettledAt ?? FindSettling(snapshot, locationId, telling.RemovedAt)) is { } settledAt
+                ? $"A Call was recorded at the Location after the cut-off: {WorkText.Format(settledAt)}"
+            : $"{who} {(telling.IsReadersToTell ? "have" : "has")} not told the customer yet.";
+    }
+
+    /// <summary>When the first Call was that the rep recorded here at a Location after a cut-off and that the snapshot can't know, or null.</summary>
+    private DateTimeOffset? FindSettling(RepSnapshot snapshot, int locationId, DateTimeOffset removedAt) =>
+        calls.All.Where(call => call.IsAheadOf(snapshot) && call.SavedAt > removedAt && FindLocationId(call) == locationId)
+            .Min(call => call.SavedAt);
+
     /// <summary>The customers' requests as the server last gave them, or null while the tablet has none.</summary>
     public RequestList? Requests { get; private set; }
 
     /// <summary>
-    ///     The rep's visits of the week of the last Sync and the next one, with what they moved here since. Null while the
-    ///     day is closed.
+    ///     The rep's visits of the week of the last Sync and the next one, with what they moved, put in sequence and made here
+    ///     since. Null while the day is closed.
     /// </summary>
-    public PlannerDto? Planner => Snapshot is { } snapshot ? moves.Plan(snapshot, Today) : null;
+    public PlannerDto? Planner => PlanWithout(null);
+
+    /// <summary>The same as it would be without something that the rep recorded here.</summary>
+    internal PlannerDto? PlanWithout(CapturedWork? work) => Snapshot is { } snapshot
+        ? moves.Plan(snapshot, Today, work is null ? null : [work], sequences.FindLatest(snapshot, Today))
+        : null;
+
+    /// <summary>
+    ///     Offers to move the visits that a town still has on a day, to where the rep has just moved one. Those at a Location
+    ///     that is not on the tablet are left out, because they could not be sent. Null when none of the others can move.
+    /// </summary>
+    internal TownMove? OfferTownMove(int townId, DateOnly from, DateOnly to)
+    {
+        if (Planner?.OfferTownMove(townId, from, to) is not { } offer)
+            return null;
+
+        TownMoveVisit[] visits = [.. offer.Visits.Where(visit => Snapshot!.FindLocation(visit.Location.Location.Id) is not null)];
+        return Array.Exists(visits, visit => visit.CanMove) ? offer with { Visits = visits } : null;
+    }
 
     /// <summary>Everything that the rep recorded here, latest first.</summary>
     public IEnumerable<CapturedWork> Work =>
@@ -203,33 +456,65 @@ public sealed class TabletDay(
             : null;
 
     /// <summary>
+    ///     Finds where the rep can record a Call or take an Order at a Prospect: its Location, or what stands in for that
+    ///     while it has none. Null when its Location is somebody else's, and when the rep can't go on with the Prospect.
+    /// </summary>
+    internal SnapshotLocation? FindLocationOf(Guid prospectId) => Snapshot?.FindLocationOf(prospectId) ??
+        OpenProspects.FirstOrDefault(prospect => prospect.SubmissionId == prospectId && !prospect.HasLocation)?.ToLocation();
+
+    /// <summary>
+    ///     Finds where something was recorded, as the tablet knows it now. Null when that is not the rep's any more. See
+    ///     <see cref="DescribeMissing" />.
+    /// </summary>
+    internal SnapshotLocation? FindLocation(LocationWork work) =>
+        (work.ProspectId is { } prospectId ? FindLocationOf(prospectId) : null) ?? Snapshot?.FindLocation(work.LocationId);
+
+    /// <summary>The id of that Location. Zero for a Prospect while the tablet knows of none.</summary>
+    internal int FindLocationId(LocationWork work) => FindLocation(work)?.Match.Id ?? work.LocationId;
+
+    /// <summary>The page of the Location or the Prospect that something was recorded at.</summary>
+    internal string FindPlacePage(LocationWork work) =>
+        FindLocationId(work) is var id and not 0 ? $"locations/{id}" : $"prospects/{work.ProspectId}";
+
+    /// <summary>Says why <see cref="FindLocation(LocationWork)" /> finds nothing.</summary>
+    internal string DescribeMissing(LocationWork work) => work.ProspectId is not { } prospectId ? "No longer assigned to you."
+        : prospects.Find(prospectId)?.State == WorkState.InProgress ? "You are still changing this Prospect."
+        : OpenProspects.Any(prospect => prospect.SubmissionId == prospectId) ? "No longer assigned to you."
+        : "No longer one of your open Prospects.";
+
+    /// <summary>
     ///     What products cost at a location today. The prices are those of the last Sync, and a promotion counts on its own
     ///     days. Null when the snapshot does not have the location.
     /// </summary>
     /// <param name="order">The Order that they are for, or null. What others give free is not there for this one.</param>
-    public LocationPrices? PricesAt(int locationId, CapturedOrder? order = null)
+    public LocationPrices? PricesAt(int locationId, CapturedOrder? order = null) =>
+        PricesAt(Snapshot?.FindLocation(locationId), order);
+
+    /// <param name="location">One of the snapshot, or what stands in for a Prospect. See <see cref="FindLocationOf" />.</param>
+    /// <param name="order">The Order that they are for, or null.</param>
+    [return: NotNullIfNotNull(nameof(location))]
+    internal LocationPrices? PricesAt(SnapshotLocation? location, CapturedOrder? order = null)
     {
-        if (Snapshot is not { } snapshot)
+        if (location is null)
             return null;
 
+        RepSnapshot snapshot = Snapshot!;
         DateOnly today = Today;
         long version = orders.Version;
         PriceCache? known = _prices;
         if (known is not null && (!ReferenceEquals(known.Snapshot, snapshot) ||
-            known.LocationId != locationId || known.Day != today))
+            known.LocationId != location.Match.Id || known.ProspectId != location.ProspectId || known.Day != today))
             known = null;
         if (known is not null && known.Version == version && ReferenceEquals(known.Excluded, order))
             return known.Prices;
-
-        if (snapshot.FindLocation(locationId) is not { } location)
-            return null;
 
         decimal given = orders.GivenSince(snapshot, today, order);
         (Guid, decimal)[] taken = orders.TakenSince(snapshot, order);
         LocationPrices prices = known is not null && known.Given == given && known.Taken.SequenceEqual(taken)
             ? known.Prices
             : new LocationPrices(snapshot, location, today, given, taken);
-        _prices = new PriceCache(snapshot, locationId, today, order, version, given, taken, prices);
+        _prices = new PriceCache(
+            snapshot, location.Match.Id, location.ProspectId, today, order, version, given, taken, prices);
         return prices;
     }
 
@@ -241,7 +526,7 @@ public sealed class TabletDay(
     /// <param name="isSame">See <see cref="Quote.Price" />.</param>
     internal void Price(CapturedOrder order, Quote quote, bool isSame = false)
     {
-        if (PricesAt(order.LocationId, order) is not { } prices)
+        if (PricesAt(FindLocation(order), order) is not { } prices)
             return;
 
         quote.Price(prices, isSame);
@@ -255,8 +540,27 @@ public sealed class TabletDay(
     /// <summary>Lets the next Sync send something that the server refused again, exactly as it is.</summary>
     internal Task RequeueAsync(CapturedWork work) => BookOf(work).RequeueAsync(work);
 
-    /// <summary>Deletes something that nobody else can have.</summary>
-    internal Task DiscardAsync(CapturedWork work) => BookOf(work).DiscardAsync(work);
+    /// <summary>
+    ///     Deletes something that nobody else can have, and what the rep did with it here, because the server could not save
+    ///     that without it.
+    /// </summary>
+    internal async Task DiscardAsync(CapturedWork work)
+    {
+        if (work.CanDelete)
+            foreach (CapturedWork added in
+                (CapturedWork[])[.. leadUpdates.Of(work.Id), .. prospectUpdates.Of(work.Id), .. FindRecordedAt(work.Id)])
+            {
+                // What is ready to send can only be deleted once it is opened again.
+                await BookOf(added).EditAsync(added);
+                await BookOf(added).DiscardAsync(added);
+            }
+
+        await BookOf(work).DiscardAsync(work);
+    }
+
+    /// <summary>Finds the Calls and Orders at a Prospect from before the tablet knew a Location for it, latest first.</summary>
+    internal IEnumerable<LocationWork> FindRecordedAt(Guid prospectId) =>
+        Work.OfType<LocationWork>().Where(work => work.ProspectId == prospectId);
 
     private WorkBook BookOf(CapturedWork work) => _books.Single(book => book.Has(work));
 
@@ -502,7 +806,11 @@ public sealed class TabletDay(
         foreach (WorkBook book in _books)
             await book.ForgetSentAsync();
 
-        CapturedWork[][] stages = [.. _stages.Select(books => books.SelectMany(book => book.WorkToSend).ToArray())];
+        CapturedWork[][] stages =
+        [
+            .. _stages.Select(books =>
+                books.SelectMany(book => book.WorkToSend).OrderBy(work => work.SavedAt).ToArray())
+        ];
         int count = stages.Sum(stage => stage.Length), before = 0;
         List<CapturedWork> sent = [], refused = [], failed = [], waiting = [];
         foreach (CapturedWork[] stage in stages.Where(stage => stage.Length > 0))
@@ -511,8 +819,9 @@ public sealed class TabletDay(
             if (!await RenewAsync())
                 return;
 
-            // The server would save it without its Lead, and keep that one open.
-            waiting.AddRange(stage.Where(work => work.State == WorkState.Ready && WaitsForLead(work)));
+            // The server would save a Prospect without its Lead, and keep that one open. It would also save an Order without
+            // its Call. It can't change what it never got.
+            waiting.AddRange(stage.Where(work => work.State == WorkState.Ready && FindAwaited(work) is not null));
             Progress = stage.Length == 1
                 ? $"Sending {before + 1} of {count}…"
                 : $"Sending {before + 1}–{before + stage.Length} of {count}…";
@@ -579,7 +888,7 @@ public sealed class TabletDay(
     }
 
     /// <summary>Adds to what the app says about the Sync what the rep still has to look at.</summary>
-    /// <param name="waiting">What has to go after its Lead.</param>
+    /// <param name="waiting">What has to go after something else. See <see cref="FindAwaited" />.</param>
     private void ReportUnsent(
         List<CapturedWork> sent, List<CapturedWork> refused, List<CapturedWork> failed, List<CapturedWork> waiting)
     {
@@ -590,8 +899,11 @@ public sealed class TabletDay(
         if (sent.OfType<CapturedMove>().Count(move => move.Conflicts.Length > 0) is > 0 and var overtaken)
             AddProblem($"The office had changed {overtaken} {(overtaken == 1 ? "visit" : "visits")} that you moved. " +
                 "See Schedule Conflicts in your Planner.");
-        if (waiting.Count > 0)
-            AddProblem($"{CapturedWork.Count(waiting)} not sent yet, because the Lead has to go first. See Unsent work.");
+        foreach (IGrouping<string, CapturedWork> group in waiting.GroupBy(work =>
+                     work is CapturedProspect or CapturedLeadUpdate ? "Lead"
+                     : FindAwaited(work) is CapturedProspect ? "Prospect"
+                     : "Call"))
+            AddProblem($"{CapturedWork.Count(group)} not sent yet, because the {group.Key} has to go first. See Unsent work.");
 
         void AddProblem(string text) => Message = Message! with { Text = $"{Message.Text} {text}", IsProblem = true };
     }
@@ -665,9 +977,28 @@ public sealed class TabletDay(
     /// <summary>What the next Sync sends.</summary>
     private CapturedWork[] Ready => [.. _books.SelectMany(book => book.WorkToSend)];
 
-    /// <summary>Whether something is a Prospect from a Lead that is still only on this tablet.</summary>
-    internal bool WaitsForLead(CapturedWork work) =>
-        work is CapturedProspect { LeadId: { } leadId } && leads.Find(leadId)?.IsUnsent == true;
+    /// <summary>
+    ///     Finds what has to be sent before something: the Lead or the Prospect that it is about, while only this tablet has
+    ///     that, or the Call that an Order was taken on, while the rep is still writing it.
+    /// </summary>
+    internal CapturedWork? FindAwaited(CapturedWork work)
+    {
+        CapturedWork? first = work switch
+        {
+            CapturedProspect { LeadId: { } leadId } => leads.Find(leadId),
+            CapturedLeadUpdate update => leads.Find(update.LeadId),
+            CapturedProspectUpdate update => prospects.Find(update.ProspectId),
+            LocationWork { ProspectId: { } prospectId } => prospects.Find(prospectId),
+            _ => null
+        };
+        if (first?.IsUnsent == true)
+            return first;
+
+        // A Call that the server refused holds nothing up, because the customer waits for the Order.
+        return work is CapturedOrder { CallId: { } callId } && calls.Find(callId) is { State: WorkState.InProgress } call
+            ? call
+            : null;
+    }
 
     private static string SentText(IReadOnlyCollection<CapturedWork> sent) =>
         sent.Count == 0 ? "" : $"{CapturedWork.Count(sent)} sent. ";

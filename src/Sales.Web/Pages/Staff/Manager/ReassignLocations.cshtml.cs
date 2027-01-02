@@ -13,10 +13,6 @@ namespace Sales.Web.Pages.Staff.Manager;
 [RequestFormLimits(ValueCountLimit = 2 * BatchLimits.MaxLocations + 100)]
 public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageModel
 {
-    public const string MoveVisits = "Move";
-    public const string LeaveVisits = "Leave";
-    public const string ChooseVisits = "Choose";
-
     /// <summary>Who owns the locations now.</summary>
     [BindProperty(SupportsGet = true)] public string? FromRepId { get; set; }
 
@@ -39,7 +35,7 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
     [BindProperty] public string? BatchName { get; set; }
 
     /// <summary>What happens to the open visits there: Move, Leave or Choose.</summary>
-    [BindProperty] public string? Visits { get; set; } = MoveVisits;
+    [BindProperty] public string? Visits { get; set; } = OpenVisitQuestion.Move;
 
     /// <summary>The locations whose open visits stay with the first rep, when the manager chooses for each.</summary>
     [BindProperty] public List<int> LeaveVisitsAt { get; set; } = [];
@@ -51,15 +47,24 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
     /// <summary>Who the ticked locations would go to, or null while there is nothing to confirm.</summary>
     public RepDto? To { get; private set; }
 
-    /// <summary>The open visits at the ticked locations, first due date first.</summary>
-    public IReadOnlyList<OpenVisitDto> OpenVisits =>
-        [.. (Form.Found?.OpenVisits ?? []).Where(visit => LocationIds.Contains(visit.LocationId))];
-
-    /// <summary>Whether visits can stay with the first rep, who has to be a rep still.</summary>
-    public bool CanLeaveVisits => Array.Exists(Form.Reps, rep => rep.Id == Form.From?.Id);
+    private bool CanLeaveVisits => Array.Exists(Form.Reps, rep => rep.Id == Form.From?.Id);
 
     public bool IsFiltered =>
         !string.IsNullOrWhiteSpace(Search) || !string.IsNullOrEmpty(Area) || ProfileId is not null || TypeId is not null;
+
+    /// <summary>Asks about the open visits at the ticked locations, first due date first.</summary>
+    public OpenVisitQuestion AskAboutVisits(RepDto from, RepDto to)
+    {
+        Dictionary<int, BatchLocationDto> ticked = Form.Found!.Locations
+            .IntersectBy(LocationIds, item => item.Location.Id).ToDictionary(item => item.Location.Id);
+        MovingVisitDto[] visits =
+        [
+            .. Form.Found.OpenVisits.Where(visit => ticked.ContainsKey(visit.LocationId))
+                .Select(visit => new MovingVisitDto(ticked[visit.LocationId], visit))
+        ];
+        return new OpenVisitQuestion(
+            from.Name, to.Name, new MovingVisitsDto(visits.Length, visits), CanLeaveVisits, Visits, LeaveVisitsAt);
+    }
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -78,7 +83,7 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
     {
         if (!ModelState.IsValid || FromRepId is null || ToRepId is null || FromRepId == ToRepId ||
             !IsBatchName(BatchName) || LocationIds.Count is 0 or > BatchLimits.MaxLocations ||
-            Visits is not (MoveVisits or LeaveVisits or ChooseVisits))
+            Visits is null || !OpenVisitQuestion.IsAnswer(Visits))
             return BadRequest();
 
         ApiCallResult<SavedBatchDto> result = await ReadAccessAsync(
@@ -87,7 +92,7 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
                 FromRepId,
                 ToRepId,
                 LocationIds,
-                Visits switch { LeaveVisits => LocationIds, ChooseVisits => LeaveVisitsAt, _ => [] },
+                Visits switch { OpenVisitQuestion.Leave => LocationIds, OpenVisitQuestion.Choose => LeaveVisitsAt, _ => [] },
                 cancellationToken));
 
         // The second is one of the two who has just stopped being a rep. Reviewing the choice again says so.
@@ -133,9 +138,9 @@ public sealed class ReassignLocationsModel(ManagerClient api) : StaffDataPageMod
         else if (to.Id == from.Id)
             ModelState.AddModelError(nameof(ToRepId), "Choose two different reps.");
 
-        if (Visits != MoveVisits && !CanLeaveVisits)
+        if (Visits != OpenVisitQuestion.Move && !CanLeaveVisits)
         {
-            Visits = MoveVisits;
+            Visits = OpenVisitQuestion.Move;
             ErrorMessage ??= $"Nothing was reassigned, because {from.Name} is no longer a rep. Their open visits can only move.";
         }
 

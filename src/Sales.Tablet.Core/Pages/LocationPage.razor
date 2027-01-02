@@ -6,36 +6,58 @@
 {
     <ScreenHeading Text="Location not on this tablet" />
     <p>It may be someone else's since your last Sync. <a href="locations">Find a Location</a></p>
-    <WorkList Title="Your work here" Items="[.. WorkHere]" />
+    <WorkList Title="Your work here" Items="[.. Day.Work.OfType<LocationWork>().Where(item => item.LocationId == Id)]" />
 }
 else
 {
     RepLocationMatchDto match = location.Match;
     PlannerDto planner = Day.Planner!;
-    CapturedCall[] recorded = [.. Day.Calls.All.Where(call => call.LocationId == Id)];
-    CapturedOrder[] taken = [.. Day.Orders.All.Where(order => order.LocationId == Id)];
-    CapturedOrder? draft = Array.Find(taken, order => order.State == WorkState.InProgress);
-    CapturedCall? unfinished = Array.Find(recorded, call => call.State == WorkState.InProgress);
+    CapturedCall[] recorded = [.. Day.Calls.All.Where(call => call.IsAt(location))];
+    CapturedOrder[] taken = [.. Day.Orders.All.Where(order => order.IsAt(location))];
     <nav class="path" aria-label="Breadcrumb">
         <a href="">Home</a>
         <a href="locations">Find a Location</a>
         <span aria-current="page">@match.Name</span>
     </nav>
     <ScreenHeading Text="@match.Name" />
+    @if (location.Address is { } address)
+    {
+        <p class="typed">Address: @address</p>
+    }
     <p>@location.Town.Name, @location.Town.County, @location.Town.Region</p>
     @if (match.IsClosed)
     {
-        <div class="alert alert-warning"><strong>Closed for good</strong></div>
+        <div class="alert alert-warning">
+            <strong>@(location.ClosedAt is { } closedAt ? ClosedDaysDto.DescribeForGood(closedAt) : "Closed for good")</strong><br />
+            No new Calls or Orders can be recorded here. Submitted Orders carry on.
+        </div>
     }
-    @if (match.IsSpecialist)
+    else if (Day.FindClosure(location)?.Describe(Day.Today) is { } closed)
+    {
+        <div class="alert alert-warning"><strong>@closed</strong><br />You can still record Calls and take Orders.</div>
+    }
+    @* A day that an older app saved has only the short texts. *@
+    @if (location.Specialist is { } specialist)
+    {
+        <p><strong>@specialist.Text.</strong> @specialist.OwnerText</p>
+    }
+    else if (match.IsSpecialist)
     {
         <p><strong>You are a Specialist here.</strong></p>
     }
-    @if (match.CoveringFor is { } owner)
+    @if (location.Cover is { } cover)
+    {
+        <div class="notice"><span><strong>@cover.FullText.</strong> @RepCoverDto.Help</span></div>
+    }
+    else if (match.CoveringFor is { } owner)
     {
         <div class="notice"><strong>@RepCoverDto.Describe(owner).</strong></div>
     }
-    @if (match.IsFinishing)
+    @if (Day.FindHandover(location) is { } handover)
+    {
+        <div class="notice"><span><strong>@handover.Text.</strong> @handover.OwnerText @handover.HelpText</span></div>
+    }
+    else if (match.IsFinishing)
     {
         <div class="notice"><strong>@RepHandoverDto.FinishVisit.</strong></div>
     }
@@ -49,47 +71,38 @@ else
         {
             <p>Customer: <strong>@match.Customer</strong></p>
         }
-        @if (location.MainContact is { } contact)
+        @if (Day.OpenProspects.FirstOrDefault(prospect => prospect.SubmissionId == location.ProspectId) is { } prospect)
         {
-            <p>Main contact: <strong>@(contact.IsActive ? contact.Name : RepMainContactDto.DescribeReplacementNeeded(contact.Name))</strong></p>
+            <p><a href="@($"prospects/{prospect.SubmissionId}")">What you wrote down about this Prospect</a></p>
+        }
+        @if (location.MainContact is { IsActive: false } inactive)
+        {
+            <div class="alert alert-warning"><span>Main contact: <strong>@RepMainContactDto.DescribeReplacementNeeded(inactive.Name)</strong></span></div>
+        }
+        else if (location.MainContact is { } active)
+        {
+            <p>Main contact: <strong>@active.Name</strong> (active)</p>
         }
         else if (!match.IsProspect)
         {
             <p>Main contact: <strong>None yet</strong></p>
         }
-        @foreach (VisitDueDto due in location.VisitsDue)
+        @foreach (VisitDueDto due in location.VisitsDue.Where(due => !Day.IsSettled(Id, due)))
         {
             <p>Visit due: <strong>@due.DeadlineText</strong>@(due.HandoverText is { } handedOver ? $" · {handedOver}" : null)</p>
             <VisitReason Campaign="due.Campaign" OneOff="due.OneOff" />
+            @if (due.OneOff is { } oneOff && !match.IsClosed && Array.Exists(location.OneOffs, item => item.OneOff.Id == oneOff.Id))
+            {
+                <p><button type="button" class="btn btn-secondary" aria-label="Record Call for this visit, @due.DeadlineText" @onclick="() => RecordFor(location, oneOff.Id)">Record Call for this visit</button></p>
+            }
         }
     </section>
     @if (!match.IsClosed)
     {
-        <p class="actions">
-            @if (unfinished is not null)
-            {
-                <a class="btn btn-primary" href="@($"calls/{unfinished.Id}")">Continue Call</a>
-            }
-            <button type="button" class="btn @(unfinished is null ? "btn-primary" : "btn-secondary")" @onclick="() => Record(location)">Record @(unfinished is null ? "a" : "another") Call</button>
-            @if (draft is not null)
-            {
-                <a class="btn btn-primary" href="@draft.Page">Continue Order</a>
-            }
-            <button type="button" class="btn btn-secondary" @onclick="() => TakeOrder(location)">Take @(draft is null ? "an" : "another") Order</button>
-            @if (location.Chain is { Branches.Length: > 0 })
-            {
-                if (Day.BranchOrders.All.FirstOrDefault(order => order.LocationId == Id && order.State == WorkState.InProgress) is { } started)
-                {
-                    <a class="btn btn-secondary" href="@started.Page">Continue multi-branch order</a>
-                }
-                else
-                {
-                    <button type="button" class="btn btn-secondary" @onclick="() => OrderForBranches(location)">Start multi-branch order</button>
-                }
-            }
-            <a class="btn btn-secondary" href="@($"locations/{Id}/prices")">Prices and offers</a>
-        </p>
+        <RecordActions Location="location" />
     }
+    <NotSuppliedOrders @key="(nameof(NotSuppliedOrders), Id)" LocationId="Id" />
+    <WebsiteDrafts @key="(nameof(WebsiteDrafts), Id)" LocationId="Id" />
     @if (planner.Locations.Where(stop => stop.Location.Id == Id && stop.CanSchedule).ToArray() is { Length: > 0 } stops)
     {
         <section class="card" id="planned">
@@ -103,30 +116,36 @@ else
                 {
                     @if (stop.Unscheduled.Any())
                     {
-                        <PlannedStop @key="stop.Stop" Planner="planner" Stop="stop" Moved="text => _moved = (text, Day.Snapshot!)" />
+                        <PlannedStop @key="stop.Stop" Planner="planner" Stop="stop" Moved="move => _moved = (move.Text, Day.Snapshot!)" />
                     }
                     @foreach (DateOnly on in stop.Days.Where(stop.CanMove))
                     {
-                        <PlannedStop @key="(stop.Stop, on)" Planner="planner" Stop="stop" On="on" Moved="text => _moved = (text, Day.Snapshot!)" />
+                        <PlannedStop @key="(stop.Stop, on)" Planner="planner" Stop="stop" On="on" Moved="move => _moved = (move.Text, Day.Snapshot!)" />
                     }
                 }
             </ul>
         </section>
     }
-    <WorkList Title="On this tablet" Items="[.. WorkHere]" />
+    <ChainCards @key="(nameof(ChainCards), Id)" Location="location" />
+    @if (!match.IsProspect)
+    {
+        <ContactsCard @key="(nameof(ContactsCard), Id)" Location="location" />
+    }
+    <WorkList Title="On this tablet" Items="[.. Day.Work.OfType<LocationWork>().Where(item => item.IsAt(location) && !IsRecent(item, location))]" />
     <PositionCard @key="Id" Location="location" />
+    @if (!match.IsClosed)
+    {
+        <ClosureCard @key="(nameof(ClosureCard), Id)" Location="location" />
+    }
     <section class="card" id="recent-calls">
         <h2>Recent Calls</h2>
-        @{
-            SnapshotCall[] recent = [.. location.RecentCalls.Where(call => !Array.Exists(recorded, own => own.ServerId == call.Id))];
-        }
-        @if (recent.Length == 0)
+        @if (location.RecentCalls.Length == 0)
         {
-            <p>There were no @(location.RecentCalls.Length == 0 ? null : "other ")Calls here at your last Sync.</p>
+            <p>There were no Calls here at your last Sync.</p>
         }
-        @foreach (SnapshotCall call in recent)
+        @foreach (SnapshotCall call in location.RecentCalls)
         {
-            <details>
+            <details @key="call.Id">
                 <summary>@RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @WorkText.Format(call.At) by @(call.RepName ?? "you")</summary>
                 @if (call.PitchNotes is not null)
                 {
@@ -140,38 +159,83 @@ else
                             <li>@product.Name: <strong>@SuggestedProductDto.DescribeStock(line.Count, line.Unit, line.IsLow)</strong></li>
                         }
                     }
-                    @foreach (string note in call.CompetitorNotes)
+                    @foreach (SavedNote note in call.Notes)
                     {
-                        <li class="typed">Competitor Note: @note</li>
+                        <li>
+                            <div class="typed">Competitor Note: @note.Text</div>
+                            @if (note.LinkText is { } link)
+                            {
+                                <div class="source">@link</div>
+                            }
+                        </li>
+                    }
+                    @if (call.OneOff is { } oneOff)
+                    {
+                        <li>For a one-off visit@(oneOff.ReasonText is { } why ? $": {why}" : null)</li>
+                    }
+                    @foreach (SnapshotOutcome outcome in call.Outcomes)
+                    {
+                        <li>@outcome.Campaign: <strong>@outcome.Outcome</strong>. This Call @(outcome.CompletedVisit ? "completed" : "did not complete") the visit.</li>
                     }
                 </ul>
+                @if (call.RangeReview is { } review)
+                {
+                    <p>Range Review: <strong>@review.StatusText</strong></p>
+                    <RangeDecisions Review="review" />
+                }
+                @if (Array.Find(recorded, own => own.ServerId == call.Id) is { } recordedHere)
+                {
+                    <p><a href="@recordedHere.Page">Open the Call on this tablet<span class="sr-only">: @RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @WorkText.Format(call.At)</span></a></p>
+                }
+                @if (call.FollowUp is { Original: var original })
+                {
+                    SnapshotCall[] later = [.. location.RecentCalls.Where(other => other.IsFollowUp && other.FollowUp?.Original.Id == call.Id).Reverse()];
+                    CapturedCall[] waiting = [.. recorded.Where(own => own.FollowUpOf == call.Id && own.SavedAt is not null && !IsRecent(own, location)).Reverse()];
+                    if (call.IsFollowUp)
+                    {
+                        <p>Follow-up to: @WorkText.Describe(original)</p>
+                    }
+                    if (later.Length + waiting.Length > 0)
+                    {
+                        <p>Follow-up Calls. The latest count of a product is its current one.</p>
+                        <ul class="counts">
+                            @foreach (SnapshotCall followUp in later)
+                            {
+                                <li>@RecordedActivityDto.DescribeCall(followUp.Channel) on @WorkText.Format(followUp.At) by @(followUp.RepName ?? "you")</li>
+                            }
+                            @foreach (CapturedCall own in waiting)
+                            {
+                                <li><a href="@own.Page">@RecordedActivityDto.DescribeCall(own.Channel) on @WorkText.Format(own.SavedAt!.Value)</a>, on this tablet</li>
+                            }
+                        </ul>
+                    }
+                    if (!match.IsClosed)
+                    {
+                        <p><button type="button" class="btn btn-secondary" aria-label="Record follow-up call to the @RecordedActivityDto.DescribeCall(call.Channel, call.IsFollowUp) on @WorkText.Format(call.At)" @onclick="() => FollowUp(location, call)">Record follow-up call</button></p>
+                    }
+                }
             </details>
         }
     </section>
     <section class="card" id="recent-orders">
         <h2>Recent Orders</h2>
-        @{
-            SnapshotOrder[] orders = [.. location.RecentOrders.Where(order => !Array.Exists(taken, own => own.ServerId == order.Id))];
-        }
-        @if (orders.Length == 0)
+        @if (location.RecentOrders.Length == 0)
         {
-            <p>There were no @(location.RecentOrders.Length == 0 ? null : "other ")Orders here at your last Sync.</p>
+            <p>There were no Orders here at your last Sync.</p>
         }
-        @foreach (SnapshotOrder order in orders)
+        @foreach (SnapshotOrder order in location.RecentOrders)
         {
-            SnapshotOrderLine[] shown = [.. order.Lines.Where(line => Day.Snapshot!.FindProduct(line.ProductId) is not null)];
-            <details>
-                <summary>@order.State Order for @order.Total.ToString("C") on @WorkText.Format(order.At) by @(order.TakenBy ?? "you")</summary>
-                <ul class="counts">
-                    @foreach (SnapshotOrderLine line in shown)
-                    {
-                        <li>@Day.Snapshot!.FindProduct(line.ProductId)!.Name: <strong>@Units.Describe(line.Quantity, line.Unit)</strong>@(line.IsFree ? " free" : $" at {Units.RateText(line.UnitPrice, line.Unit)}")</li>
-                    }
-                    @if (shown.Length < order.Lines.Length)
-                    {
-                        <li>It also has products that are not available to you.</li>
-                    }
-                </ul>
+            <details @key="order.Id">
+                <summary>Order @order.Id for @order.Total.ToString("C") on @WorkText.Format(order.At) by @(order.TakenBy ?? "you"): @order.StateName</summary>
+                <OrderProgress Order="order" LocationId="Id" />
+                @if (Array.Find(taken, own => own.ServerId == order.Id) is { } takenHere)
+                {
+                    <p><a href="@takenHere.Page">Open the Order on this tablet<span class="sr-only">: Order @order.Id</span></a></p>
+                }
+                @if (order is { State: "Pending", TakenBy: null })
+                {
+                    <p><WebsiteButton Text="Edit on website" Label="@($"Edit on website: Order {order.Id}")" Page="@($"rep/locations/{Id}/orders/{order.Id}?tab=review")" /></p>
+                }
             </details>
         }
     </section>
@@ -183,14 +247,17 @@ else
     /// <summary>What became of the visit that the rep has just moved. After a Sync, the office can have another version.</summary>
     private (string Text, RepSnapshot On)? _moved;
 
-    private IEnumerable<LocationWork> WorkHere => Day.Work.OfType<LocationWork>().Where(item => item.LocationId == Id);
+    private void RecordFor(SnapshotLocation location, int oneOffId) =>
+        Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, location, oneOffId).Page);
 
-    private void Record(SnapshotLocation location) =>
-        Navigation.NavigateTo(Day.Calls.Start(Day.Snapshot!, location).Page);
+    private void FollowUp(SnapshotLocation location, SnapshotCall call) =>
+        Navigation.NavigateTo(Day.Calls.StartFollowUp(Day.Snapshot!, location, call).Page);
 
-    private void OrderForBranches(SnapshotLocation location) =>
-        Navigation.NavigateTo(Day.BranchOrders.Start(Day.Snapshot!, location).Page);
-
-    private void TakeOrder(SnapshotLocation location) =>
-        Navigation.NavigateTo(Day.Orders.Start(Day.Snapshot!, location).Page);
+    /// <summary>Whether the recent Calls and Orders have it, with what became of it.</summary>
+    private static bool IsRecent(LocationWork work, SnapshotLocation location) => work.ServerId is { } id && work switch
+    {
+        CapturedCall => Array.Exists(location.RecentCalls, call => call.Id == id),
+        CapturedOrder => Array.Exists(location.RecentOrders, order => order.Id == id),
+        _ => false
+    };
 }

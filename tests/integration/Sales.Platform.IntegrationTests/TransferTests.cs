@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sales.Api.Auth;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
+using Sales.Api.Features.Visits;
 using static Sales.Platform.IntegrationTests.StaffForms;
 
 namespace Sales.Platform.IntegrationTests;
@@ -17,7 +18,7 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     private const string Transfers = "/api/v1/staff/manager/territories/transfers";
     private const string Page = "/manager/territories/transfer";
 
-    private sealed record Area(int RegionId, int WicklowId, int KildareId, int RathdrumId);
+    private sealed record Area(int RegionId, int WicklowId, int KildareId, int RathdrumId, int ArklowId);
 
     [Fact]
     public async Task Should_ExpandCountiesAndMoveTheRegionWithTheLast_When_TransferringAreas()
@@ -132,6 +133,63 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     }
 
     [Fact]
+    public async Task Should_MoveOrLeaveEachOpenVisit_When_AreasChangeRep()
+    {
+        const string finish = "Handover — finish visit";
+        Area area = await AddAreaAsync();
+        StaffSite.Account colm = AddRep("Colm");
+        StaffSite.Account aoife = AddRep("Aoife");
+        StaffSite.Account brian = AddRep("Brian");
+        await AssignAsync(new PlaceKey(CoverageLevel.County, area.WicklowId), colm);
+        int[] shops = await AddVisitsAsync(area.RathdrumId);
+        using HttpClient browser = Manager(), colms = site.Browser(colm), aoifes = site.Browser(aoife);
+
+        // Transferring: one visit stays.
+        string preview = await browser.GetStringAsync($"{Address(colm, aoife)}&places=Town-{area.RathdrumId}");
+        Assert.Contains("What happens to 2 open visits?", Text(preview));
+        Assert.Contains("Shop, Rathdrum, Wicklow (Murphy", Text(preview));
+        await AssertStatusAsync(
+            HttpStatusCode.BadRequest, PostAsync(browser, Page, preview, [.. Hidden(preview), ("Visits", "Lose")]));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(
+            browser, Page, preview, [.. Hidden(preview), ("Visits", "Choose"), ("LeaveVisitsAt", $"{shops[0]}")]));
+        string home = Text(await colms.GetStringAsync("/rep/home"));
+        Assert.Contains(finish, home);
+        Assert.Contains("This Location is Aoife's now.", home);
+        Assert.Contains("· Inherited from Colm", Text(await aoifes.GetStringAsync($"/rep/locations/{shops[1]}")));
+        await AssertStatusAsync(HttpStatusCode.OK, colms.GetAsync($"/rep/locations/{shops[0]}/calls/new"));
+
+        // Assigning: both stay with who has them now, so Colm finishes his and Aoife hers.
+        string assign = $"/manager/territories/town/{area.RathdrumId}";
+        string impact = await browser.GetStringAsync($"{assign}?repId={brian.Subject}");
+        Assert.Contains("What happens to 2 open visits?", Text(impact));
+        Assert.Contains("Colm makes it", Text(impact));
+        await AssertStatusAsync(
+            HttpStatusCode.Redirect, PostAsync(browser, assign, impact, [.. Hidden(impact), ("Visits", "Leave")]));
+        Assert.Equal(
+            [colm.Subject, aoife.Subject],
+            await site.WithDbAsync(db => db.VisitDues.Where(due => shops.Contains(due.LocationId))
+                .OrderBy(due => due.LocationId).Select(due => due.LeftWithId).ToArrayAsync()));
+
+        // Someone who is not a rep any more can't finish anything, and nobody is asked where nothing is open.
+        impact = await browser.GetStringAsync($"{assign}?repId={aoife.Subject}");
+        string county = await browser.GetStringAsync($"{Address(colm, aoife)}&places=County-{area.WicklowId}");
+        Assert.DoesNotContain("What happens to", county);
+        await AddVisitsAsync(area.ArklowId);
+        county = await browser.GetStringAsync($"{Address(colm, aoife)}&places=County-{area.WicklowId}");
+        Assert.Contains("What happens to 1 open visit?", Text(county));
+        (brian.Roles, colm.Roles) = ([], []);
+        string refused = await PostPageAsync(browser, assign, impact, [.. Hidden(impact), ("Visits", "Leave")]);
+        Assert.Contains("Nothing was assigned, because Brian is no longer a rep.", Text(refused));
+        Assert.Contains("2 open visits go to Aoife, because Brian is no longer a rep.", Text(refused));
+        await AssertStatusAsync(HttpStatusCode.Redirect, PostAsync(browser, assign, refused, Hidden(refused)));
+        refused = await PostPageAsync(browser, Page, county, [.. Hidden(county), ("Visits", "Leave")]);
+        Assert.Contains("Nothing was transferred, because Colm is no longer a rep.", Text(refused));
+        Assert.Contains("Transferred 1 Location to Aoife.", Text(await ConfirmAsync(browser, refused)));
+        Assert.False(await site.WithDbAsync(db => db.VisitDues.AnyAsync(due =>
+            due.LeftWithId != null && shops.Contains(due.LocationId))));
+    }
+
+    [Fact]
     public async Task Should_RefuseTheCaller_When_TheyAreNotAManagerOrSendAnUnusableRequest()
     {
         Area area = await AddAreaAsync();
@@ -208,6 +266,20 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
         await store.AssignFromPreviewAsync(place, new StaffMember(rep.Subject, rep.Name!, rep.Email));
     }
 
+    /// <summary>Gives each location in a town an open visit that is planned for tomorrow, and returns the locations.</summary>
+    private Task<int[]> AddVisitsAsync(int townId) => site.WithDbAsync(async db =>
+    {
+        DateOnly today = new BusinessCalendar(TimeProvider.System).Today;
+        int[] locations = await db.Locations.Where(l => l.TownId == townId).OrderBy(l => l.Id).Select(l => l.Id).ToArrayAsync();
+        db.VisitDues.AddRange(locations.Select(id => new VisitDue
+        {
+            LocationId = id, StartsOn = today.AddDays(-5), EndsOn = today.AddDays(20), State = VisitDueState.Open,
+            ScheduledOn = today.AddDays(1)
+        }));
+        await db.SaveChangesAsync();
+        return locations;
+    });
+
     private Task<bool> AddLocationAsync(int townId) => site.WithDbAsync(async db =>
     {
         var customers = new CustomerStore(db);
@@ -219,19 +291,19 @@ public sealed partial class TransferTests(StaffSite site) : IClassFixture<StaffS
     /// <summary>Wicklow has Rathdrum with 2 locations and Arklow with 1. Kildare has Naas with 1.</summary>
     private async Task<Area> AddAreaAsync()
     {
-        (Area area, int arklow, int naas) = await site.WithDbAsync(async db =>
+        (Area area, int naas) = await site.WithDbAsync(async db =>
         {
             var geography = new GeographyStore(db);
             int region = (await geography.AddAsync($"Leinster {Guid.NewGuid():N}", null, null)).Place!.Id;
             int wicklow = (await geography.AddAsync("Wicklow", region, null)).Place!.Id;
             int kildare = (await geography.AddAsync("Kildare", region, null)).Place!.Id;
             int rathdrum = (await geography.AddAsync("Rathdrum", region, wicklow)).Place!.Id;
+            int arklow = (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id;
             return (
-                new Area(region, wicklow, kildare, rathdrum),
-                (await geography.AddAsync("Arklow", region, wicklow)).Place!.Id,
+                new Area(region, wicklow, kildare, rathdrum, arklow),
                 (await geography.AddAsync("Naas", region, kildare)).Place!.Id);
         });
-        foreach (int town in new[] { area.RathdrumId, area.RathdrumId, arklow, naas })
+        foreach (int town in new[] { area.RathdrumId, area.RathdrumId, area.ArklowId, naas })
             await AddLocationAsync(town);
         return area;
     }

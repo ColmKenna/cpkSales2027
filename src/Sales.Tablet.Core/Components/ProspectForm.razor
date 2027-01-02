@@ -58,7 +58,7 @@
         </PositionReader>
     </section>
     <p>
-        What you enter is kept on this tablet as you go. You can add the address, contact details and location type on the website after a Sync.
+        What you enter is kept on this tablet as you go. You can add the address, contact details and location type once you have saved it.
         @if (Prospect.LeadId is not null)
         {
             @:The Lead becomes Converted when the Prospect is sent.
@@ -68,10 +68,13 @@
     {
         <DeleteQuestion Work="Prospect" Deleted="@(() => Navigation.NavigateTo("leads", replace: true))" Keep="() => _isDiscarding = false" />
     }
-    <div class="actions">
-        <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save Prospect</button>
-        <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
-    </div>
+    else
+    {
+        <div class="actions">
+            <button type="button" class="btn btn-primary" @onclick="FinishAsync">Save Prospect</button>
+            <button type="button" class="btn btn-secondary" @onclick="() => _isDiscarding = true">Delete</button>
+        </div>
+    }
 </div>
 
 @code {

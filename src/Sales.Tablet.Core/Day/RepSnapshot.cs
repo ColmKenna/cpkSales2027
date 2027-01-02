@@ -5,6 +5,7 @@ using Sales.Api.Features.Tablet;
 using Sales.Tablet.Core.Branches;
 using Sales.Tablet.Core.Calls;
 using Sales.Tablet.Core.Invitations;
+using Sales.Tablet.Core.NotSupplied;
 using Sales.Tablet.Core.Orders;
 using Sales.Tablet.Core.Positions;
 using Sales.Tablet.Core.Prices;
@@ -49,6 +50,55 @@ public sealed record RepSnapshot(
     PlannerDto Planner,
     TimeOnly LateFrom)
 {
+    /// <summary>The active Ranges that have any of the products, by name. A day saved by an older app has none.</summary>
+    public RepRangeDto[] Ranges { get; init; } = [];
+
+    /// <summary>The Agreed Ranges of the branches, once for all of those. See <see cref="FindAgreedRanges" />.</summary>
+    public SnapshotRange[] AgreedRanges { get; init; } = [];
+
+    /// <summary>The brands that the rep is a Specialist for, once for all Locations. See <see cref="FindSpecialistBrands" />.</summary>
+    public RepBrandDto[] SpecialistBrands { get; init; } = [];
+
+    /// <summary>The rep's Draft Orders on the website, latest first. A day saved by an older app has none.</summary>
+    public WaitingDraft[] Drafts { get; init; } = [];
+
+    /// <summary>
+    ///     The rep's latest Dead and Converted Leads. Those that they archived here since are in
+    ///     <see cref="TabletDay.SettledLeads" /> too. Null in a day saved by an older app.
+    /// </summary>
+    public SettledLeads? SettledLeads { get; init; }
+
+    /// <summary>The Prospects that the rep can go on with, newest first. A day saved by an older app has none.</summary>
+    public OpenProspect[] Prospects { get; init; } = [];
+
+    /// <summary>The rep's latest Prospects that they can't go on with. Null in a day saved by an older app.</summary>
+    public SettledProspects? SettledProspects { get; init; }
+
+    /// <summary>Finds a Prospect that became a customer, as it was at the last Sync.</summary>
+    internal OpenProspect? FindCustomer(Guid prospectId) => Array.Find(
+        SettledProspects?.Latest ?? [], settled => settled.IsCustomer && settled.Prospect.SubmissionId == prospectId)?.Prospect;
+
+    /// <summary>The Location Types that a Prospect can have, by name.</summary>
+    public TypeChoiceDto[] LocationTypes { get; init; } = [];
+
+    /// <summary>
+    ///     The Orders that lost products at their cut-off and that the rep tells the customer about, latest cut-off first. What
+    ///     they said here since is in <see cref="TabletDay.NotSupplied" />. A day saved by an older app has none.
+    /// </summary>
+    public NotSuppliedOrderDto[] NotSupplied { get; init; } = [];
+
+    /// <summary>
+    ///     The rep's Cycle End Digest. What they decided here since is in <see cref="TabletDay.CycleEnd" />. Null in a day
+    ///     saved by an older app.
+    /// </summary>
+    public CycleEndDigestDto? CycleEnd { get; init; }
+
+    /// <summary>
+    ///     The Ranges that a list of products can be narrowed to. In a day saved by an older app, the products don't say
+    ///     which they are in, so there are none.
+    /// </summary>
+    internal RepRangeDto[] RangesToLookIn => Array.Exists(Products, product => product.RangeIds.Length > 0) ? Ranges : [];
+
     // A record copy can replace an array after the original has already built its index.
     private SnapshotIndex<int, SnapshotLocation> LocationsById =>
         field?.Source == Locations ? field : field = new(Locations, location => location.Match.Id);
@@ -72,6 +122,27 @@ public sealed record RepSnapshot(
     }
 
     public SnapshotLocation? FindLocation(int id) => LocationsById.Find(id);
+
+    /// <summary>Finds the Location that a Prospect of the rep has. See <see cref="SnapshotLocation.ProspectId" />.</summary>
+    internal SnapshotLocation? FindLocationOf(Guid prospectId) =>
+        Array.Find(Locations, location => location.ProspectId == prospectId);
+
+    /// <summary>
+    ///     Finds what the chain of a location agreed to stock, oldest first. The location can be a branch or the Master
+    ///     Location itself. Empty for any other, and for a branch in a day saved by an older app.
+    /// </summary>
+    public IEnumerable<SnapshotRange> FindAgreedRanges(SnapshotLocation location) =>
+        location.Chain?.AgreedRanges ?? location.AgreedRangeIds
+            .Select(id => Array.Find(AgreedRanges, range => range.Id == id))
+            .OfType<SnapshotRange>();
+
+    /// <summary>Finds the brands that the rep is a Specialist for at a location, by name. Usually there are none.</summary>
+    public IEnumerable<RepBrandDto> FindSpecialistBrands(SnapshotLocation location) =>
+        SpecialistBrands.Where(brand => location.SpecialistBrandIds.Contains(brand.Id));
+
+    /// <summary>Names a Location Type that a Prospect has or that the rep chose, such as "Pharmacy".</summary>
+    internal string DescribeLocationType(int? id) =>
+        id is null ? "None" : Array.Find(LocationTypes, type => type.Id == id)?.Label ?? "Removed by Head Office";
 
     /// <summary>Returns null when the rep may not see the product any more.</summary>
     public SnapshotProduct? FindProduct(Guid id) => ProductsById.Find(id);
@@ -166,14 +237,65 @@ public sealed record SnapshotLocation(
     PositionDto? TownPosition,
     SnapshotChain? Chain)
 {
+    /// <summary>Null while nobody has entered it, and in a day saved by an older app.</summary>
+    public string? Address { get; init; }
+
+    /// <summary>
+    ///     When it is closed for a while, as at the last Sync, or null. What the rep entered here since is in
+    ///     <see cref="TabletDay.FindClosure" />.
+    /// </summary>
+    public ClosedDaysDto? Closure { get; init; }
+
+    /// <summary>Those of the snapshot's Agreed Ranges that the chain of a branch has, oldest first.</summary>
+    public int[] AgreedRangeIds { get; init; } = [];
+
+    /// <summary>Those of the snapshot's brands that the rep is a Specialist for there.</summary>
+    public int[] SpecialistBrandIds { get; init; } = [];
+
+    /// <summary>
+    ///     The <see cref="OpenProspect.SubmissionId" /> of the rep's Prospect that it is or was. Null for any other, and in
+    ///     a day saved by an older app.
+    /// </summary>
+    public Guid? ProspectId { get; init; }
+
+    /// <summary>
+    ///     Its active contacts by name, and how far each was with ordering online. What changed since is in
+    ///     <see cref="TabletDay.FindContacts" />. Null in a day saved by an older app.
+    /// </summary>
+    public ContactAccountDto[]? Contacts { get; init; }
+
+    /// <summary>
+    ///     The one before <see cref="Position" />, which the rep can go back to, or none. Null in a day saved by an older app,
+    ///     which doesn't say whether there is one.
+    /// </summary>
+    public RepPositionDto[]? EarlierPositions { get; init; }
+
+    /// <summary>Set when the rep is a Specialist there, also when they own it. Null in a day saved by an older app.</summary>
+    public SpecialistRoleDto? Specialist { get; init; }
+
+    /// <summary>Set when the rep covers a visit there. Null in a day saved by an older app.</summary>
+    public RepCoverDto? Cover { get; init; }
+
+    /// <summary>
+    ///     Set when it went to somebody else and a visit was left with the rep, as at the last Sync. What they did here since
+    ///     is in <see cref="TabletDay.FindHandover" />. Null in a day saved by an older app.
+    /// </summary>
+    public RepHandoverDto? Handover { get; init; }
+
+    /// <summary>Since when it is closed for good. Null while it is open, and in a day saved by an older app.</summary>
+    public DateTimeOffset? ClosedAt { get; init; }
+
+    /// <summary>Its page in the app. One that stands in for a Prospect has that one's.</summary>
+    [JsonIgnore] public string Page => Match.Id == 0 ? $"prospects/{ProspectId}" : $"locations/{Match.Id}";
+
     /// <summary>
     ///     Says how far a reading is from where the location should be, or returns null when it is close enough or nobody
     ///     knows where that is. The rule is the website's.
     /// </summary>
-    public FarReadingDto? FindFar(ReadPositionDto reading)
+    /// <param name="saved">Where it is now, with what the rep did here since the last Sync. Null while nobody has said.</param>
+    public FarReadingDto? FindFar(ReadPositionDto reading, RepPositionDto? saved)
     {
-        if ((TownPosition ?? (Position is { } saved ? new PositionDto(saved.Latitude, saved.Longitude) : null))
-            is not { } expected)
+        if ((TownPosition ?? (saved is null ? null : new PositionDto(saved.Latitude, saved.Longitude))) is not { } expected)
             return null;
 
         double distance = new GeoPosition(reading.Latitude, reading.Longitude)
@@ -206,6 +328,17 @@ public sealed record SnapshotChain(
     ChainBranchDto[] Branches, int ClosedBranches, SnapshotRange[] AgreedRanges, bool IsOrderStarted)
 {
     public ReviewedRange[] ReviewedRanges { get; init; } = [];
+
+    /// <summary>
+    ///     AgreedRanges and the archived ones, with when each was agreed, oldest first. Null in a day saved by an older app.
+    /// </summary>
+    public ChainRangeDto[]? AllAgreedRanges { get; init; }
+
+    /// <summary>The Range Proposals that waited for Head Office, oldest first.</summary>
+    public OpenRangeProposalDto[] Proposals { get; init; } = [];
+
+    /// <summary>The Orders for the branches that the rep could still change, drafts first.</summary>
+    public ChainOrderDto[] Orders { get; init; } = [];
 }
 
 /// <summary>Agreed ranges can be removed, other active ranges added, unless a decision is pending.</summary>
@@ -239,6 +372,17 @@ public sealed record SnapshotProduct(
     bool IsRetired,
     PriceStepDto[] Breaks)
 {
+    /// <summary>
+    ///     Whether to label it <see cref="RepRangeDto.OutsideText" />. A day saved by an older app labels nothing.
+    /// </summary>
+    public bool IsOutsideRanges { get; init; }
+
+    /// <summary>The active Ranges that it is in. Empty in a day saved by an older app.</summary>
+    public int[] RangeIds { get; init; } = [];
+
+    /// <summary>Its brands that the rep is a Specialist for, wherever that is.</summary>
+    public int[] SpecialistBrandIds { get; init; } = [];
+
     internal string SearchText => field ??= $"{Name}\n{Sku}".ToUpperInvariant();
 
     internal MeasureDto Measure => new(Unit, Minimum, Step);
@@ -265,17 +409,118 @@ public sealed record SnapshotCall(
     bool IsFollowUp,
     string? PitchNotes,
     StockEntryDto[] Stock,
-    string[] CompetitorNotes);
+    string[] CompetitorNotes)
+{
+    /// <summary>The Competitor Notes, with what each is linked to, or only the texts in a day saved by an older app.</summary>
+    public SavedNote[] Notes { get => field ?? SavedNote.FromTexts(CompetitorNotes); init; }
+
+    /// <summary>The one-off visit that the Call was for, or null.</summary>
+    public OneOffDto? OneOff { get; init; }
+
+    /// <summary>What was recorded about campaigns. A day saved by an older app has none.</summary>
+    public SnapshotOutcome[] Outcomes { get; init; } = [];
+
+    /// <summary>What became of the Range changes that it proposed, or null when there were none.</summary>
+    public SavedRangeReviewDto? RangeReview { get; init; }
+
+    /// <summary>What a follow-up to it starts from. Null in a day saved by an older app.</summary>
+    public SnapshotFollowUp? FollowUp { get; init; }
+}
+
+/// <param name="Original">The Call that it adds to: the one that it is recorded from, or the first when that is a follow-up.</param>
+/// <param name="NotChecked">The products that nobody had checked on that Call or on its follow-ups.</param>
+public sealed record SnapshotFollowUp(LinkedCallDto Original, Guid[] NotChecked);
+
+/// <summary>What was recorded on a Call about a campaign.</summary>
+/// <param name="CompletedVisit">Whether the campaign's visit was made on the Call.</param>
+public sealed record SnapshotOutcome(string Campaign, string Outcome, bool CompletedVisit);
+
+/// <summary>A Draft Order that waited on the website when the rep synced. Its Location can be somebody else's by now.</summary>
+/// <param name="At">When the rep started it.</param>
+/// <param name="Products">How many products are on it.</param>
+/// <param name="OrderedBy">The Master Location that ordered it for this branch, or null when the Location did.</param>
+/// <param name="CanContinue">Whether the rep could still submit it. Otherwise they can only delete it.</param>
+public sealed record WaitingDraft(
+    int Id, int LocationId, string Location, string Customer, string Town, DateTimeOffset At, int Products, string? OrderedBy,
+    bool CanContinue);
 
 /// <summary>An Order that the server had when the rep synced.</summary>
 /// <param name="State">Pending, Accepted, Held, Rejected or Cancelled.</param>
 /// <param name="TakenBy">Who took it, or null when the rep did.</param>
 /// <param name="Total">Without tax, after its offers.</param>
 public sealed record SnapshotOrder(
-    int Id, string State, DateTimeOffset At, string? TakenBy, decimal Total, SnapshotOrderLine[] Lines);
+    int Id, string State, DateTimeOffset At, string? TakenBy, decimal Total, SnapshotOrderLine[] Lines)
+{
+    /// <summary>How much was sent, as in <see cref="DespatchProgressNames" />. None in a day saved by an older app.</summary>
+    public string Despatched { get; init; } = "None";
+
+    /// <summary>The Master Location that ordered it for this branch, or null when the Location did.</summary>
+    public string? OrderedBy { get; init; }
+
+    /// <summary>The Call that it was taken on, or null when there was none, and in a day saved by an older app.</summary>
+    public LinkedCallDto? Call { get; init; }
+
+    /// <summary>Null in a day saved by an older app.</summary>
+    public DateTimeOffset? SubmittedAt { get; init; }
+
+    /// <summary>When it is accepted, or null unless it was Pending.</summary>
+    public DateTimeOffset? CutOffAt { get; init; }
+
+    public DateTimeOffset? AcceptedAt { get; init; }
+    public DateTimeOffset? RejectedAt { get; init; }
+
+    /// <summary>Why Head Office rejected it, or null.</summary>
+    public string? RejectionReason { get; init; }
+
+    public bool IsFlagged { get; init; }
+    public string? FlagNote { get; init; }
+
+    /// <summary>What its offers take off together.</summary>
+    public decimal OfferDiscount { get; init; }
+
+    /// <summary>Those offers, and the ones that give something free. Null in a day saved by an older app.</summary>
+    public OrderOfferDto[]? Offers { get; init; }
+
+    /// <summary>What was taken off at the order cut-off. The snapshot has the names of the products.</summary>
+    public NotSuppliedLineDto[] NotSupplied { get; init; } = [];
+
+    /// <summary>
+    ///     Whether the customer knew at the last Sync what was taken off. What the rep did here since is in
+    ///     <see cref="TabletDay.DescribeTelling" />. Null when nothing was, and in a day saved by an older app.
+    /// </summary>
+    public SnapshotTelling? Telling { get; init; }
+
+    [JsonIgnore] public string StateName => DespatchProgressNames.DescribeState(State, Despatched);
+    [JsonIgnore] public string? StateText => SavedOrderStates.Explain(State, Despatched, NotSupplied.Length > 0);
+}
+
+/// <summary>What became of telling a customer what was taken off an Order at its cut-off.</summary>
+/// <param name="RemovedAt">When it was taken off.</param>
+/// <param name="ToldAt">When a rep said that they told the customer, or null while they have not.</param>
+/// <param name="SettledAt">When the first Call at the Location after the cut-off was, which settles it too, or null.</param>
+/// <param name="IsReadersToTell">Whether it is for the signed-in rep to tell them.</param>
+/// <param name="IsOnline">Whether the customer placed the Order themselves.</param>
+public sealed record SnapshotTelling(
+    DateTimeOffset RemovedAt, DateTimeOffset? ToldAt, DateTimeOffset? SettledAt, bool IsReadersToTell, bool IsOnline);
 
 /// <param name="IsFree">Whether the rep or an offer gave it free of charge.</param>
-public sealed record SnapshotOrderLine(Guid ProductId, decimal Quantity, string Unit, decimal UnitPrice, bool IsFree);
+public sealed record SnapshotOrderLine(Guid ProductId, decimal Quantity, string Unit, decimal UnitPrice, bool IsFree)
+{
+    /// <summary>Whether it is the free reward of an offer. IsFree is then true too.</summary>
+    public bool IsReward { get; init; }
+
+    /// <summary>Null when the rep did not lower the price.</summary>
+    public SavedOverrideDto? Override { get; init; }
+
+    /// <summary>What was sent of it, earliest first.</summary>
+    public LineDespatchDto[] Despatches { get; init; } = [];
+
+    /// <summary>The same as the website has it, without the product.</summary>
+    internal SavedOrderLineDto ToSaved() => new(ProductId, null, Quantity, Unit, UnitPrice, Despatches)
+    {
+        IsFree = IsFree, IsReward = IsReward, Override = Override
+    };
+}
 
 public sealed record UsualQuantity(Guid ProductId, string Unit, decimal Quantity);
 
@@ -291,16 +536,34 @@ public sealed record SnapshotReplacement(Guid ProductId, Guid ReplacementId);
 [JsonSerializable(typeof(OrderUpload))]
 [JsonSerializable(typeof(CapturedLead))]
 [JsonSerializable(typeof(LeadUpload))]
+[JsonSerializable(typeof(CapturedLeadUpdate))]
+[JsonSerializable(typeof(LeadUpdateUpload))]
 [JsonSerializable(typeof(CapturedProspect))]
 [JsonSerializable(typeof(ProspectUpload))]
+[JsonSerializable(typeof(CapturedProspectUpdate))]
+[JsonSerializable(typeof(ProspectUpdateUpload))]
 [JsonSerializable(typeof(CapturedPosition))]
 [JsonSerializable(typeof(PositionUpload))]
+[JsonSerializable(typeof(CapturedPositionCorrection))]
+[JsonSerializable(typeof(PositionCorrectionUpload))]
 [JsonSerializable(typeof(CapturedMove))]
 [JsonSerializable(typeof(MoveUpload))]
+[JsonSerializable(typeof(CapturedClosure))]
+[JsonSerializable(typeof(ClosureUpload))]
+[JsonSerializable(typeof(CapturedDuration))]
+[JsonSerializable(typeof(DurationUpload))]
+[JsonSerializable(typeof(CapturedDecision))]
+[JsonSerializable(typeof(DecisionUpload))]
+[JsonSerializable(typeof(CapturedSequence))]
+[JsonSerializable(typeof(SequenceUpload))]
 [JsonSerializable(typeof(CapturedBranchOrder))]
 [JsonSerializable(typeof(BranchOrderUpload))]
 [JsonSerializable(typeof(CapturedInvitation))]
 [JsonSerializable(typeof(InvitationUpload))]
+[JsonSerializable(typeof(CapturedAccountRequest))]
+[JsonSerializable(typeof(AccountRequestUpload))]
+[JsonSerializable(typeof(CapturedAnswer))]
+[JsonSerializable(typeof(AnswerUpload))]
 [JsonSerializable(typeof(RequestList))]
 [JsonSerializable(typeof(SentWork))]
 [JsonSerializable(typeof(ReminderTimes))]

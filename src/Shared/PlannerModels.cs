@@ -5,11 +5,20 @@ namespace Sales;
 /// <summary>The first and the last day on which a location is closed.</summary>
 public sealed record ClosedDaysDto(DateOnly StartsOn, DateOnly EndsOn)
 {
+    /// <summary>Such as "10 Oct 2026 to 14 Oct 2026", or "14 Oct 2026" for one day.</summary>
+    public string Text => StartsOn == EndsOn ? Format(StartsOn) : $"{Format(StartsOn)} to {Format(EndsOn)}";
+
+    public bool Has(DateOnly day) => day >= StartsOn && day <= EndsOn;
+
     /// <summary>Such as "Closed until 14 Oct 2026", or "Will be closed on 14 Oct 2026" before it begins.</summary>
     public string Describe(DateOnly today) =>
         StartsOn <= today ? $"Closed until {Format(EndsOn)}"
         : StartsOn == EndsOn ? $"Will be closed on {Format(StartsOn)}"
         : $"Will be closed from {Format(StartsOn)} until {Format(EndsOn)}";
+
+    /// <summary>Such as "Closed for good since 14 Oct 2026".</summary>
+    public static string DescribeForGood(DateTimeOffset closedAt) =>
+        $"Closed for good since {Format(DateOnly.FromDateTime(closedAt.DateTime))}";
 
     private static string Format(DateOnly day) => day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
 }
@@ -57,7 +66,12 @@ public sealed record PlannedVisitDto(
 
 /// <summary>How much fits in each of the rep's days.</summary>
 /// <param name="TravelMinutes">The Travel Allowance, which counts once for each visit.</param>
-public sealed record WorkingDayDto(int Minutes, int TravelMinutes);
+public sealed record WorkingDayDto(int Minutes, int TravelMinutes)
+{
+    /// <summary>Says what each day's total has besides the visits, or null when that is nothing.</summary>
+    public string? TravelText =>
+        TravelMinutes > 0 ? $"Each day's total has {DayLoad.Format(TravelMinutes)} of travel for every visit." : null;
+}
 
 /// <summary>What a day's visits take together, with travel.</summary>
 /// <param name="WorkingDayMinutes">How long the rep works.</param>
@@ -69,6 +83,14 @@ public sealed record DayLoad(int Minutes, int WorkingDayMinutes, int WithoutDura
     /// <summary>Such as "8h 20m of 8h · Over by 20m" or "5h 15m of 8h".</summary>
     public string Text => $"{Format(Minutes)} of {Format(WorkingDayMinutes)}" +
         (IsOver ? $" · Over by {Format(Minutes - WorkingDayMinutes)}" : "");
+
+    /// <summary>Says that the day can take longer, such as "1 visit has no duration, so only its travel counts.", or null.</summary>
+    public string? WithoutDurationText => WithoutDuration switch
+    {
+        0 => null,
+        1 => "1 visit has no duration, so only its travel counts.",
+        _ => $"{WithoutDuration} visits have no duration, so only their travel counts."
+    };
 
     /// <summary>Such as "8h 20m", "8h" or "20m".</summary>
     public static string Format(int minutes) =>
@@ -93,12 +115,37 @@ public sealed record TownMoveVisit(
     PlannedLocationDto Location, DateOnly? MissedDeadline, string? Problem, IReadOnlyList<CampaignDto> LateFor)
 {
     public bool CanMove => Problem is null;
+
+    /// <summary>Whether it moves unless the rep says otherwise. One that will be late is theirs to choose.</summary>
+    public bool IsSuggested => CanMove && MissedDeadline is null;
+
+    /// <summary>Why it can't move or what the rep should know first, or null.</summary>
+    public string? DescribeNotice(DateOnly today) =>
+        Problem ?? (MissedDeadline is { } deadline
+            ? string.Join(" ",
+            [
+                $"{(deadline < today ? "Was due" : "Due")} by {VisitDueDto.Format(deadline)}. The new day is after that.",
+                .. LateFor.Select(campaign =>
+                    $"{campaign.Name}{(campaign.ReasonText is { } reason ? $" ({reason})" : null)} is late then.")
+            ])
+            : null);
 }
 
 /// <summary>The offer to move the other visits in a town to the day that one of them has just moved to.</summary>
 /// <param name="From">The day that they are still on.</param>
 /// <param name="Visits">At least one of them can move.</param>
-public sealed record TownMove(TownDto Town, DateOnly From, DateOnly To, IReadOnlyList<TownMoveVisit> Visits);
+public sealed record TownMove(TownDto Town, DateOnly From, DateOnly To, IReadOnlyList<TownMoveVisit> Visits)
+{
+    public string Question => $"Move your other visits in {Town.Name} to {VisitDueDto.Name(To)} too?";
+
+    /// <summary>Such as "2 more visits are scheduled for Tuesday 13 October."</summary>
+    public static string DescribeMoved(int count, DateOnly day) => count switch
+    {
+        0 => "No other visits were moved.",
+        1 => $"1 more visit is scheduled for {VisitDueDto.Name(day)}.",
+        _ => $"{count} more visits are scheduled for {VisitDueDto.Name(day)}."
+    };
+}
 
 /// <summary>A visit of the rep's own that another rep makes, because the rep is off.</summary>
 /// <param name="ScheduledOn">The day that they chose, or null while they have not.</param>
@@ -280,8 +327,12 @@ public sealed record PlannerDto(
     /// <summary>
     ///     The days that a visit can move to: those of the week and of the next one that have not passed.
     /// </summary>
-    public IEnumerable<DateOnly> DaysToMoveTo =>
-        Enumerable.Range(0, 14).Select(WeekStartsOn.AddDays).Where(day => day >= Today);
+    public IEnumerable<DateOnly> DaysToMoveTo => TwoWeeks.Where(day => day >= Today);
+
+    /// <summary>The other days of the two weeks.</summary>
+    public IEnumerable<DateOnly> PassedDays => TwoWeeks.Where(day => day < Today);
+
+    private IEnumerable<DateOnly> TwoWeeks => Enumerable.Range(0, 14).Select(WeekStartsOn.AddDays);
 
     /// <summary>The locations with a visit on a day, in the rep's sequence. See <see cref="VisitSequence" />.</summary>
     public IEnumerable<PlannedLocationDto> On(DateOnly day) =>

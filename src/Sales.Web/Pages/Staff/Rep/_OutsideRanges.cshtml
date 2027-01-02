@@ -1,0 +1,12 @@
+@model RepProductDto
+@if (Model.IsOutsideRanges)
+{
+    @* The text says everything that the icon does, so screen readers skip the icon. *@
+    <div class="outside-ranges">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="9.5" cy="14" r="6.5" />
+            <circle cx="18.5" cy="5.5" r="2" fill="currentColor" />
+        </svg>
+        <span>@RepRangeDto.OutsideText</span>
+    </div>
+}

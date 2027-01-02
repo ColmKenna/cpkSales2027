@@ -1,0 +1,57 @@
+@page "/prospect-updates/{Id:guid}"
+@inherits DayView
+
+@if (Day.ProspectUpdates.Find(Id) is not { } update)
+{
+    <ScreenHeading Text="Prospect update not on this tablet" />
+    <p>A Prospect update stays here for a week after it was sent. <a href="leads">See your Leads and Prospects</a></p>
+}
+else
+{
+    <ProspectPath Current="@update.Title"><a href="prospects/@update.ProspectId">@update.Name</a></ProspectPath>
+    <ScreenHeading @ref="_heading" Text="@($"{update.Title}: {update.About}")" />
+    @if (update.State == WorkState.InProgress)
+    {
+        <ProspectUpdateForm @key="update.Id" Update="update" Saved="ShowSavedAsync" />
+    }
+    else
+    {
+        <WorkActions @key="update.Id" Work="update" />
+        <section class="card">
+            <h2>Details</h2>
+            <dl class="summary">
+                @if (update.Chosen.Address != update.Seen.Address)
+                {
+                    <dt>Address</dt>
+                    <dd class="typed">@(update.Chosen.Address ?? "None")</dd>
+                }
+                @if (update.Chosen.MainContact != update.Seen.MainContact)
+                {
+                    <dt>Main Contact</dt>
+                    <dd>@(update.Chosen.MainContact ?? "None")</dd>
+                }
+                @if (update.LocationTypeId != update.Seen.LocationTypeId)
+                {
+                    <dt>Location Type</dt>
+                    <dd>@Day.Snapshot!.DescribeLocationType(update.LocationTypeId)</dd>
+                }
+                @if (update.Susceptibility is { } level)
+                {
+                    <dt>Susceptibility</dt>
+                    <dd class="typed">@level@(string.IsNullOrWhiteSpace(update.SusceptibilityNotes) ? null : $". {update.SusceptibilityNotes.Trim()}")</dd>
+                }
+                <dt>Recorded</dt>
+                <dd>@WorkText.Format(update.SavedAt!.Value)</dd>
+            </dl>
+        </section>
+        <p><a href="prospects/@update.ProspectId">See @update.Name</a></p>
+    }
+}
+
+@code {
+    private ScreenHeading _heading = null!;
+
+    [Parameter] public Guid Id { get; set; }
+
+    private Task ShowSavedAsync() => _heading.FocusAsync().AsTask();
+}

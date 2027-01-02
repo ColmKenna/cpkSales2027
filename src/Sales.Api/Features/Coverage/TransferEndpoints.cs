@@ -1,13 +1,19 @@
 using System.Security.Claims;
 using Sales.Api.Auth;
+using Sales.Api.Features.Visits;
 
 namespace Sales.Api.Features.Coverage;
 
 /// <summary>The endpoints a Sales Manager uses to move areas from one rep to another.</summary>
 internal static class TransferEndpoints
 {
+    /// <summary>Why someone who is no longer a rep can't keep the visits of locations that they lose.</summary>
+    internal const string NotARepText = "Visits can only stay with a current rep.";
+
     /// <summary>What a manager has chosen so far. Agreed is only needed to transfer.</summary>
-    private sealed record Transfer(string? FromRepId, string? ToRepId, PlaceKey[]? Places, AgreedTransfer? Agreed);
+    /// <param name="Visits">What happens to the open visits. Null when nobody was asked.</param>
+    private sealed record Transfer(
+        string? FromRepId, string? ToRepId, PlaceKey[]? Places, AgreedTransfer? Agreed, VisitChoice? Visits);
 
     /// <summary>
     ///     Who areas can come from and go to, and what the chosen rep holds. Impact is null until places are chosen, or
@@ -65,9 +71,11 @@ internal static class TransferEndpoints
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (Find(reps, request.ToRepId) is not { } to)
             return ValidationProblems.SingleField(nameof(request.ToRepId), "Choose a current rep.");
+        if (request.Visits is { LeavesAny: true } && Find(reps, fromRepId) is null)
+            return ValidationProblems.SingleField(nameof(request.Visits), NotARepText);
 
         TransferStatus status = await store.TransferAsync(
-            fromRepId, to, places, agreed, context.User.FindFirstValue("sub")!, cancellationToken);
+            fromRepId, to, places, agreed, context.User.FindFirstValue("sub")!, request.Visits, cancellationToken);
         return status == TransferStatus.Transferred ? Results.Ok(to) : Results.Conflict();
     }
 

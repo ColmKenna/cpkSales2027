@@ -48,7 +48,14 @@ internal sealed record EndedVisit(
 internal sealed record CycleEndDigest(
     DateOnly Today, DateOnly Day, IReadOnlyList<EndedVisit> Waiting, IReadOnlyList<EndedVisit> Decided);
 
-internal sealed record VisitSettlement(int VisitId, CycleEndDecision Decision, string? Reason = null);
+internal sealed record VisitSettlement(int VisitId, CycleEndDecision Decision, string? Reason = null)
+{
+    /// <summary>The same without spaces around the reason. Only a missed visit has one.</summary>
+    public VisitSettlement Cleaned => this with
+    {
+        Reason = Decision == CycleEndDecision.Missed && !string.IsNullOrWhiteSpace(Reason) ? Reason.Trim() : null
+    };
+}
 
 /// <param name="Count">How many visits have the decision now.</param>
 /// <param name="Skipped">How many were left alone, because they were made, extended or given to another rep since.</param>
@@ -65,7 +72,7 @@ internal sealed class CycleEndStore(OrderingDbContext db, TimeProvider timeProvi
     public async Task<CycleEndDigest> ReadAsync(string repId, CancellationToken cancellationToken = default)
     {
         DateOnly today = _calendar.Today;
-        IQueryable<VisitDue> waiting = Waiting(repId), decided = Decided(repId);
+        IQueryable<VisitDue> waiting = Waiting(repId, today), decided = Decided(repId, today);
         IQueryable<VisitCover> covers = db.CoversNow(today).Where(cover => cover.RepId == repId);
         IQueryable<CampaignSummary> campaigns = db.CampaignSummaries();
         IQueryable<OneOffSummary> oneOffs = db.OneOffSummaries();
@@ -107,7 +114,7 @@ internal sealed class CycleEndStore(OrderingDbContext db, TimeProvider timeProvi
 
     /// <summary>Counts the visits that the rep has not decided about.</summary>
     public Task<int> CountWaitingAsync(string repId, CancellationToken cancellationToken = default) =>
-        Waiting(repId).CountAsync(cancellationToken);
+        Waiting(repId, _calendar.Today).CountAsync(cancellationToken);
 
     /// <summary>
     ///     Saves what a rep decides about visits in their digest. Those that are not in it any more are skipped. Doing it
@@ -125,42 +132,76 @@ internal sealed class CycleEndStore(OrderingDbContext db, TimeProvider timeProvi
             Dictionary<int, VisitSettlement> chosen = settlements.ToDictionary(settlement => settlement.VisitId);
 
             // Two queries, because the visits of a rep are not tracked.
-            HashSet<int> ids = [.. await Waiting(repId).Select(due => due.Id).ToListAsync(cancellation)];
+            DateOnly today = _calendar.Today;
+            HashSet<int> ids = [.. await Waiting(repId, today).Select(due => due.Id).ToListAsync(cancellation)];
             if (!onlyWaiting)
-                ids.UnionWith(await Decided(repId).Select(due => due.Id).ToListAsync(cancellation));
+                ids.UnionWith(await Decided(repId, today).Select(due => due.Id).ToListAsync(cancellation));
             ids.IntersectWith(chosen.Keys);
 
-            DateOnly today = _calendar.Today;
             foreach (VisitDue due in await db.VisitDues.Where(due => ids.Contains(due.Id)).ToListAsync(cancellation))
-            {
-                VisitSettlement settlement = chosen[due.Id];
-                (due.SettledById, due.SettledAtUtc) = (repId, timeProvider.GetUtcNow());
-                if (settlement.Decision == CycleEndDecision.Missed)
-                {
-                    (due.State, due.KeptDueBy, due.MissedReason) = (VisitDueState.Missed, null, settlement.Reason);
-
-                    // A day that has passed stays, as the planner shows that nobody visited on it.
-                    if (due.ScheduledOn >= today)
-                        (due.ScheduledOn, due.Minutes) = (null, null);
-                }
-                else
-                {
-                    (due.State, due.KeptDueBy, due.MissedReason) = (VisitDueState.Open, due.EndsOn, null);
-                }
-            }
+                Settle(due, chosen[due.Id], repId, timeProvider.GetUtcNow(), today);
 
             await db.SaveChangesAsync(cancellation);
             return new SettledVisits(ids.Count, chosen.Count - ids.Count);
         }, cancellationToken);
 
     /// <summary>
+    ///     Saves what a rep decided about a visit on a tablet, as of when they did. It changes nothing when the visit is not
+    ///     in the digest of that day any more, or when the rep decided otherwise on the website after that.
+    /// </summary>
+    /// <returns>What was not so any more. Usually nothing.</returns>
+    public Task<CaptureChange[]> SaveCapturedAsync(
+        string repId,
+        VisitSettlement settlement,
+        DateTimeOffset capturedAt,
+        CancellationToken cancellationToken = default) =>
+        db.InSerializableTransactionAsync<CaptureChange[]>(async cancellation =>
+        {
+            DateOnly capturedOn = BusinessCalendar.DayOf(capturedAt);
+            bool isInDigest =
+                await Waiting(repId, capturedOn).AnyAsync(due => due.Id == settlement.VisitId, cancellation) ||
+                await Decided(repId, capturedOn).AnyAsync(due => due.Id == settlement.VisitId, cancellation);
+            if (!isInDigest)
+                return [CaptureChange.VisitSettled];
+
+            VisitDue visit = await db.VisitDues.SingleAsync(due => due.Id == settlement.VisitId, cancellation);
+            if (visit.SettledAtUtc > capturedAt)
+                return (visit.State == VisitDueState.Missed) == (settlement.Decision == CycleEndDecision.Missed)
+                    ? []
+                    : [CaptureChange.VisitSettled];
+
+            Settle(visit, settlement, repId, capturedAt, _calendar.Today);
+            await db.SaveChangesAsync(cancellation);
+            return [];
+        }, cancellationToken);
+
+    private static void Settle(
+        VisitDue due, VisitSettlement settlement, string repId, DateTimeOffset at, DateOnly today)
+    {
+        (due.SettledById, due.SettledAtUtc) = (repId, at);
+        if (settlement.Decision == CycleEndDecision.Missed)
+        {
+            (due.State, due.KeptDueBy, due.MissedReason) = (VisitDueState.Missed, null, settlement.Reason);
+
+            // A day that has passed stays, as the planner shows that nobody visited on it.
+            if (due.ScheduledOn >= today)
+                (due.ScheduledOn, due.Minutes) = (null, null);
+        }
+        else
+        {
+            (due.State, due.KeptDueBy, due.MissedReason) = (VisitDueState.Open, due.EndsOn, null);
+        }
+    }
+
+    /// <summary>
     ///     The open visits of a rep that they have to decide about. They have to decide again when the visit was kept
     ///     before it got a later deadline, or when another rep kept it.
     /// </summary>
-    private IQueryable<VisitDue> Waiting(string repId)
+    /// <param name="on">The day on which the rep looks at the digest.</param>
+    private IQueryable<VisitDue> Waiting(string repId, DateOnly on)
     {
-        DateOnly today = _calendar.Today, digestDay = CycleEndRules.DigestDay(today);
-        return db.VisitsOf(repId, today).Where(due =>
+        DateOnly digestDay = CycleEndRules.DigestDay(on);
+        return db.VisitsOf(repId, _calendar.Today).Where(due =>
             due.State == VisitDueState.Open && due.EndsOn <= digestDay &&
             (due.KeptDueBy == null || due.KeptDueBy != due.EndsOn || due.SettledById != repId));
     }
@@ -170,11 +211,12 @@ internal sealed class CycleEndStore(OrderingDbContext db, TimeProvider timeProvi
     ///     the next digest is out, the location is closed for good or somebody made it after all, which for a recurring one
     ///     is any visit but one for a one-off.
     /// </summary>
-    private IQueryable<VisitDue> Decided(string repId)
+    /// <param name="on">The day on which the rep looks at the digest.</param>
+    private IQueryable<VisitDue> Decided(string repId, DateOnly on)
     {
-        DateOnly today = _calendar.Today, digestDay = CycleEndRules.DigestDay(today);
+        DateOnly digestDay = CycleEndRules.DigestDay(on);
         DateTimeOffset digestStart = BusinessCalendar.StartOf(digestDay);
-        return db.VisitsOf(repId, today).Where(due =>
+        return db.VisitsOf(repId, _calendar.Today).Where(due =>
             due.SettledById == repId && due.EndsOn <= digestDay &&
             ((due.State == VisitDueState.Open && due.KeptDueBy == due.EndsOn) ||
                 (due.State == VisitDueState.Missed && due.SettledAtUtc >= digestStart &&

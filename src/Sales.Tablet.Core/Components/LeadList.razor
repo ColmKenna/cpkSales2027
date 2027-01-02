@@ -1,4 +1,4 @@
-@* Leads that the rep can work, with what became of each on this tablet. *@
+@* Leads that the rep can work, with what became of each on this tablet and what the rep can do with it. *@
 @inject TabletDay Day
 @inject NavigationManager Navigation
 
@@ -24,7 +24,14 @@
             }
             else if (!lead.IsScheduledOn(Day.Today))
             {
-                <div class="actions"><button type="button" class="btn btn-primary" aria-label="Visit: @lead.Description" @onclick="() => Visit(lead)">Visit</button></div>
+                <div class="actions">
+                    <button type="button" class="btn btn-primary" aria-label="Visit: @lead.Description" @onclick="() => Visit(lead)">Visit</button>
+                    <button type="button" class="btn btn-secondary" aria-label="Followed up today: @lead.Description" @onclick="() => FollowUpAsync(lead)">Followed up today</button>
+                </div>
+            }
+            @if (Day.Prospects.FindFrom(lead.SubmissionId) is null)
+            {
+                <ArchiveLead Lead="lead" Archived="Changed" />
             }
         </li>
     }
@@ -32,6 +39,15 @@
 
 @code {
     [Parameter, EditorRequired] public OpenLead[] Leads { get; set; } = [];
+
+    /// <summary>Raised with what to say about a Lead that the rep followed up or archived.</summary>
+    [Parameter, EditorRequired] public EventCallback<string> Changed { get; set; }
+
+    private async Task FollowUpAsync(OpenLead lead)
+    {
+        if (await Day.LeadUpdates.SaveAsync(Day.Snapshot!, lead))
+            await Changed.InvokeAsync($"Followed up today: {lead.Description}.");
+    }
 
     private void Visit(OpenLead lead) => Navigation.NavigateTo(Day.Prospects.Start(Day.Snapshot!, lead).Page);
 }

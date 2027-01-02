@@ -24,6 +24,22 @@ internal enum OpenProspectLocationStatus
 /// <param name="LocationId">Has a value when it was opened.</param>
 internal readonly record struct OpenProspectLocationResult(OpenProspectLocationStatus Status, int? LocationId = null);
 
+/// <summary>Where what a rep recorded at a prospect with a tablet belongs by the time that it is sent.</summary>
+/// <param name="IsClosed">
+///     Whether Head Office closed the prospect as a duplicate. The location is then that of what it turned out to be, which
+///     can be somebody else's.
+/// </param>
+internal sealed record ProspectPlace(int LocationId, bool IsClosed)
+{
+    /// <summary>The prospect's own location, or null when it was closed.</summary>
+    public int? OwnLocationId => IsClosed ? null : LocationId;
+
+    /// <summary>Adds what happened to the prospect, which also says why the location need not be the rep's.</summary>
+    public IReadOnlyList<CaptureChange> AddTo(IReadOnlyList<CaptureChange> changes) => IsClosed
+        ? [CaptureChange.ProspectClosed, .. changes.Where(change => change != CaptureChange.LocationReassigned)]
+        : changes;
+}
+
 /// <summary>Gives prospects a location, so that a rep can record calls and take orders there as at any other.</summary>
 internal sealed class ProspectLocationStore(
     OrderingDbContext db, CoverageStore coverage, RepStore reps)
@@ -49,31 +65,69 @@ internal sealed class ProspectLocationStore(
                     ? new OpenProspectLocationResult(OpenProspectLocationStatus.Opened, existing)
                     : new OpenProspectLocationResult(OpenProspectLocationStatus.NotAssigned);
 
-            string normalized = NameRules.Normalize(prospect.Name);
-            var location = new Location
-            {
-                CustomerId = 0,
-                Customer = new Customer { Name = prospect.Name, NormalizedName = normalized, IsProspect = true },
-                TownId = prospect.TownId,
-                Name = prospect.Name,
-                NormalizedName = normalized
-            };
-            prospect.Location = location;
-            if (prospect.Position is { } reading)
-                db.LocationPositions.Add(new LocationPosition
-                {
-                    LocationId = 0,
-                    Location = location,
-                    Latitude = reading.Position.Latitude,
-                    Longitude = reading.Position.Longitude,
-                    AccuracyMetres = reading.AccuracyMetres,
-                    RepId = rep.Id,
-                    CapturedAtUtc = prospect.CreatedAtUtc
-                });
-            await db.SaveChangesAsync(cancellation);
-            await db.GiveToAsync(coverage, location.Id, rep.Id, rep.Id, cancellation);
-            return new OpenProspectLocationResult(OpenProspectLocationStatus.Opened, location.Id);
+            return new OpenProspectLocationResult(
+                OpenProspectLocationStatus.Opened, await MakeLocationAsync(prospect, rep.Id, rep.Id, cancellation));
         }, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Finds where the calls and orders belong that a rep recorded at their prospect with a tablet, whatever happened to
+    ///     the prospect since. Its location is made when it has none. Those of a prospect that Head Office closed belong at
+    ///     the location that it is, or with the prospect that it was merged into, where the earlier ones are too. Returns
+    ///     null when the rep has no such prospect.
+    /// </summary>
+    /// <param name="submissionId">See <see cref="Prospect.SubmissionId" />.</param>
+    public async Task<ProspectPlace?> FindPlaceAsync(
+        StaffMember rep, Guid submissionId, CancellationToken cancellationToken = default)
+    {
+        await reps.SaveAsync(rep, cancellationToken);
+        return await db.InSerializableTransactionAsync(async cancellation =>
+        {
+            if (await db.Prospects.Include(p => p.MergedInto).SingleOrDefaultAsync(
+                    p => p.SubmissionId == submissionId && p.RepId == rep.Id, cancellation) is not { } sent)
+                return null;
+
+            Prospect prospect = sent.MergedInto ?? sent;
+            if ((prospect.DuplicateOfId ?? prospect.LocationId) is { } known)
+                return new ProspectPlace(known, sent.Outcome is not null);
+
+            // The name of the other prospect's rep need not be known yet.
+            string repId = await db.Reps.AnyAsync(other => other.Id == prospect.RepId, cancellation)
+                ? prospect.RepId
+                : rep.Id;
+            return new ProspectPlace(
+                await MakeLocationAsync(prospect, repId, rep.Id, cancellation), sent.Outcome is not null);
+        }, cancellationToken);
+    }
+
+    /// <param name="repId">Who gets it.</param>
+    private async Task<int> MakeLocationAsync(
+        Prospect prospect, string repId, string assignedById, CancellationToken cancellationToken)
+    {
+        string normalized = NameRules.Normalize(prospect.Name);
+        var location = new Location
+        {
+            CustomerId = 0,
+            Customer = new Customer { Name = prospect.Name, NormalizedName = normalized, IsProspect = true },
+            TownId = prospect.TownId,
+            Name = prospect.Name,
+            NormalizedName = normalized
+        };
+        prospect.Location = location;
+        if (prospect.Position is { } reading)
+            db.LocationPositions.Add(new LocationPosition
+            {
+                LocationId = 0,
+                Location = location,
+                Latitude = reading.Position.Latitude,
+                Longitude = reading.Position.Longitude,
+                AccuracyMetres = reading.AccuracyMetres,
+                RepId = repId,
+                CapturedAtUtc = prospect.CreatedAtUtc
+            });
+        await db.SaveChangesAsync(cancellationToken);
+        await db.GiveToAsync(coverage, location.Id, repId, assignedById, cancellationToken);
+        return location.Id;
     }
 }
 
@@ -95,7 +149,8 @@ internal static class ProspectLocations
             return;
 
         AssignStatus status = await coverage.AssignInTransactionAsync(
-            new PlaceKey(CoverageLevel.Location, locationId), repId, assignedById, [new ExpectedMove(owner, 1)], cancellationToken);
+            new PlaceKey(CoverageLevel.Location, locationId), repId, assignedById, [new ExpectedMove(owner, 1)],
+            visits: null, cancellationToken);
         if (status != AssignStatus.Assigned)
             throw new InvalidOperationException($"Location {locationId} could not be assigned: {status}.");
     }
