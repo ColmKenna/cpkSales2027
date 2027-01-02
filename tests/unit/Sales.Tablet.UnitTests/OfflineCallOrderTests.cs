@@ -150,7 +150,9 @@ public sealed class OfflineCallOrderTests : TabletTestBase
         await GoAsync(page);
         Assert.NotNull(Button("On order (2)", "On order (2): Hand Cream"));
         await ClickAsync("Save Call");
-        Assert.Equal("Check your Call", Text("h1"));
+        Assert.Equal(
+            ["H1 Check your Call", "H2 Draft Order", "H3 Offers"],
+            _screen.FindAll("main h1, main h2, main h3").Select(heading => $"{heading.TagName} {heading.TextContent}"));
         Assert.Contains("Draft Order It is not sent with the Call.", Text("main").Replace("OrderIt", "Order It"));
         Assert.Contains("2 at €10.00 each", Text("main"));
         Assert.Contains("€5.00 off", Text("main"));

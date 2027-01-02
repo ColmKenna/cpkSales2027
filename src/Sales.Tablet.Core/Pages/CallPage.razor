@@ -31,7 +31,7 @@ else
             <CallSummary Call="call" />
             @if (Day.Orders.FindDraft(call.Id) is { Lines.Count: > 0 } draft)
             {
-                <h3>Draft Order</h3>
+                <h2>Draft Order</h2>
                 <p>It is not sent with the Call. Once the Call is saved, check the Order with the customer and save it too.</p>
                 @if (draft.Agreed is not null)
                 {
