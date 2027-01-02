@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.RateLimiting;
@@ -13,24 +14,48 @@ public sealed class InvitationModel(BuyerClient api) : PageModel
     public bool Expired { get; private set; }
     public bool Requested { get; private set; }
     public bool Invalid { get; private set; }
+    public bool RateLimited { get; private set; }
     public string? Problem { get; private set; }
 
     public void OnGet() => Checking = true;
 
     public async Task<IActionResult> OnPostAsync(int contactId, [FromForm] string? operation, [FromForm] string? password)
     {
-        var input = new { contactId, Code };
-        if (operation == "accept" &&
-            await api.StartAsync(HttpContext, "invitation/accept", new { contactId, Code, password }))
-            return RedirectToPage("./Index");
+        if (operation == "accept")
+        {
+            BuyerReply<InvitationStatus> accept = await api.AcceptInvitationAsync(
+                HttpContext, new { contactId, Code, password });
+            if (accept.Status == HttpStatusCode.OK)
+                return RedirectToPage("./Index");
+            if (accept.Status == HttpStatusCode.TooManyRequests)
+                return TooManyRequestsPage();
+            if (accept.Status == HttpStatusCode.BadRequest && accept.Value is { } status)
+            {
+                Expired = status.Expired;
+                Requested = status.RenewalRequested;
+                if (!Expired)
+                    Problem = "Use 12 to 128 characters with at least one non-space character.";
+                return Page();
+            }
+            Invalid = true;
+            return Page();
+        }
 
-        var status = await api.SendAsync<InvitationStatus>(HttpContext,
-            operation == "renew" ? "invitation/renew" : "invitation/check", input);
-        Invalid = status == null;
-        Expired = status?.Expired == true;
-        Requested = status?.RenewalRequested == true;
-        if (!Invalid && !Expired && operation == "accept")
-            Problem = "Use 12 to 128 characters with at least one non-space character.";
+        BuyerReply<InvitationStatus> reply = await api.CallAsync<InvitationStatus>(
+            HttpContext, operation == "renew" ? "invitation/renew" : "invitation/check", new { contactId, Code });
+        if (reply.Status == HttpStatusCode.TooManyRequests)
+            return TooManyRequestsPage();
+        Invalid = reply.Value == null;
+        Expired = reply.Value?.Expired == true;
+        Requested = reply.Value?.RenewalRequested == true;
         return Page();
+    }
+
+    private PageResult TooManyRequestsPage()
+    {
+        RateLimited = true;
+        PageResult page = Page();
+        page.StatusCode = StatusCodes.Status429TooManyRequests;
+        return page;
     }
 }

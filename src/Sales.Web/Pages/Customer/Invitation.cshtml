@@ -7,6 +7,10 @@
 {
     <p role="alert">This link is no longer available. Open your most recent invitation or <a asp-page="./SignIn">sign in</a>.</p>
 }
+else if (Model.RateLimited)
+{
+    <p role="alert">Too many attempts. Please wait a minute and try again.</p>
+}
 else if (Model.Requested)
 {
     <p role="status">Your request is with our team. Look out for a new invitation by email.</p>

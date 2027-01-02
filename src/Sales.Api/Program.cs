@@ -100,6 +100,7 @@ builder.Services.AddTabletFeature();
 
 WebApplication app = builder.Build();
 
+app.UseTrustedProxies();
 app.UseExceptionHandler();
 
 app.UseDefaultSecurityHeaders(includeFrameOptions: false);

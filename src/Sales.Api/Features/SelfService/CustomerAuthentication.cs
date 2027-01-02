@@ -76,7 +76,9 @@ internal static class CustomerAuthentication
             }
             return Results.Ok(new { expired, renewalRequested = true });
         }
-        if (action != "accept" || expired || !ValidPassword(input.Password))
+        if (action == "accept" && (expired || !ValidPassword(input.Password)))
+            return Results.BadRequest(new { expired, account.RenewalRequested });
+        if (action != "accept")
             return Results.BadRequest();
 
         account.PasswordHash = new PasswordHasher<CustomerAccess>().HashPassword(account, input.Password!);

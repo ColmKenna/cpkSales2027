@@ -9,8 +9,8 @@ builder.AddServiceDefaults();
 builder.AddStaticAssetCompression();
 builder.AddOidcClientAuthentication("sales-web", "Sales.Web.Auth");
 
-// A failed invitation acceptance can issue two API requests. Limit submissions before
-// they reach the shared API quota, without charging customers for loading the form.
+// Limit customer sign-in and invitation submissions per client IP before they reach the API,
+// without charging customers for loading the form.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -69,6 +69,8 @@ builder.Services.AddRazorPages(options =>
 });
 
 WebApplication app = builder.Build();
+
+app.UseTrustedProxies();
 
 if (!app.Environment.IsDevelopment())
 {
