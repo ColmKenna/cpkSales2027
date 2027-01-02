@@ -60,20 +60,31 @@ public abstract class TabletTestBase : IAsyncLifetime
     protected IElement Button(string text, string? label = null) => _screen.FindAll("button").Single(button =>
         button.TextContent.Trim() == text && (label is null || button.GetAttribute("aria-label") == label));
 
-    /// <summary>Checks that the app moved the focus last to this element.</summary>
-    protected void AssertFocused(string selector)
+    /// <summary>How often the app has moved the focus.</summary>
+    protected int FocusCalls() => _app.JSInterop.Invocations.Count(IsFocus);
+
+    /// <summary>
+    ///     What identifies an element that the app can move the focus to. It is there only until the component around the
+    ///     element changes, so read it before that.
+    /// </summary>
+    protected string ReferenceTo(string selector)
     {
-        object? focused = _app.JSInterop.Invocations
-            .Last(call => call.Identifier.EndsWith("focus", StringComparison.Ordinal)).Arguments[0];
-        Assert.Equal(
-            _screen.Find(selector).GetAttribute("blazor:elementReference"), Assert.IsType<ElementReference>(focused).Id);
+        string? reference = _screen.Find(selector).GetAttribute("blazor:elementReference");
+        Assert.False(string.IsNullOrEmpty(reference));
+        return reference;
     }
+
+    /// <summary>Checks that the app moved the focus last to the element with this <see cref="ReferenceTo" />.</summary>
+    protected void AssertFocused(string reference) => Assert.Equal(
+        reference, Assert.IsType<ElementReference>(_app.JSInterop.Invocations.Last(IsFocus).Arguments[0]).Id);
 
     protected Task ClickAsync(string text, string? label = null)
     {
         _screen.WaitForState(() => _screen.FindAll("button").Any(button => button.TextContent.Trim() == text));
         return Button(text, label).ClickAsync();
     }
+
+    private static bool IsFocus(JSRuntimeInvocation call) => call.Identifier.EndsWith("focus", StringComparison.Ordinal);
 
     private void Start()
     {

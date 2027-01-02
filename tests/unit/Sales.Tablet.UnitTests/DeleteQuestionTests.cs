@@ -28,7 +28,7 @@ public sealed class DeleteQuestionTests : TabletTestBase
 
         Assert.DoesNotContain(finish, Buttons());
         Assert.DoesNotContain("Delete", Buttons());
-        AssertFocused("[role=alert]");
+        AssertFocused(ReferenceTo("[role=alert]"));
 
         await ClickAsync("Keep it");
         Assert.Empty(_screen.FindAll("[role=alert]"));

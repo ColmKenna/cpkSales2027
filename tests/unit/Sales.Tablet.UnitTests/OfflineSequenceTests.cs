@@ -225,9 +225,6 @@ public sealed class OfflineSequenceTests : TabletTestBase
             Days.Stop(id, name, "Murphy Group", town, 30, scheduled with { Id = 60 + id, ScheduledOn = on });
     }
 
-    private int FocusCalls() =>
-        _app.JSInterop.Invocations.Count(call => call.Identifier.EndsWith("focus", StringComparison.Ordinal));
-
     /// <summary>The visits of today with their numbers.</summary>
     private string[] Listed(string section = "#today") =>
     [

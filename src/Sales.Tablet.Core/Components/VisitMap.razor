@@ -47,13 +47,13 @@
                     {
                         <button type="button" @key="place.Location.Id" class="day-mark pin @(place.Days.Length == 0 ? "day-none" : PlannerDto.Style(place.Days[0]))" style="@map.Place(place.Position!)"
                                 aria-label="@place.Describe()" aria-controls="pin-details" aria-expanded="@(place == chosen ? "true" : "false")" aria-current="@(place == chosen ? "true" : null)"
-                                @onclick="() => _chosen = place == chosen ? null : place.Location.Id">@(place.Days.Length == 0 ? null : PlannerDto.Mark(place.Days[0]))</button>
+                                @onclick="click => Choose(place == chosen ? null : place, click)">@(place.Days.Length == 0 ? null : PlannerDto.Mark(place.Days[0]))</button>
                     }
                     <span class="map-scale" style="@map.ScaleStyle">@map.ScaleText</span>
                 </div>
             </div>
             <p class="sr-only" role="status">@(chosen is null ? null : $"Showing the visits at {chosen.Location.Name}.")</p>
-            <div id="pin-details">
+            <div id="pin-details" tabindex="-1" @ref="_details">
                 @if (chosen is null)
                 {
                     <p>Choose a pin to see its Location.</p>
@@ -110,6 +110,9 @@
     /// <summary>The id of the Location whose pin the rep chose, or null.</summary>
     private int? _chosen;
 
+    private ElementReference _details;
+    private bool _isToFocusDetails;
+
     /// <summary>A Location, which has one pin however many stops it is.</summary>
     /// <param name="Position">Where it is, or null when nobody has said.</param>
     /// <param name="Days">The days of the week that it has a visit on, first day first.</param>
@@ -127,6 +130,25 @@
 
     /// <summary>See <see cref="MoveVisit.Moved" />.</summary>
     [Parameter, EditorRequired] public EventCallback<VisitMoved> Moved { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_isToFocusDetails)
+            return;
+
+        _isToFocusDetails = false;
+        await _details.FocusAsync();
+    }
+
+    /// <param name="place">Null when the rep chose the same pin again, which hides its visits.</param>
+    private void Choose(Place? place, MouseEventArgs click)
+    {
+        _chosen = place?.Location.Id;
+
+        // A click that wasn't counted came from a keyboard or a screen reader. For those, every later pin stands between this one
+        // and its visits.
+        _isToFocusDetails = place is not null && click.Detail == 0;
+    }
 
     /// <summary>The Locations with a visit in a week, and those with one that needs a day.</summary>
     private IEnumerable<Place> FindPlaces(DateOnly week) =>
