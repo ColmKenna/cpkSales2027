@@ -204,7 +204,8 @@ internal sealed class RepProductStore(OrderingDbContext db, TimeProvider timePro
                 !db.ProductRanges.Any(r => r.Id == own.Id && r.Products.Any(link => link.ProductId == item.Id)));
         }
 
-        if (excludeOutside)
+        // The check looks at every product before the page is cut off, so a rep who has every range goes without it.
+        if (excludeOutside && repId is not null && await AssignedTo(repId).AnyAsync(cancellationToken))
         {
             IQueryable<CatalogItem> outsideRanges = OutsideRangesOf(repId);
             products = products.Where(item => !outsideRanges.Any(other => other.Id == item.Id));

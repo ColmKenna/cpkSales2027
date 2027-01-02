@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Sales.Api.Auth;
+using Sales.Api.Data;
 using Sales.Api.Features.Catalog;
 using Sales.Api.Features.Coverage;
 using Sales.Api.Features.Directory;
@@ -119,6 +120,32 @@ public sealed class AssignedRangeTests : OrderingTestBase
         // A search and a range that the rep chooses reach everything.
         Assert.True(Assert.Single((await _products.SearchAsync(Colm, "zinc")).Items).IsOutsideRanges);
         Assert.Equal(others, (await _products.SearchAsync(Colm, null, rangeId: winter)).Items.Select(p => p.Id));
+    }
+
+    [Fact]
+    public async Task Should_NotCheckEveryProduct_When_ARepHasEveryRange()
+    {
+        int old = await AddRangeAsync("Old", await AddAsync("Balm"));
+        await AddRangeAsync("Winter", await AddAsync("Zinc"));
+        var queries = new SqlCaptureInterceptor();
+        await using OrderingDbContext db = _database.CreateContext(queries);
+        var products = new RepProductStore(db, _clock);
+
+        // An archived range doesn't count, so this rep has every range too.
+        await AssignAsync(Aoife, old);
+        await ArchiveAsync(old);
+        foreach (string rep in new[] { Colm, Aoife })
+        {
+            queries.Commands.Clear();
+            RepProductMatches all = await products.SearchAsync(rep, null);
+            string[] plain = [.. queries.Commands];
+            queries.Commands.Clear();
+            RepProductMatches checkedToo = await products.SearchAsync(rep, null, excludeOutside: true);
+
+            Assert.Equal(["Balm", "Zinc"], checkedToo.Items.Select(product => product.Name));
+            Assert.Equal(all.Items.Select(product => product.Id), checkedToo.Items.Select(product => product.Id));
+            Assert.Equal(plain, queries.Commands.Skip(1));
+        }
     }
 
     [Fact]
